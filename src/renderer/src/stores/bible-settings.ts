@@ -6,12 +6,10 @@ export interface BibleSettingsStore {
   fontSize: number
   selectedVersionId: number
   speechMaxSessionSec: number
-  speechEnabled: boolean
   scriptureTemplateId: string
   setFontSize: (size: number) => void
   setSelectedVersionId: (id: number) => void
   setSpeechMaxSessionSec: (sec: number) => void
-  setSpeechEnabled: (enabled: boolean) => void
   setScriptureTemplateId: (templateId: string) => void
 }
 
@@ -21,7 +19,6 @@ export const useBibleSettingsStore = create<BibleSettingsStore>()(
       fontSize: 90,
       selectedVersionId: 0,
       speechMaxSessionSec: 0,
-      speechEnabled: false,
       scriptureTemplateId: 'dark-stage',
 
       setFontSize: (size: number) => {
@@ -40,10 +37,6 @@ export const useBibleSettingsStore = create<BibleSettingsStore>()(
         })
       },
 
-      setSpeechEnabled: (enabled: boolean) => {
-        set({ speechEnabled: enabled })
-      },
-
       setScriptureTemplateId: (templateId: string) => {
         set({ scriptureTemplateId: templateId })
       }
@@ -51,7 +44,7 @@ export const useBibleSettingsStore = create<BibleSettingsStore>()(
     {
       name: createKey('bible-settings'),
       storage: hhcPersistStorage,
-      version: 5,
+      version: 6,
       migrate: (persisted: unknown, version: number) => {
         const state = persisted as Record<string, unknown>
         if (version < 1) {
@@ -62,9 +55,6 @@ export const useBibleSettingsStore = create<BibleSettingsStore>()(
           state.speechMaxSessionSec = oldMin * 60
           delete state.speechMaxSessionMin
         }
-        if (version < 3) {
-          state.speechEnabled = false
-        }
         if (version < 4) {
           state.scriptureTemplateId = 'dark-stage'
         }
@@ -73,13 +63,13 @@ export const useBibleSettingsStore = create<BibleSettingsStore>()(
           (state.speechMaxSessionSec === 3600 || typeof state.speechMaxSessionSec !== 'number')
         )
           state.speechMaxSessionSec = 0
+        delete state.speechEnabled
         return state as unknown as BibleSettingsStore
       },
       partialize: (state) => ({
         fontSize: state.fontSize,
         selectedVersionId: state.selectedVersionId,
         speechMaxSessionSec: state.speechMaxSessionSec,
-        speechEnabled: state.speechEnabled,
         scriptureTemplateId: state.scriptureTemplateId
       })
     }

@@ -120,7 +120,7 @@ export function suggestSpokenReference(
   }
   const chapter = text
     .replace(/^\s*(?:請翻到|請翻開|請看|翻到|please turn to|turn to|please read)\s*/i, '')
-    .match(/^(.+?)\s*(?:chapter\s*(\d+)|第?(\d+)[章篇])[.。!！\s]*$/i)
+    .match(/^(.+?)\s*(?:chapter\s*(\d+)|第?\s*(\d+)\s*[章篇])[.。!！\s]*$/i)
   if (chapter) {
     const book = names.find((n) => n.keys.includes(key(chapter[1])))
     const content = books.find((b) => b.number === book?.id)
