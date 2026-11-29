@@ -1125,9 +1125,6 @@
       "en": "English",
       "zhTW": "繁體中文",
       "zhCN": "简体中文"
-    },
-    "bible": {
-      "speechEnabled": "开启语音识别"
     }
   },
   "recovery": {

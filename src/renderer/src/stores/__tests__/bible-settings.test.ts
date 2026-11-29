@@ -107,7 +107,7 @@ describe('persistence round-trip', () => {
     const raw = localStorage.getItem('hhc-bible-settings')
     expect(raw).toBeTruthy()
     const parsed = JSON.parse(raw!)
-    expect(parsed.version).toBe(5)
+    expect(parsed.version).toBe(6)
     expect(parsed.state.fontSize).toBe(110)
   })
 
@@ -203,6 +203,17 @@ describe('migration', () => {
     useBibleSettingsStore.persist.rehydrate()
     const s = useBibleSettingsStore.getState()
     expect(s.speechMaxSessionSec).toBe(0)
+  })
+
+  it('removes the retired panel-visibility setting and preserves the selected translation', () => {
+    localStorageMock['hhc-bible-settings'] = JSON.stringify({
+      state: { selectedVersionId: 2, speechEnabled: true },
+      version: 5
+    })
+    useBibleSettingsStore.persist.rehydrate()
+    expect(useBibleSettingsStore.getState().selectedVersionId).toBe(2)
+    const saved = JSON.parse(localStorage.getItem('hhc-bible-settings')!)
+    expect(saved.state).not.toHaveProperty('speechEnabled')
   })
 })
 it('rejects invalid optional stop durations', () => {
