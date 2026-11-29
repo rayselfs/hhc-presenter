@@ -18,7 +18,7 @@ vi.mock('@renderer/lib/openai-transcription', () => ({
     close = vi.fn()
   }
 }))
-it('waits for an explicit verse and only navigates after selection', async () => {
+it('offers a chapter then a specific verse and only navigates after selection', async () => {
   useBibleSettingsStore.setState({ selectedVersionId: 1 })
   const initial = { bookNumber: 19, chapter: 23, verse: 1 }
   useBibleStore.setState({
@@ -59,10 +59,12 @@ it('waits for an explicit verse and only navigates after selection', async () =>
       />
     </>
   )
-  fireEvent.click(screen.getByRole('button', { name: /start|開始/i }))
+  fireEvent.click(screen.getByRole('switch'))
   await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/listening|聆聽/i))
   act(() => audio.emit('約翰福音第三章'))
-  expect(screen.queryByText('測試節文')).toBeNull()
+  expect(screen.getByRole('button', { name: /約翰福音 3.*測試節文/ })).toBeInTheDocument()
+  expect(useBibleStore.getState().currentPassage).toEqual(initial)
+  expect(projection.startProjection).not.toHaveBeenCalled()
   act(() => audio.emit('第十六至十七節'))
   const candidate = screen.getByRole('button', { name: /3:16–17/ })
   expect(candidate).toHaveTextContent('測試節文 下一節')
@@ -84,4 +86,41 @@ it('waits for an explicit verse and only navigates after selection', async () =>
     ['bible:settings', expect.any(Object)],
     ['bible:chapter', expect.objectContaining({ bookNumber: 43, chapter: 3, currentVerse: 17 })]
   ])
+})
+
+it('opens the named psalm at the beginning only when selected', async () => {
+  projection.startProjection.mockClear()
+  const initial = { bookNumber: 19, chapter: 23, verse: 1 }
+  useBibleSettingsStore.setState({ selectedVersionId: 1 })
+  useBibleStore.setState({
+    currentPassage: initial,
+    content: new Map([
+      [
+        1,
+        [
+          {
+            number: 19,
+            name: '詩篇',
+            abbreviation: '詩',
+            code: 'psa',
+            chapters: [{ number: 27, verses: [{ id: 1, number: 1, text: 'Opening verse' }] }]
+          }
+        ]
+      ]
+    ])
+  })
+  render(<SpeechRecognitionCard />)
+  fireEvent.click(screen.getByRole('switch'))
+  await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/listening|聆聽/i))
+  act(() => audio.emit('詩篇二十七篇'))
+  const candidate = screen.getByRole('button', { name: /詩篇 27.*Opening verse/ })
+  expect(candidate).not.toHaveTextContent('27:1')
+  expect(useBibleStore.getState().currentPassage).toEqual(initial)
+  fireEvent.click(candidate)
+  expect(useBibleStore.getState().currentPassage).toMatchObject({
+    bookNumber: 19,
+    chapter: 27,
+    verse: 1
+  })
+  expect(projection.startProjection).not.toHaveBeenCalled()
 })

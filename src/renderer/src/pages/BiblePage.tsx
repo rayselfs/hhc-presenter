@@ -34,7 +34,6 @@ export default function BiblePage(): React.JSX.Element {
   } = useBibleStore.getState()
   const fontSize = useBibleSettingsStore((s) => s.fontSize)
   const scriptureTemplateId = useBibleSettingsStore((s) => s.scriptureTemplateId)
-  const speechEnabled = useBibleSettingsStore((s) => s.speechEnabled)
   const [isSelectorOpen, setSelectorOpen] = useState(false)
   const [selectedVerseIndex, setSelectedVerseIndex] = useState(0)
   const [projectedPassage, setProjectedPassage] = useState<ProjectedPassage | null>(null)
@@ -268,15 +267,13 @@ export default function BiblePage(): React.JSX.Element {
             projectedPassage={projectedPassage}
             onProjected={setProjectedPassage}
           />
-          <div className="flex min-h-0 flex-col gap-4 flex-1 max-lg:flex-4">
-            <div className={speechEnabled ? 'flex-1 min-h-0' : 'h-full min-h-0'}>
+          <div className="flex min-h-0 min-w-0 flex-col gap-3 flex-1 max-lg:flex-4">
+            <div className="flex-1 min-h-0">
               <BibleMultiFunction onProjected={setProjectedPassage} />
             </div>
-            {speechEnabled && (
-              <div className="flex-1 min-h-0">
-                <SpeechRecognitionCard />
-              </div>
-            )}
+            <div className="min-h-0 max-h-[48%] shrink-0 overflow-auto">
+              <SpeechRecognitionCard />
+            </div>
           </div>
           <BibleSelectorDialog
             isOpen={isSelectorOpen}

@@ -4,7 +4,6 @@ import { Input } from '@heroui/react/input'
 import { CheckCircle2, KeyRound } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { hasSpeechKey, saveSpeechKey, forgetSpeechKey } from '@renderer/lib/openai-key'
-import { useBibleSettingsStore } from '@renderer/stores/bible-settings'
 import { isElectron } from '@renderer/lib/env'
 
 export function SpeechKeySettings({
@@ -67,7 +66,6 @@ export function SpeechKeySettings({
               href="#/bible"
               className="rounded-full bg-accent px-3 py-2 text-sm font-medium text-accent-foreground"
               onClick={() => {
-                useBibleSettingsStore.getState().setSpeechEnabled(true)
                 onOpenBible?.()
               }}
             >

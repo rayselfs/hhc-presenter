@@ -27,7 +27,7 @@ import { isElectron } from '@renderer/lib/env'
 interface PreferencesDialogProps {
   isOpen: boolean
   onOpenChange: (open: boolean) => void
-  initialRoute?: 'general' | 'recovery'
+  initialRoute?: 'general' | 'recovery' | 'bible'
 }
 
 type Category = 'general' | 'timer' | 'bible' | 'media' | 'storage' | 'recovery'
@@ -119,7 +119,7 @@ export default function PreferencesDialog({
           <Modal.Dialog className="overflow-hidden p-0">
             <Modal.Body className="p-0">
               <ShortcutScope name="overlay">
-                <div className="flex" style={{ height: '480px' }}>
+                <div className="flex" style={{ height: 'min(480px, 80vh)' }}>
                   <nav className="flex w-44 shrink-0 flex-col gap-2 rounded-tr-3xl rounded-br-3xl bg-surface-secondary text-foreground py-2 px-2">
                     <ul className="flex flex-col gap-1">
                       {categories.map((cat) => {

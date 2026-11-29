@@ -1466,6 +1466,16 @@
     "cropPending": "Preview only. Apply to change recognition."
   },
   "localSpeech": {
+    "listenLabel": "Listen for Scripture",
+    "settings": "Speech settings",
+    "loadingBible": "Loading translation…",
+    "retryBible": "Retry",
+    "waiting": "Listening for a reference…",
+    "preview": "Select to preview",
+    "missingDevice": "Selected microphone unavailable",
+    "inputDevice": "Microphone {{number}}",
+    "wholeChapter": "{{book}} {{chapter}}",
+    "wholePsalm": "{{book}} {{chapter}}",
     "title": "Bible speech",
     "language": "Main spoken language",
     "microphone": "Microphone",

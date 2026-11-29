@@ -1466,6 +1466,16 @@
     "cropPending": "目前僅預覽，套用後才變更辨識範圍。"
   },
   "localSpeech": {
+    "listenLabel": "聆聽經文",
+    "settings": "語音設定",
+    "loadingBible": "載入譯本中…",
+    "retryBible": "重試",
+    "waiting": "等候經文出處…",
+    "preview": "點選以預覽",
+    "missingDevice": "找不到已選麥克風",
+    "inputDevice": "麥克風 {{number}}",
+    "wholeChapter": "{{book}} {{chapter}} 章",
+    "wholePsalm": "{{book}} {{chapter}} 篇",
     "title": "聖經語音",
     "language": "主要辨識語言",
     "microphone": "麥克風",

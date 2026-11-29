@@ -1466,6 +1466,16 @@
     "cropPending": "目前仅预览，应用后才变更识别范围。"
   },
   "localSpeech": {
+    "listenLabel": "聆听经文",
+    "settings": "语音设置",
+    "loadingBible": "正在加载译本…",
+    "retryBible": "重试",
+    "waiting": "等候经文出处…",
+    "preview": "点击以预览",
+    "missingDevice": "找不到已选麦克风",
+    "inputDevice": "麦克风 {{number}}",
+    "wholeChapter": "{{book}} {{chapter}} 章",
+    "wholePsalm": "{{book}} {{chapter}} 篇",
     "title": "圣经语音",
     "language": "主要辨识语言",
     "microphone": "麦克风",
