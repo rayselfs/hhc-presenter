@@ -561,6 +561,15 @@
       "loadFailed": "Failed to load OneDrive folders."
     },
     "cloudFolderPicker": {
+      "joinTitle": "Add sync folder",
+      "available": "Available folders",
+      "allJoined": "All available folders are already joined.",
+      "source": "Source: {{name}}",
+      "joined": "Already joined",
+      "open": "Open",
+      "downloadPolicy": "Device download setting: {{policy}}",
+      "join": "Join and sync",
+      "later": "Later",
       "hhcLineEmpty": "No LINE media folders are available to add. Check that you are using an authorized HHC account, and ask your group administrator to configure a shared folder and reader access in LINE Groups. Folders already added will keep syncing.",
       "title": "Choose {{provider}} Folder",
       "back": "Back",

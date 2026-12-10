@@ -428,8 +428,7 @@ test('restores the HHC account session without storing the access token', async 
   await page.locator('[data-slot="modal-backdrop"]').click({ position: { x: 5, y: 5 } })
 
   await page.getByRole('link', { name: /files/i }).click()
-  await page.getByLabel('New').click()
-  await page.getByRole('menuitem', { name: 'LINE group folders' }).click()
+  await page.getByRole('button', { name: 'Add sync folder', exact: true }).click()
   const picker = page.getByRole('dialog')
   await expect(picker.getByRole('status')).toContainText(
     'Some collections are temporarily unavailable'
@@ -454,10 +453,8 @@ test('restores the HHC account session without storing the access token', async 
   await expect(picker.getByRole('status')).toHaveCount(0)
   expect([...discoveryScopes].sort()).toEqual(['0', '1'])
   await picker.getByRole('button', { name: collection.name }).click()
-  await picker.getByRole('button', { name: 'Add Folder' }).click()
-  const importedCollection = page.locator(`span[title="${collection.name}"]`)
-  await expect(importedCollection).toBeVisible()
-  await importedCollection.dblclick()
+  await expect(picker.getByText('Device download setting: Online only')).toBeVisible()
+  await picker.getByRole('button', { name: 'Join and sync' }).click()
   for (const item of media) await expect(page.getByText(item.displayName)).toBeVisible()
 
   const projectionPromise = context.waitForEvent('page')

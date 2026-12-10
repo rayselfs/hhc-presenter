@@ -561,6 +561,15 @@
       "loadFailed": "無法載入 OneDrive 資料夾。"
     },
     "cloudFolderPicker": {
+      "joinTitle": "加入同步資料夾",
+      "available": "可加入的資料夾",
+      "allJoined": "已加入所有可用的資料夾。",
+      "source": "來源：{{name}}",
+      "joined": "已加入",
+      "open": "開啟",
+      "downloadPolicy": "本機下載設定：{{policy}}",
+      "join": "加入並同步",
+      "later": "稍後",
       "hhcLineEmpty": "目前沒有可加入的 LINE 媒體資料夾。請確認使用已獲授權的 HHC 帳號，並請群組管理員在「LINE 群組」設定分享資料夾與讀取權限。已加入的資料夾會繼續同步。",
       "title": "選擇 {{provider}} 資料夾",
       "back": "返回上一層",

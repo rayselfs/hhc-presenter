@@ -662,6 +662,32 @@ describe('HHC LINE collection connection', () => {
       }
     ])
     expect(mocks.api.listCollections).toHaveBeenNthCalledWith(2, 'page-2', 0)
+    mocks.api = api({
+      listCollections: vi
+        .fn()
+        .mockResolvedValueOnce({
+          collections: [collection('collection-1', 'Imported')],
+          hasMore: false
+        })
+        .mockResolvedValueOnce({
+          collections: [{ ...collection('collection-2', 'Available'), sourceGroupName: 'Team' }],
+          hasMore: false
+        })
+    })
+    expect(await listHhcLineCollectionChoices(auth(sessionRef))).toEqual([
+      {
+        remoteItemId: 'collection-1',
+        name: 'Imported',
+        parentRemoteItemId: null,
+        localFolderId: currentRoot.id
+      },
+      {
+        remoteItemId: 'collection-2',
+        name: 'Available',
+        parentRemoteItemId: null,
+        sourceGroupName: 'Team'
+      }
+    ])
   })
 
   it('deduplicates concurrent imports and persists an active browser online-only root', async () => {
@@ -1685,4 +1711,23 @@ it('does not hide account authorization loss behind partial source results', asy
       .mockRejectedValueOnce(failure)
   })
   await expect(listHhcLineCollectionChoices(auth(sessionRef))).rejects.toBe(failure)
+})
+
+it('discards the previous session list even if the same account signs in again', async () => {
+  const sessionRef = { current: { userId: 'user-1', displayName: 'Ada', roles: [] } }
+  const generationRef = { current: 0 }
+  mocks.api = api({
+    listCollections: vi
+      .fn()
+      .mockResolvedValueOnce({ collections: [], hasMore: false })
+      .mockImplementationOnce(async () => {
+        generationRef.current++
+        return { collections: [collection('stale', 'Stale group')], hasMore: false }
+      })
+  })
+  await expect(listHhcLineCollectionChoices(auth(sessionRef, generationRef))).rejects.toMatchObject(
+    {
+      classification: 'auth-required'
+    }
+  )
 })

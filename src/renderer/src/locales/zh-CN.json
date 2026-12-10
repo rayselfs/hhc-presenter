@@ -561,6 +561,15 @@
       "loadFailed": "无法加载 OneDrive 文件夹。"
     },
     "cloudFolderPicker": {
+      "joinTitle": "加入同步文件夹",
+      "available": "可加入的文件夹",
+      "allJoined": "已加入所有可用的文件夹。",
+      "source": "来源：{{name}}",
+      "joined": "已加入",
+      "open": "打开",
+      "downloadPolicy": "本机下载设置：{{policy}}",
+      "join": "加入并同步",
+      "later": "稍后",
       "hhcLineEmpty": "目前没有可加入的 LINE 媒体文件夹。请确认使用已获授权的 HHC 账号，并请群组管理员在“LINE 群组”设置共享文件夹与读取权限。已加入的文件夹会继续同步。",
       "title": "选择 {{provider}} 文件夹",
       "back": "返回上一层",

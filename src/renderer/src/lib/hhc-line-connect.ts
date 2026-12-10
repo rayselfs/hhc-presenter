@@ -71,26 +71,21 @@ function requireSession(auth: HhcLineCloudAuth): HhcSession {
   return session
 }
 
-function assertCurrentAccount(auth: HhcLineCloudAuth, expectedUserId: string): void {
-  if (auth.getSession()?.userId !== expectedUserId) {
+function assertCurrentAccount(
+  auth: HhcLineCloudAuth,
+  expectedUserId: string,
+  generation?: number
+): void {
+  if (
+    auth.getSession()?.userId !== expectedUserId ||
+    (generation !== undefined && (auth.getAuthGeneration?.() ?? 0) !== generation)
+  ) {
     throw Object.assign(new Error('HHC account changed'), { classification: 'auth-required' })
   }
 }
 
 function rootFolderId(connectionId: string, collectionId: string): string {
   return `${connectionId}:collection:${collectionId}`
-}
-
-function importedCollectionIds(connectionId: string): Set<string> {
-  return new Set(
-    Object.values(useFileExplorerStore.getState().folders)
-      .filter(
-        (folder) =>
-          folder.syncLink?.providerType === 'hhc-line' &&
-          folder.syncLink.providerConnectionId === connectionId
-      )
-      .map((folder) => folder.syncLink!.remoteFolderId)
-  )
 }
 
 function collectionEntries(entries: SyncEntryRecord[], collectionId: string): SyncEntryRecord[] {
@@ -293,7 +288,8 @@ export async function getConnectedHhcLineAccount(
 
 export async function listHhcLineCollections(
   auth: HhcLineCloudAuth,
-  sourcePolicyVersion: 0 | 1 = 0
+  sourcePolicyVersion: 0 | 1 = 0,
+  includeJoined = false
 ): Promise<CloudRemoteFolder[]> {
   const authGeneration = auth.getAuthGeneration?.() ?? 0
   const session = requireSession(auth)
@@ -314,6 +310,7 @@ export async function listHhcLineCollections(
           collections.push({
             remoteItemId: collection.id,
             name: collection.name,
+            ...(collection.sourceGroupName ? { sourceGroupName: collection.sourceGroupName } : {}),
             parentRemoteItemId: null
           })
         }
@@ -329,8 +326,19 @@ export async function listHhcLineCollections(
 
     await useFileExplorerStore.getState().initialize()
     assertCurrentAccount(auth, session.userId)
-    const imported = importedCollectionIds(createHhcLineProviderConnectionId(session.userId))
-    return collections.filter((collection) => !imported.has(collection.remoteItemId))
+    const connectionId = createHhcLineProviderConnectionId(session.userId)
+    const roots = new Map<string, FolderRecord>()
+    for (const folder of Object.values(useFileExplorerStore.getState().folders)) {
+      const link = folder.syncLink
+      if (link?.providerType === 'hhc-line' && link.providerConnectionId === connectionId)
+        roots.set(link.remoteFolderId, folder)
+    }
+    return collections.flatMap((collection) => {
+      const root = roots.get(collection.remoteItemId)
+      if (!root) return [collection]
+      if (!includeJoined || root.deletedAt || root.syncLink?.status === 'access-revoked') return []
+      return [{ ...collection, localFolderId: root.id }]
+    })
   } catch (error) {
     await handleHhcLineAccessError(
       auth,
@@ -347,9 +355,11 @@ export async function listHhcLineCollectionChoices(
 ): Promise<CloudFolderListing> {
   const session = requireSession(auth)
   const generation = auth.getAuthGeneration?.() ?? 0
-  const legacy = await listHhcLineCollections(auth, 0)
+  const legacy = await listHhcLineCollections(auth, 0, true)
+  assertCurrentAccount(auth, session.userId, generation)
   try {
-    const source = await listHhcLineCollections(auth, 1)
+    const source = await listHhcLineCollections(auth, 1, true)
+    assertCurrentAccount(auth, session.userId, generation)
     return [...legacy, ...source]
   } catch (error) {
     assertCurrentAccount(auth, session.userId)
@@ -419,6 +429,7 @@ async function runImport(
     return {
       connectionId,
       displayName: existing.name,
+      rootFolderId: existing.id,
       folderCount: 1,
       itemCount: 0,
       downloadedCount: 0,
@@ -541,6 +552,7 @@ async function runImport(
   return {
     connectionId,
     displayName: root.name,
+    rootFolderId: root.id,
     folderCount: plan.folders.length + 1,
     itemCount: plan.items.length,
     downloadedCount: 0,

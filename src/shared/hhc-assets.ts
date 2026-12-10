@@ -1,4 +1,5 @@
 export interface HhcAssetCollection {
+  sourceGroupName?: string
   sourcePolicyVersion?: 1
   aclRevision?: number
   bindingGeneration?: number
@@ -156,6 +157,9 @@ export function projectHhcAssetCollection(value: unknown): HhcAssetCollection {
         }
       : {}),
     id: requiredString(input.id),
+    ...(typeof input.sourceGroupName === 'string' && input.sourceGroupName.trim()
+      ? { sourceGroupName: input.sourceGroupName }
+      : {}),
     namespace: requiredString(input.namespace),
     name: requiredString(input.name),
     revision: nonNegativeInteger(input.revision),

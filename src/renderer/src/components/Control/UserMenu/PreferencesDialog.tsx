@@ -27,7 +27,7 @@ import { isElectron } from '@renderer/lib/env'
 interface PreferencesDialogProps {
   isOpen: boolean
   onOpenChange: (open: boolean) => void
-  initialRoute?: 'general' | 'recovery' | 'bible'
+  initialRoute?: 'general' | 'recovery' | 'bible' | 'media.general'
 }
 
 type Category = 'general' | 'timer' | 'bible' | 'media' | 'storage' | 'recovery'
