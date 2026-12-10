@@ -290,9 +290,11 @@ export async function getConnectedHhcLineAccount(
 async function readCollectionScope(
   auth: HhcLineCloudAuth,
   sourcePolicyVersion: 0 | 1,
-  includeJoined: boolean,
-  allowPartialResults = false
-): Promise<{ folders: CloudRemoteFolder[]; incomplete: boolean }> {
+  {
+    includeJoined,
+    allowPartialResults = false
+  }: { includeJoined: boolean; allowPartialResults?: boolean }
+): Promise<{ folders: CloudRemoteFolder[]; incomplete: boolean; pageCount: number }> {
   const authGeneration = auth.getAuthGeneration?.() ?? 0
   const session = requireSession(auth)
   try {
@@ -357,7 +359,7 @@ async function readCollectionScope(
       if (!includeJoined || root.deletedAt || root.syncLink?.status === 'access-revoked') return []
       return [{ ...collection, localFolderId: root.id }]
     })
-    return { folders, incomplete }
+    return { folders, incomplete, pageCount }
   } catch (error) {
     await handleHhcLineAccessError(
       auth,
@@ -374,7 +376,7 @@ export async function listHhcLineCollections(
   sourcePolicyVersion: 0 | 1 = 0,
   includeJoined = false
 ): Promise<CloudRemoteFolder[]> {
-  const page = await readCollectionScope(auth, sourcePolicyVersion, includeJoined)
+  const page = await readCollectionScope(auth, sourcePolicyVersion, { includeJoined })
   if (page.incomplete) throw new HhcAssetApiError('retryable')
   return page.folders
 }
@@ -384,12 +386,18 @@ export async function listHhcLineCollectionChoices(
 ): Promise<CloudFolderListing> {
   const session = requireSession(auth)
   const generation = auth.getAuthGeneration?.() ?? 0
-  const legacy = await readCollectionScope(auth, 0, true)
-  assertCurrentAccount(auth, session.userId, generation)
-  const source = await readCollectionScope(auth, 1, true, true)
-  assertCurrentAccount(auth, session.userId, generation)
-  const folders = [...legacy.folders, ...source.folders]
-  return source.incomplete || legacy.incomplete ? { folders, incomplete: true } : folders
+  const scopes = []
+  for (const version of [0, 1] as const) {
+    const scope = await readCollectionScope(auth, version, {
+      includeJoined: true,
+      allowPartialResults: true
+    })
+    assertCurrentAccount(auth, session.userId, generation)
+    scopes.push(scope)
+  }
+  if (scopes.every((scope) => scope.pageCount === 0)) throw new HhcAssetApiError('retryable')
+  const folders = scopes.flatMap((scope) => scope.folders)
+  return scopes.some((scope) => scope.incomplete) ? { folders, incomplete: true } : folders
 }
 
 export function importHhcLineCollection(

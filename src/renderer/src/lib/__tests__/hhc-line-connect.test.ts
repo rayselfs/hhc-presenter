@@ -1783,3 +1783,69 @@ it('keeps only the current legacy results when an older server stops at a paused
     incomplete: true
   })
 })
+
+it('keeps the first legacy page and reads the source scope after a retryable legacy page failure', async () => {
+  const sessionRef = { current: { userId: 'user-1', displayName: 'Ada', roles: [] } }
+  const list = vi
+    .fn()
+    .mockResolvedValueOnce({
+      collections: [collection('legacy', 'Legacy')],
+      hasMore: true,
+      cursor: 'next'
+    })
+    .mockRejectedValueOnce(new HhcAssetApiError('retryable', 503))
+    .mockResolvedValueOnce({ collections: [collection('source', 'Source')], hasMore: false })
+  mocks.api = api({ listCollections: list })
+  expect(await listHhcLineCollectionChoices(auth(sessionRef))).toEqual({
+    folders: [
+      { remoteItemId: 'legacy', name: 'Legacy', parentRemoteItemId: null },
+      { remoteItemId: 'source', name: 'Source', parentRemoteItemId: null }
+    ],
+    incomplete: true
+  })
+  expect(list.mock.calls).toEqual([
+    [undefined, 0],
+    ['next', 0],
+    [undefined, 1]
+  ])
+})
+
+it('reports total unavailability when neither scope returns a page and retries both scopes from the beginning', async () => {
+  const sessionRef = { current: { userId: 'user-1', displayName: 'Ada', roles: [] } }
+  const list = vi
+    .fn()
+    .mockRejectedValueOnce(new HhcAssetApiError('retryable', 503))
+    .mockRejectedValueOnce(new HhcAssetApiError('retryable', 503))
+    .mockResolvedValueOnce({ collections: [], hasMore: false })
+    .mockResolvedValueOnce({ collections: [], hasMore: false })
+  mocks.api = api({ listCollections: list })
+  await expect(listHhcLineCollectionChoices(auth(sessionRef))).rejects.toMatchObject({
+    classification: 'retryable'
+  })
+  expect(await listHhcLineCollectionChoices(auth(sessionRef))).toEqual([])
+  expect(list.mock.calls).toEqual([
+    [undefined, 0],
+    [undefined, 1],
+    [undefined, 0],
+    [undefined, 1]
+  ])
+})
+
+it('does not request the source scope after legacy authorization loss', async () => {
+  const sessionRef = { current: { userId: 'user-1', displayName: 'Ada', roles: [] } }
+  const error = new HhcAssetApiError('access-revoked', 403)
+  const list = vi
+    .fn()
+    .mockResolvedValueOnce({
+      collections: [collection('legacy', 'Legacy')],
+      hasMore: true,
+      cursor: 'next'
+    })
+    .mockRejectedValueOnce(error)
+  mocks.api = api({ listCollections: list })
+  await expect(listHhcLineCollectionChoices(auth(sessionRef))).rejects.toBe(error)
+  expect(list.mock.calls).toEqual([
+    [undefined, 0],
+    ['next', 0]
+  ])
+})
