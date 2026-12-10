@@ -13,6 +13,7 @@ export interface HhcAssetCollection {
 }
 
 export interface HhcAssetCollectionPage {
+  incomplete?: true
   collections: HhcAssetCollection[]
   cursor?: string
   hasMore: boolean
@@ -221,8 +222,11 @@ function projectHhcAssetTombstone(value: unknown): HhcAssetCollectionTombstone {
 export function projectHhcAssetCollectionPage(value: unknown): HhcAssetCollectionPage {
   const input = record(value)
   if (typeof input.hasMore !== 'boolean') throw new Error('Invalid HHC Asset response')
+  if (input.incomplete !== undefined && typeof input.incomplete !== 'boolean')
+    throw new Error('Invalid HHC Asset response')
   const cursor = optionalString(input.cursor)
   return {
+    ...(input.incomplete === true ? { incomplete: true as const } : {}),
     collections: pageArray(input.collections).map(projectHhcAssetCollection),
     ...(cursor === undefined ? {} : { cursor }),
     hasMore: input.hasMore

@@ -438,7 +438,10 @@ it('uses authenticated bounded content for a user-bound source, never an anonymo
 
 it('selects source discovery independently in the browser', async () => {
   const fetcher = vi.fn<typeof fetch>(
-    async () => new Response(JSON.stringify({ collections: [], hasMore: false }), { status: 200 })
+    async () =>
+      new Response(JSON.stringify({ collections: [], hasMore: false, incomplete: true }), {
+        status: 200
+      })
   )
   const api = createBrowserHhcAssetApi({
     origin: ORIGIN,
@@ -446,6 +449,6 @@ it('selects source discovery independently in the browser', async () => {
     refreshAfterUnauthorized: async () => null,
     fetcher
   })
-  await api.listCollections(undefined, 1)
-  expect(String(fetcher.mock.calls[0]?.[0])).toContain('sourcePolicyVersion=1')
+  await expect(api.listCollections(undefined, 1)).resolves.toMatchObject({ incomplete: true })
+  expect(String(fetcher.mock.calls[0]?.[0])).toContain('sourcePolicyVersion=1&allowPartial=true')
 })

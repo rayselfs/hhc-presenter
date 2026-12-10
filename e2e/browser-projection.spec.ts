@@ -269,22 +269,23 @@ test('restores the HHC account session without storing the access token', async 
       const scope = url.searchParams.get('sourcePolicyVersion')
       expect(['0', '1']).toContain(scope)
       discoveryScopes.add(scope!)
-      const unavailable = scope === '1' && sourceDiscoveryUnavailable
+      expect(url.searchParams.get('allowPartial')).toBe(scope === '1' ? 'true' : null)
+      const sourceFolder = {
+        ...collection,
+        id: 'active',
+        name: 'Active team',
+        sourcePolicyVersion: 1,
+        aclRevision: 1,
+        bindingGeneration: 1
+      }
       await route.fulfill({
-        status: unavailable ? 503 : 200,
+        status: 200,
         headers: { ...corsHeaders, 'content-type': 'application/json' },
-        body: JSON.stringify(
-          unavailable
-            ? {
-                error: {
-                  version: 1,
-                  code: 'AST_SOURCE_UNAVAILABLE',
-                  scope: 'dependency',
-                  message: 'Temporarily unavailable'
-                }
-              }
-            : { collections: scope === '0' ? [collection] : [], hasMore: false }
-        )
+        body: JSON.stringify({
+          collections: scope === '0' ? [collection] : [sourceFolder],
+          hasMore: false,
+          ...(scope === '1' && sourceDiscoveryUnavailable ? { incomplete: true } : {})
+        })
       })
       return
     }
@@ -434,6 +435,7 @@ test('restores the HHC account session without storing the access token', async 
     'Some collections are temporarily unavailable'
   )
   await expect(picker.getByRole('button', { name: collection.name })).toHaveCount(1)
+  await expect(picker.getByRole('button', { name: 'Active team' })).toBeEnabled()
   sourceDiscoveryUnavailable = false
   const recoveredSource = page.waitForResponse(
     (response) => {

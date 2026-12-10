@@ -1670,7 +1670,7 @@ it('keeps paused data and cursor, then resets after resume without redownloading
   expect(getControl.mock.calls.length).toBe(before)
 })
 
-it('keeps legacy choices when source discovery fails and retries from the first source page', async () => {
+it('keeps verified legacy and source pages when later discovery fails and retries from the first source page', async () => {
   const sessionRef = { current: { userId: 'user-1', displayName: 'Ada', roles: [] } }
   const list = vi
     .fn()
@@ -1683,7 +1683,10 @@ it('keeps legacy choices when source discovery fails and retries from the first 
     .mockRejectedValueOnce(new HhcAssetApiError('retryable', 503))
   mocks.api = api({ listCollections: list })
   await expect(listHhcLineCollectionChoices(auth(sessionRef))).resolves.toEqual({
-    folders: [{ remoteItemId: 'legacy', name: 'Legacy', parentRemoteItemId: null }],
+    folders: [
+      { remoteItemId: 'legacy', name: 'Legacy', parentRemoteItemId: null },
+      { remoteItemId: 'source-partial', name: 'Partial', parentRemoteItemId: null }
+    ],
     incomplete: true
   })
   expect(list.mock.calls).toEqual([
@@ -1730,4 +1733,53 @@ it('discards the previous session list even if the same account signs in again',
       classification: 'auth-required'
     }
   )
+})
+
+it('keeps authorized sources and the retry affordance across a partially filtered page and a complete final page', async () => {
+  const sessionRef = { current: { userId: 'user-1', displayName: 'Ada', roles: [] } }
+  mocks.api = api({
+    listCollections: vi
+      .fn()
+      .mockResolvedValueOnce({ collections: [], hasMore: false })
+      .mockResolvedValueOnce({ collections: [], incomplete: true, hasMore: true, cursor: 'next' })
+      .mockResolvedValueOnce({ collections: [collection('active', 'Active')], hasMore: false })
+  })
+  expect(await listHhcLineCollectionChoices(auth(sessionRef))).toEqual({
+    folders: [{ remoteItemId: 'active', name: 'Active', parentRemoteItemId: null }],
+    incomplete: true
+  })
+})
+
+it.each([
+  new HhcAssetApiError('access-revoked', 403),
+  new HhcAssetApiError('fatal', 400),
+  new HhcAssetApiError('retryable', 403, 'dependency-unavailable')
+])('discards all earlier pages on permanent source discovery failure', async (failure) => {
+  const sessionRef = { current: { userId: 'user-1', displayName: 'Ada', roles: [] } }
+  mocks.api = api({
+    listCollections: vi
+      .fn()
+      .mockResolvedValueOnce({ collections: [collection('legacy', 'Legacy')], hasMore: false })
+      .mockResolvedValueOnce({
+        collections: [collection('source', 'Source')],
+        hasMore: true,
+        cursor: 'next'
+      })
+      .mockRejectedValueOnce(failure)
+  })
+  await expect(listHhcLineCollectionChoices(auth(sessionRef))).rejects.toBe(failure)
+})
+
+it('keeps only the current legacy results when an older server stops at a paused source', async () => {
+  const sessionRef = { current: { userId: 'user-1', displayName: 'Ada', roles: [] } }
+  mocks.api = api({
+    listCollections: vi
+      .fn()
+      .mockResolvedValueOnce({ collections: [collection('legacy', 'Legacy')], hasMore: false })
+      .mockRejectedValueOnce(new HhcAssetApiError('retryable', 423, 'collection-paused'))
+  })
+  expect(await listHhcLineCollectionChoices(auth(sessionRef))).toEqual({
+    folders: [{ remoteItemId: 'legacy', name: 'Legacy', parentRemoteItemId: null }],
+    incomplete: true
+  })
 })
