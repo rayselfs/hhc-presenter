@@ -108,8 +108,9 @@ export const useBibleStore = create<BibleStore>()((set, get) => ({
         return
       }
 
-      if (!useBibleSettingsStore.getState().selectedVersionId) {
-        useBibleSettingsStore.getState().setSelectedVersionId(versions[0].id)
+      const { selectedVersionId, setSelectedVersionId } = useBibleSettingsStore.getState()
+      if (!versions.some((version) => version.id === selectedVersionId)) {
+        setSelectedVersionId(versions[0].id)
       }
 
       set({ versions, isOffline })

@@ -31,6 +31,9 @@ export interface CloudFolderPickerDialogProps {
   isOpen: boolean
   isImporting?: boolean
   onClose: () => void
+  onOpenJoined?: (localId: string) => void
+  downloadPreference?: string
+  onOpenPreferences?: () => void
   onImport: (folder: CloudRemoteFolder) => void
 }
 
@@ -39,7 +42,10 @@ export default function CloudFolderPickerDialog({
   isOpen,
   isImporting = false,
   onClose,
-  onImport
+  onImport,
+  onOpenJoined,
+  downloadPreference,
+  onOpenPreferences
 }: CloudFolderPickerDialogProps): React.JSX.Element | null {
   const { t } = useTranslation()
   const [folderStack, setFolderStack] = useState<FolderStackEntry[]>([
@@ -113,6 +119,10 @@ export default function CloudFolderPickerDialog({
     void loadFolders(nextStack[nextStack.length - 1].id)
   }
 
+  const isLine = provider.providerType === 'hhc-line'
+  const available = folders.filter((folder) => !folder.localFolderId)
+  const joined = folders.filter((folder) => folder.localFolderId)
+
   if (!isOpen) return null
 
   return (
@@ -124,9 +134,11 @@ export default function CloudFolderPickerDialog({
               <Modal.Heading>
                 <span className="flex items-center gap-2">
                   {provider.icon}
-                  {t('fileExplorer.cloudFolderPicker.title', {
-                    provider: provider.displayName
-                  })}
+                  {isLine
+                    ? t('fileExplorer.cloudFolderPicker.joinTitle')
+                    : t('fileExplorer.cloudFolderPicker.title', {
+                        provider: provider.displayName
+                      })}
                 </span>
               </Modal.Heading>
             </Modal.Header>
@@ -145,7 +157,9 @@ export default function CloudFolderPickerDialog({
                         <ArrowLeft size={16} />
                       </Button>
                     )}
-                    <span className="truncate">{currentFolder.name}</span>
+                    <span className="truncate">
+                      {isLine ? t('fileExplorer.cloudFolderPicker.available') : currentFolder.name}
+                    </span>
                   </div>
 
                   {incomplete && (
@@ -161,7 +175,9 @@ export default function CloudFolderPickerDialog({
                       </Button>
                     </div>
                   )}
-                  <div className="min-h-60 rounded-2xl bg-surface-secondary p-2">
+                  <div
+                    className={`rounded-2xl bg-surface-secondary p-2 ${isLine ? 'min-h-16' : 'min-h-60'}`}
+                  >
                     {isLoading ? (
                       <div className="flex h-56 items-center justify-center text-muted">
                         <Loader2 size={20} className="animate-spin" />
@@ -176,12 +192,14 @@ export default function CloudFolderPickerDialog({
                           {t('fileExplorer.cloudFolderPicker.retry')}
                         </Button>
                       </div>
-                    ) : folders.length === 0 ? (
+                    ) : available.length === 0 && incomplete ? null : available.length === 0 ? (
                       <div className="flex h-56 flex-col items-center justify-center gap-3 px-3 text-sm text-muted">
                         <p role="status">
                           {t(
                             provider.providerType === 'hhc-line'
-                              ? 'fileExplorer.cloudFolderPicker.hhcLineEmpty'
+                              ? joined.length
+                                ? 'fileExplorer.cloudFolderPicker.allJoined'
+                                : 'fileExplorer.cloudFolderPicker.hhcLineEmpty'
                               : 'fileExplorer.cloudFolderPicker.empty'
                           )}
                         </p>
@@ -196,7 +214,7 @@ export default function CloudFolderPickerDialog({
                       </div>
                     ) : (
                       <div className="space-y-1">
-                        {folders.map((folder) => {
+                        {available.map((folder) => {
                           const isSelected = selectedFolder?.remoteItemId === folder.remoteItemId
                           return (
                             <button
@@ -208,17 +226,59 @@ export default function CloudFolderPickerDialog({
                                   ? 'bg-accent text-accent-foreground'
                                   : 'hover:bg-accent hover:text-accent-foreground'
                               ].join(' ')}
+                              aria-pressed={isSelected}
                               onClick={() => setSelectedFolder(folder)}
                               onDoubleClick={() => openFolder(folder)}
                             >
                               <Folder size={16} className="shrink-0" />
-                              <span className="truncate">{folder.name}</span>
+                              <span className="min-w-0">
+                                <span className="block truncate">{folder.name}</span>
+                                {folder.sourceGroupName && (
+                                  <span className="block truncate text-xs">
+                                    {t('fileExplorer.cloudFolderPicker.source', {
+                                      name: folder.sourceGroupName
+                                    })}
+                                  </span>
+                                )}
+                              </span>
                             </button>
                           )
                         })}
                       </div>
                     )}
                   </div>
+                  {!isLoading && !error && joined.length > 0 && (
+                    <section className="space-y-1">
+                      <h3 className="text-sm text-muted">
+                        {t('fileExplorer.cloudFolderPicker.joined')}
+                      </h3>
+                      {joined.map((folder) => (
+                        <Button
+                          key={folder.remoteItemId}
+                          variant="tertiary"
+                          className="w-full justify-between"
+                          onPress={() => {
+                            if (folder.localFolderId) onOpenJoined?.(folder.localFolderId)
+                          }}
+                        >
+                          <span className="truncate">{folder.name}</span>
+                          {t('fileExplorer.cloudFolderPicker.open')}
+                        </Button>
+                      ))}
+                    </section>
+                  )}
+                  {isLine && downloadPreference && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                      <span>
+                        {t('fileExplorer.cloudFolderPicker.downloadPolicy', {
+                          policy: downloadPreference
+                        })}
+                      </span>
+                      <Button size="sm" variant="tertiary" onPress={onOpenPreferences}>
+                        {t('userMenu.preferences')}
+                      </Button>
+                    </div>
+                  )}
                 </div>
               </ShortcutScope>
             </Modal.Body>
@@ -236,7 +296,11 @@ export default function CloudFolderPickerDialog({
                 {isImporting ? (
                   <Loader2 size={16} className="animate-spin" />
                 ) : (
-                  t('fileExplorer.cloudFolderPicker.import')
+                  t(
+                    isLine
+                      ? 'fileExplorer.cloudFolderPicker.join'
+                      : 'fileExplorer.cloudFolderPicker.import'
+                  )
                 )}
               </Button>
             </Modal.Footer>

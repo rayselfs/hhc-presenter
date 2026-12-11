@@ -67,7 +67,7 @@ export default function Sidebar(): React.JSX.Element {
   const isCollapsed = useIsCollapsed()
   const [prefsOpen, setPrefsOpen] = useState(false)
   const [initialPreferenceRoute, setInitialPreferenceRoute] = useState<
-    'general' | 'recovery' | 'bible'
+    'general' | 'recovery' | 'bible' | 'media.general'
   >('general')
   const [mediaOpen, setMediaOpen] = useState(true)
 
@@ -81,9 +81,15 @@ export default function Sidebar(): React.JSX.Element {
       setInitialPreferenceRoute('bible')
       setPrefsOpen(true)
     }
+    const openSyncPreferences = (): void => {
+      setInitialPreferenceRoute('media.general')
+      setPrefsOpen(true)
+    }
+    window.addEventListener(EVENTS.OPEN_SYNC_PREFERENCES, openSyncPreferences)
     window.addEventListener(EVENTS.OPEN_BIBLE_PREFERENCES, openBiblePreferences)
     return () => {
       window.removeEventListener('hhc:open-recovery-center', openRecoveryCenter)
+      window.removeEventListener(EVENTS.OPEN_SYNC_PREFERENCES, openSyncPreferences)
       window.removeEventListener(EVENTS.OPEN_BIBLE_PREFERENCES, openBiblePreferences)
     }
   }, [])

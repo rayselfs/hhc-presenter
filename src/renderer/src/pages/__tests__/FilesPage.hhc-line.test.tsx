@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
     importFolder: vi.fn(),
     refreshFolder: vi.fn()
   })),
+  importFolder: vi.fn(),
   showEmptyAreaMenu: vi.fn(),
   confirm: vi.fn(),
   unlinkSyncRoot: vi.fn(),
@@ -30,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   createExplorerFolder: vi.fn(async () => 'folder'),
   fileState: {
     currentFolderId: 'file-root',
+    navigateToFolder: vi.fn(),
     folders: {} as Record<string, FolderRecord>,
     items: {} as Record<string, AnyItemRecord>,
     _foldersArray: [],
@@ -178,15 +180,24 @@ vi.mock('@renderer/components/Control/FileExplorer/FileExplorerFAB', () => ({
 vi.mock('@renderer/components/Control/FileExplorer/CloudFolderPickerDialog', () => ({
   default: ({
     provider,
-    isOpen
+    isOpen,
+    onImport
   }: {
     provider: { providerType: string; displayName: string; icon: React.ReactNode }
     isOpen: boolean
+    onImport: (folder: { remoteItemId: string; name: string; parentRemoteItemId: null }) => void
   }) =>
     provider.providerType === 'hhc-line' && isOpen ? (
       <div>
         {provider.icon}
-        {provider.displayName} picker open
+        <span>{provider.displayName} picker open</span>
+        <button
+          onClick={() =>
+            onImport({ remoteItemId: 'folder', name: 'Folder', parentRemoteItemId: null })
+          }
+        >
+          Join selected
+        </button>
       </div>
     ) : null
 }))
@@ -240,7 +251,7 @@ describe('FilesPage HHC LINE role resolution', () => {
       supportsFolderNavigation: providerId === 'hhc-line' ? false : undefined,
       getConnectedAccount: vi.fn(async () => null),
       listFolders: mocks.listFolders,
-      importFolder: vi.fn(),
+      importFolder: mocks.importFolder,
       refreshFolder: vi.fn()
     }))
   })
@@ -254,6 +265,28 @@ describe('FilesPage HHC LINE role resolution', () => {
     expect(mocks.listFolders).not.toHaveBeenCalled()
     await userEvent.click(action)
     expect(screen.getByText('LINE group picker open')).toBeInTheDocument()
+  })
+
+  it('remembers skipping discovery on this device for only the signed-in account', async () => {
+    const view = render(<FilesPage />)
+    await userEvent.click(screen.getByRole('button', { name: 'Later' }))
+    view.unmount()
+    const nextView = render(<FilesPage />)
+    expect(screen.queryByRole('button', { name: 'Later' })).not.toBeInTheDocument()
+    mocks.session = { userId: 'user-2', displayName: 'Grace', roles: [] }
+    nextView.rerender(<FilesPage />)
+    expect(screen.getByRole('button', { name: 'Later' })).toBeInTheDocument()
+  })
+  it('navigates directly to the imported root on success', async () => {
+    mocks.importFolder.mockResolvedValue({
+      rootFolderId: 'actual-root',
+      displayName: 'Folder',
+      itemCount: 0
+    })
+    render(<FilesPage />)
+    await userEvent.click(screen.getByRole('button', { name: 'Sync LINE group' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Join selected' }))
+    expect(mocks.fileState.navigateToFolder).toHaveBeenCalledWith('actual-root')
   })
 
   it('explains how to sign in without querying folders while signed out', async () => {
