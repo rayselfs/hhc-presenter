@@ -188,6 +188,14 @@ async function checkResourceRoot(resourceRoot, target) {
     if (packagedFiles.some((file) => file.startsWith('/.local-runtimes/'))) {
       failures.push('Local runtime downloads must not be embedded in app.asar')
     }
+    if (
+      packagedFiles.some(
+        (file) =>
+          file.includes('/packaging/temp-cleanup/') || file.includes('/presenter-temp-cleanup/')
+      )
+    ) {
+      failures.push('Packaging temp cleanup adapter must stay outside app.asar')
+    }
     const pdfWorkers = packagedFiles.filter((file) =>
       /^\/out\/renderer\/assets\/pdf-worker[^/]*\.js$/.test(file)
     )
