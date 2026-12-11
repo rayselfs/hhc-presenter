@@ -1,9 +1,11 @@
-const assert = require('node:assert/strict')
-const { mkdtemp, readFile, rm, symlink, writeFile } = require('node:fs/promises')
-const { createRequire } = require('node:module')
-const { tmpdir } = require('node:os')
-const { join } = require('node:path')
-const test = require('node:test')
+import assert from 'node:assert/strict'
+import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+
+const require = createRequire(import.meta.url)
 
 test('packaging temp cleanup removes only its tracked literal paths', async (t) => {
   const installer = createRequire(require.resolve('electron-winstaller'))

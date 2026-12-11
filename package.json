@@ -27,7 +27,7 @@
     "build:linux": "electron-vite build && electron-builder --linux",
     "prepare:video-engine": "node scripts/prepare-video-engine-runtime.mjs",
     "prepare:video-engine:strict": "node scripts/prepare-video-engine-runtime.mjs --strict",
-    "check:packaged-runtime": "node --test build/packaging/temp-cleanup/compat.test.cjs && node scripts/check-packaged-runtime.mjs",
+    "check:packaged-runtime": "node --test build/packaging/temp-cleanup/compat.test.mjs && node scripts/check-packaged-runtime.mjs",
     "poc:vlc": "electron scripts/vlc-poc.cjs",
     "preview:web": "vite preview --config vite.web.config.ts",
     "test": "vitest run",
