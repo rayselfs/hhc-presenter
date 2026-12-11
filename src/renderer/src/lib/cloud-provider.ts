@@ -21,6 +21,8 @@ export interface HhcLineCloudAuth {
 }
 
 export interface CloudRemoteFolder {
+  sourceGroupName?: string
+  localFolderId?: string
   remoteItemId: string
   name: string
   parentRemoteItemId: string | null
@@ -31,6 +33,7 @@ export type CloudFolderListing =
   | { folders: CloudRemoteFolder[]; incomplete: true }
 
 export interface CloudImportResult {
+  rootFolderId?: string
   connectionId: string
   displayName: string
   folderCount: number

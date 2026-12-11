@@ -1,3 +1,8 @@
+import { Button } from '@heroui/react/button'
+import { EVENTS } from '@renderer/config/events'
+import { dismissSyncFolderPrompt, syncFolderPromptDismissed } from '@renderer/lib/onboarding'
+import { useSettingsStore } from '@renderer/stores/settings'
+import { createHhcLineProviderConnectionId } from '@renderer/lib/sync-db'
 import { useItemSelection } from '@renderer/hooks/useItemSelection'
 import PresentationDraftRecovery from '@renderer/components/Control/Presentation/PresentationDraftRecovery'
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -180,7 +185,14 @@ function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
   const [hasOneDriveConnection, setHasOneDriveConnection] = useState(false)
   const [isOneDrivePickerOpen, setIsOneDrivePickerOpen] = useState(false)
   const [isOneDriveImporting, setIsOneDriveImporting] = useState(false)
-  const [isHhcLinePickerOpen, setIsHhcLinePickerOpen] = useState(false)
+  const downloadPolicy = useSettingsStore((state) => state.defaultSyncOfflinePolicy)
+  const [dismissedFor, setDismissedFor] = useState<string | null>(null)
+  const dismissFolderPrompt = (): void => {
+    if (!session) return
+    dismissSyncFolderPrompt(session.userId)
+    setDismissedFor(session.userId)
+  }
+  const [pickerOwner, setPickerOwner] = useState<string | null>(null)
   const [isHhcLineImporting, setIsHhcLineImporting] = useState(false)
 
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -232,7 +244,7 @@ function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
   const canAddHhcLineFolder = canAddSyncSourceHere
 
   useEffect(() => {
-    setIsHhcLinePickerOpen(false)
+    setPickerOwner(null)
   }, [session?.userId])
   const handleOpenHhcLinePicker = useCallback((): void => {
     if (!canAddHhcLineFolder) return
@@ -240,7 +252,7 @@ function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
       toast.warning(t('fileExplorer.syncSources.hhcLineLoginRequired'))
       return
     }
-    setIsHhcLinePickerOpen(true)
+    setPickerOwner(session.userId)
   }, [canAddHhcLineFolder, session, t])
   const isCurrentFolderReadOnly = useMemo(
     () => shared || isFolderReadOnlyBySyncLink(currentFolderId, foldersById),
@@ -377,10 +389,18 @@ function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
 
   const handleImportHhcLineFolder = useCallback(
     async (folder: CloudRemoteFolder): Promise<void> => {
-      setIsHhcLinePickerOpen(false)
+      setPickerOwner(null)
       setIsHhcLineImporting(true)
+      const owner = sessionRef.current?.userId
+      const generation = getAuthGeneration?.()
       try {
         const result = await hhcLineProvider.importFolder(folder)
+        if (!owner || sessionRef.current?.userId !== owner || getAuthGeneration?.() !== generation)
+          return
+        dismissSyncFolderPrompt(owner)
+        setDismissedFor(owner)
+        if (result.rootFolderId)
+          await useFileExplorerStore.getState().navigateToFolder(result.rootFolderId)
         toast.success(
           t('fileExplorer.syncSources.hhcLineFolderImported', {
             name: result.displayName,
@@ -388,13 +408,14 @@ function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
           })
         )
       } catch (error) {
+        if (sessionRef.current?.userId !== owner || getAuthGeneration?.() !== generation) return
         console.warn('[hhc-line] Failed to import collection', error)
         toast.danger(t('fileExplorer.syncSources.hhcLineImportFailed'))
       } finally {
         setIsHhcLineImporting(false)
       }
     },
-    [hhcLineProvider, t]
+    [hhcLineProvider, getAuthGeneration, t]
   )
 
   const findSyncRootFolder = useCallback((folderId: string): FolderRecord | null => {
@@ -988,6 +1009,26 @@ function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
         selectedCount={selectedCount}
         endContent={cloud ? <PersonalCloudUsage /> : undefined}
       >
+        {mode === 'local' &&
+          canAddHhcLineFolder &&
+          session &&
+          dismissedFor !== session.userId &&
+          !syncFolderPromptDismissed(session.userId) && (
+            <section className="mx-3 mt-3 flex flex-wrap items-center gap-2">
+              <Button
+                variant="secondary"
+                onPress={() => {
+                  dismissFolderPrompt()
+                  handleOpenHhcLinePicker()
+                }}
+              >
+                {t('fileExplorer.cloudFolderPicker.joinTitle')}
+              </Button>
+              <Button variant="tertiary" onPress={dismissFolderPrompt}>
+                {t('fileExplorer.cloudFolderPicker.later')}
+              </Button>
+            </section>
+          )}
         <PresentationDraftRecovery />
         {cloud && <PersonalCloudStatus />}
         <FolderPersistenceStatus
@@ -1022,10 +1063,31 @@ function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
         onImport={(folder) => void handleImportOneDriveFolder(folder)}
       />
       <CloudFolderPickerDialog
+        key={session?.userId}
         provider={hhcLinePickerProvider}
-        isOpen={isHhcLinePickerOpen}
+        downloadPreference={t(`preferences.media.offlinePolicies.${downloadPolicy}`)}
+        onOpenPreferences={() => {
+          setPickerOwner(null)
+          window.dispatchEvent(new Event(EVENTS.OPEN_SYNC_PREFERENCES))
+        }}
+        onOpenJoined={(localId) => {
+          const owner = sessionRef.current?.userId
+          const state = useFileExplorerStore.getState()
+          const root = state.folders[localId]
+          if (
+            !owner ||
+            !root ||
+            root.deletedAt ||
+            root.syncLink?.providerConnectionId !== createHhcLineProviderConnectionId(owner) ||
+            root.syncLink.status === 'access-revoked'
+          )
+            return
+          setPickerOwner(null)
+          void state.navigateToFolder(localId)
+        }}
+        isOpen={Boolean(session && session.userId === pickerOwner)}
         isImporting={isHhcLineImporting}
-        onClose={() => setIsHhcLinePickerOpen(false)}
+        onClose={() => setPickerOwner(null)}
         onImport={(folder) => void handleImportHhcLineFolder(folder)}
       />
       <FolderModal

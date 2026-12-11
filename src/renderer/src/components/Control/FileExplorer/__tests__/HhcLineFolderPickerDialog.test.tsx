@@ -47,7 +47,7 @@ describe('HHC LINE folder picker', () => {
     expect(listFolders).toHaveBeenCalledTimes(1)
 
     await user.click(await screen.findByRole('button', { name: 'Youth' }))
-    await user.click(screen.getByRole('button', { name: 'Add Folder' }))
+    await user.click(screen.getByRole('button', { name: 'Join and sync' }))
     expect(onImport).toHaveBeenCalledWith(expect.objectContaining({ remoteItemId: 'collection-2' }))
   })
 
