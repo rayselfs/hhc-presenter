@@ -50,6 +50,7 @@ it('offers a chapter then a specific verse and only navigates after selection', 
     <>
       <SpeechRecognitionCard />
       <BiblePreview
+        onSelectPassage={vi.fn()}
         selectedVerseIndex={0}
         onSelectedVerseIndexChange={vi.fn()}
         onContextMenu={vi.fn()}
