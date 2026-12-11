@@ -27,7 +27,7 @@
     "build:linux": "electron-vite build && electron-builder --linux",
     "prepare:video-engine": "node scripts/prepare-video-engine-runtime.mjs",
     "prepare:video-engine:strict": "node scripts/prepare-video-engine-runtime.mjs --strict",
-    "check:packaged-runtime": "node scripts/check-packaged-runtime.mjs",
+    "check:packaged-runtime": "node --test build/packaging/temp-cleanup/compat.test.cjs && node scripts/check-packaged-runtime.mjs",
     "poc:vlc": "electron scripts/vlc-poc.cjs",
     "preview:web": "vite preview --config vite.web.config.ts",
     "test": "vitest run",
@@ -106,6 +106,7 @@
     "prettier": "^3.7.4",
     "react": "^19.2.1",
     "react-dom": "^19.2.1",
+    "rimraf": "6.1.4",
     "rollup-plugin-visualizer": "^7.0.1",
     "serwist": "9.5.13",
     "typescript": "^5.9.3",
@@ -113,7 +114,10 @@
     "vitest": "^4.1.2"
   },
   "overrides": {
-    "@electron/rebuild": "4.2.0",
+    "@electron/rebuild": {
+      ".": "4.2.0",
+      "node-gyp": "13.2.0"
+    },
     "sharp": "0.35.5",
     "global-agent": {
       "roarr": "3.3.0"
@@ -128,7 +132,7 @@
     "@electron/asar": "$@electron/asar",
     "tar@^7": "8.1.7",
     "temp": {
-      "rimraf": "2.2.8"
+      "rimraf": "file:build/packaging/temp-cleanup"
     }
   }
 }
