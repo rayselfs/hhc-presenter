@@ -11,6 +11,7 @@ const mockNavigateTo = vi.fn()
 const mockNextChapter = vi.fn()
 const mockPrevChapter = vi.fn()
 const mockRetry = vi.fn()
+const mockSelectPassage = vi.fn()
 
 const storeSingleton: BibleStore = {
   versions: [],
@@ -72,8 +73,8 @@ vi.mock('@renderer/lib/projection-actions', async () => {
 
 vi.mock('@renderer/stores/bible-settings', () => ({
   useBibleSettingsStore: Object.assign(
-    (selector?: (state: { fontSize: number }) => unknown) =>
-      selector ? selector({ fontSize: 90 }) : { fontSize: 90 },
+    (selector?: (state: { fontSize: number; selectedVersionId: number }) => unknown) =>
+      selector ? selector({ fontSize: 90, selectedVersionId: 1 }) : { fontSize: 90 },
     {
       getState: () => ({
         fontSize: 90,
@@ -188,6 +189,7 @@ function renderBiblePreview(): ReturnType<typeof render> {
     const scrollBehaviorRef = useRef<ScrollBehavior>('instant')
     return (
       <BiblePreview
+        onSelectPassage={mockSelectPassage}
         onContextMenu={vi.fn()}
         selectedVerseIndex={0}
         onSelectedVerseIndexChange={vi.fn()}
@@ -205,6 +207,8 @@ describe('BiblePreview', () => {
     vi.clearAllMocks()
     window.HTMLElement.prototype.scrollIntoView = vi.fn()
     Object.assign(storeSingleton, {
+      content: new Map(),
+      isInitialized: true,
       isLoading: false,
       error: null,
       currentPassage: { bookNumber: 1, chapter: 1, verse: 1 },
@@ -339,17 +343,31 @@ describe('BiblePreview', () => {
     expect(mockPrevChapter).toHaveBeenCalled()
   })
 
-  it('shows loading spinner when isLoading is true', () => {
-    applyOverrides({ isLoading: true, getCurrentVerses: () => [] })
+  it('shows loading while the first translation is pending', () => {
+    applyOverrides({ isInitialized: false, isLoading: true, getCurrentVerses: () => [] })
     renderBiblePreview()
-    expect(
-      screen.queryByText('In the beginning God created the heavens and the earth.')
-    ).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('localSpeech.loadingBible')
+    expect(mockStartProjection).not.toHaveBeenCalled()
   })
 
-  it('shows empty state when no verses', () => {
-    applyOverrides({ isLoading: false, error: null, getCurrentVerses: () => [] })
+  it('opens selection when the translation is ready and no passage is selected', () => {
+    applyOverrides({
+      isInitialized: false,
+      currentPassage: null,
+      content: new Map([[1, [storeSingleton.getCurrentBook()!]]])
+    })
     renderBiblePreview()
-    expect(screen.getByText('尚未載入經文內容')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'bible.preview.selectBook' }))
+    expect(mockSelectPassage).toHaveBeenCalledOnce()
+    expect(mockStartProjection).not.toHaveBeenCalled()
+  })
+
+  it('allows retrying a failed translation load', () => {
+    applyOverrides({ isInitialized: false, error: 'offline-no-cache', getCurrentVerses: () => [] })
+    renderBiblePreview()
+    expect(screen.getByRole('status')).toHaveTextContent('bible.errors.loadFailed')
+    fireEvent.click(screen.getByRole('button', { name: 'bible.errors.retry' }))
+    expect(mockRetry).toHaveBeenCalledOnce()
+    expect(mockStartProjection).not.toHaveBeenCalled()
   })
 })

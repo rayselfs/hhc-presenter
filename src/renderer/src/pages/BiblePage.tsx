@@ -260,6 +260,7 @@ export default function BiblePage(): React.JSX.Element {
       ) : (
         <>
           <BiblePreview
+            onSelectPassage={handleOpenSelector}
             onContextMenu={handleContextMenu}
             selectedVerseIndex={selectedVerseIndex}
             onSelectedVerseIndexChange={setSelectedVerseIndex}
