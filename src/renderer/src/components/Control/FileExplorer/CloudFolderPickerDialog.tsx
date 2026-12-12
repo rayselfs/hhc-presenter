@@ -193,7 +193,7 @@ export default function CloudFolderPickerDialog({
                         </Button>
                       </div>
                     ) : available.length === 0 && incomplete ? null : available.length === 0 ? (
-                      <div className="flex h-56 flex-col items-center justify-center gap-3 px-3 text-sm text-muted">
+                      <div className="flex flex-col items-center justify-center gap-3 px-3 py-4 text-sm text-muted">
                         <p role="status">
                           {t(
                             provider.providerType === 'hhc-line'
@@ -231,16 +231,7 @@ export default function CloudFolderPickerDialog({
                               onDoubleClick={() => openFolder(folder)}
                             >
                               <Folder size={16} className="shrink-0" />
-                              <span className="min-w-0">
-                                <span className="block truncate">{folder.name}</span>
-                                {folder.sourceGroupName && (
-                                  <span className="block truncate text-xs">
-                                    {t('fileExplorer.cloudFolderPicker.source', {
-                                      name: folder.sourceGroupName
-                                    })}
-                                  </span>
-                                )}
-                              </span>
+                              <FolderLabel folder={folder} />
                             </button>
                           )
                         })}
@@ -256,12 +247,12 @@ export default function CloudFolderPickerDialog({
                         <Button
                           key={folder.remoteItemId}
                           variant="tertiary"
-                          className="w-full justify-between"
+                          className="h-auto min-h-11 w-full justify-between py-2 text-left"
                           onPress={() => {
                             if (folder.localFolderId) onOpenJoined?.(folder.localFolderId)
                           }}
                         >
-                          <span className="truncate">{folder.name}</span>
+                          <FolderLabel folder={folder} />
                           {t('fileExplorer.cloudFolderPicker.open')}
                         </Button>
                       ))}
@@ -308,5 +299,19 @@ export default function CloudFolderPickerDialog({
         </Modal.Container>
       </Modal.Backdrop>
     </Modal>
+  )
+}
+
+function FolderLabel({ folder }: { folder: CloudRemoteFolder }): React.JSX.Element {
+  const { t } = useTranslation()
+  return (
+    <span className="min-w-0">
+      <span className="block truncate">{folder.name}</span>
+      {folder.sourceGroupName && (
+        <span className="block text-xs whitespace-normal break-all">
+          {t('fileExplorer.cloudFolderPicker.source', { name: folder.sourceGroupName })}
+        </span>
+      )}
+    </span>
   )
 }

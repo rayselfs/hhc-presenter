@@ -429,7 +429,7 @@ test('restores the HHC account session without storing the access token', async 
   await page.locator('[data-slot="modal-backdrop"]').click({ position: { x: 5, y: 5 } })
 
   await page.getByRole('link', { name: /files/i }).click()
-  await page.getByRole('button', { name: 'Add sync folder', exact: true }).click()
+  await page.getByRole('button', { name: 'Add LINE group folder', exact: true }).click()
   const picker = page.getByRole('dialog')
   await expect(picker.getByRole('status')).toContainText(
     'Some collections are temporarily unavailable'

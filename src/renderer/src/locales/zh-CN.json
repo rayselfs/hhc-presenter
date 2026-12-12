@@ -539,8 +539,8 @@
       "localSyncConnected": "已连接 {{name}}，导入 {{count}} 个文件。",
       "localSyncConnectFailed": "无法连接同步文件夹。",
       "oneDriveFolderImported": "已加入 {{name}}，导入 {{count}} 个项目。",
-      "hhcLineFolderImported": "已加入 {{name}}，导入 {{count}} 个项目。",
-      "hhcLineImportFailed": "无法导入 HHC LINE 集合。",
+      "hhcLineFolderImported": "已加入“{{name}}”，共 {{count}} 个项目。离线可用状态请查看各文件。",
+      "hhcLineImportFailed": "无法加入 LINE 群组文件夹。请检查连接与读取权限后重试。",
       "oneDriveLoginRequired": "请先在偏好设置登录 OneDrive。",
       "oneDriveDesktopOnly": "OneDrive 连接目前只支持桌面版。",
       "oneDriveImportFailed": "无法加入 OneDrive 文件夹。",
@@ -561,7 +561,7 @@
       "loadFailed": "无法加载 OneDrive 文件夹。"
     },
     "cloudFolderPicker": {
-      "joinTitle": "加入同步文件夹",
+      "joinTitle": "加入 LINE 群组文件夹",
       "available": "可加入的文件夹",
       "allJoined": "已加入所有可用的文件夹。",
       "source": "来源：{{name}}",
@@ -570,7 +570,7 @@
       "downloadPolicy": "本机下载设置：{{policy}}",
       "join": "加入并同步",
       "later": "稍后",
-      "hhcLineEmpty": "目前没有可加入的 LINE 媒体文件夹。请确认使用已获授权的 HHC 账号，并请群组管理员在“LINE 群组”设置共享文件夹与读取权限。已加入的文件夹会继续同步。",
+      "hhcLineEmpty": "找不到可加入的文件夹。请确认登录的是已获授权的 HHC 账号，并请管理员确认已在原 LINE 群组公告、开启共享并授予读取权限。",
       "title": "选择 {{provider}} 文件夹",
       "back": "返回上一层",
       "empty": "这里没有可加入的文件夹。",

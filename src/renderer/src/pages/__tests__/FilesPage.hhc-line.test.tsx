@@ -267,6 +267,15 @@ describe('FilesPage HHC LINE role resolution', () => {
     expect(screen.getByText('LINE group picker open')).toBeInTheDocument()
   })
 
+  it('keeps discovery available when opening the picker without joining', async () => {
+    const view = render(<FilesPage />)
+    await userEvent.click(screen.getByRole('button', { name: 'Add LINE group folder' }))
+    expect(screen.getByText('LINE group picker open')).toBeInTheDocument()
+    view.unmount()
+    render(<FilesPage />)
+    expect(screen.getByRole('button', { name: 'Later' })).toBeInTheDocument()
+  })
+
   it('remembers skipping discovery on this device for only the signed-in account', async () => {
     const view = render(<FilesPage />)
     await userEvent.click(screen.getByRole('button', { name: 'Later' }))
