@@ -539,8 +539,8 @@
       "localSyncConnected": "已連接 {{name}}，匯入 {{count}} 個檔案。",
       "localSyncConnectFailed": "無法連接同步資料夾。",
       "oneDriveFolderImported": "已加入 {{name}}，匯入 {{count}} 個項目。",
-      "hhcLineFolderImported": "已加入 {{name}}，匯入 {{count}} 個項目。",
-      "hhcLineImportFailed": "無法匯入 HHC LINE 集合。",
+      "hhcLineFolderImported": "已加入「{{name}}」，共 {{count}} 個項目。離線可用狀態請查看各檔案。",
+      "hhcLineImportFailed": "無法加入 LINE 群組資料夾。請檢查連線與讀取權限後重試。",
       "oneDriveLoginRequired": "請先在偏好設定登入 OneDrive。",
       "oneDriveDesktopOnly": "OneDrive 連線目前只支援桌面版。",
       "oneDriveImportFailed": "無法加入 OneDrive 資料夾。",
@@ -561,7 +561,7 @@
       "loadFailed": "無法載入 OneDrive 資料夾。"
     },
     "cloudFolderPicker": {
-      "joinTitle": "加入同步資料夾",
+      "joinTitle": "加入 LINE 群組資料夾",
       "available": "可加入的資料夾",
       "allJoined": "已加入所有可用的資料夾。",
       "source": "來源：{{name}}",
@@ -570,7 +570,7 @@
       "downloadPolicy": "本機下載設定：{{policy}}",
       "join": "加入並同步",
       "later": "稍後",
-      "hhcLineEmpty": "目前沒有可加入的 LINE 媒體資料夾。請確認使用已獲授權的 HHC 帳號，並請群組管理員在「LINE 群組」設定分享資料夾與讀取權限。已加入的資料夾會繼續同步。",
+      "hhcLineEmpty": "找不到可加入的資料夾。請確認登入的是獲授權的 HHC 帳號，並請管理員確認已在原 LINE 群組公告、開啟分享並授予讀取權限。",
       "title": "選擇 {{provider}} 資料夾",
       "back": "返回上一層",
       "empty": "這裡沒有可加入的資料夾。",

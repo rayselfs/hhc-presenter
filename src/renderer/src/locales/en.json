@@ -539,8 +539,8 @@
       "localSyncConnected": "Connected {{name}} and imported {{count}} file(s).",
       "localSyncConnectFailed": "Failed to connect sync folder.",
       "oneDriveFolderImported": "Added {{name}} and imported {{count}} item(s).",
-      "hhcLineFolderImported": "Added {{name}} and imported {{count}} item(s).",
-      "hhcLineImportFailed": "Could not import the HHC LINE collection.",
+      "hhcLineFolderImported": "Joined {{name}} ({{count}} items). Check individual files for offline availability.",
+      "hhcLineImportFailed": "Could not join the LINE group folder. Check your connection and read access, then retry.",
       "oneDriveLoginRequired": "Sign in to OneDrive in Preferences first.",
       "oneDriveDesktopOnly": "OneDrive connection is available in the desktop app only.",
       "oneDriveImportFailed": "Failed to add OneDrive folder.",
@@ -561,7 +561,7 @@
       "loadFailed": "Failed to load OneDrive folders."
     },
     "cloudFolderPicker": {
-      "joinTitle": "Add sync folder",
+      "joinTitle": "Add LINE group folder",
       "available": "Available folders",
       "allJoined": "All available folders are already joined.",
       "source": "Source: {{name}}",
@@ -570,7 +570,7 @@
       "downloadPolicy": "Device download setting: {{policy}}",
       "join": "Join and sync",
       "later": "Later",
-      "hhcLineEmpty": "No LINE media folders are available to add. Check that you are using an authorized HHC account, and ask your group administrator to configure a shared folder and reader access in LINE Groups. Folders already added will keep syncing.",
+      "hhcLineEmpty": "No folders to join. Check your HHC account and ask the administrator to confirm sharing in the original LINE group and grant you read access.",
       "title": "Choose {{provider}} Folder",
       "back": "Back",
       "empty": "No folders are available here.",

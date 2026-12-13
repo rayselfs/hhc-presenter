@@ -1017,10 +1017,8 @@ function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
             <section className="mx-3 mt-3 flex flex-wrap items-center gap-2">
               <Button
                 variant="secondary"
-                onPress={() => {
-                  dismissFolderPrompt()
-                  handleOpenHhcLinePicker()
-                }}
+                isDisabled={isHhcLineImporting}
+                onPress={handleOpenHhcLinePicker}
               >
                 {t('fileExplorer.cloudFolderPicker.joinTitle')}
               </Button>
