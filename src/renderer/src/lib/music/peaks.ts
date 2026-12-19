@@ -36,18 +36,14 @@ export class StereoMeters {
   }
   private async load(): Promise<boolean> {
     if (!this.ctx.audioWorklet) return false
-    // Local file documents have opaque origins in Chromium.
-    const file = location.protocol === 'file:'
-    const url = file
-      ? 'data:text/javascript;charset=utf-8,' + encodeURIComponent(processor)
-      : URL.createObjectURL(new Blob([processor], { type: 'text/javascript' }))
+    const url = URL.createObjectURL(new Blob([processor], { type: 'text/javascript' }))
     try {
       await this.ctx.audioWorklet.addModule(url)
       return true
     } catch {
       return false
     } finally {
-      if (!file) URL.revokeObjectURL(url)
+      URL.revokeObjectURL(url)
     }
   }
   attach(index: number, source: GainNode): void {

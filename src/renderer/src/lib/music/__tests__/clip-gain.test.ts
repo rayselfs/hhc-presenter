@@ -41,7 +41,7 @@ it('keeps existing faders, mappings and media at unity clip gain on v0 migration
   )
   await useMusicStore.persist.rehydrate()
   expect(useMusicStore.getState().config).toEqual(config)
-  expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ version: 1, state: { config } })
+  expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ version: 2, state: { config } })
   useMusicStore.getState().edit((c) => {
     const s = c.boards[0].songs[0]
     s.clipGainDb = -12.3

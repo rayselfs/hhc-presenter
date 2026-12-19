@@ -91,7 +91,7 @@ export default function PadButton({
       }}
       onClick={(e) => {
         if (edit) select()
-        else if (!e.detail && pad?.mode !== 'gate') {
+        else if (!e.detail && pad?.mode !== 'gate' && pad?.mode !== 'repeat') {
           down(token('click'))
           up(token('click'))
         }
@@ -111,7 +111,11 @@ export default function PadButton({
         )}
       </span>
       <span>{pad?.label}</span>
-      {pad?.mode === 'gate' ? <Hand size={12} /> : pad?.loop ? <Repeat2 size={13} /> : null}
+      {pad?.mode === 'gate' ? (
+        <Hand size={12} />
+      ) : pad?.loop || pad?.mode === 'repeat' ? (
+        <Repeat2 size={13} />
+      ) : null}
     </button>
   )
 }

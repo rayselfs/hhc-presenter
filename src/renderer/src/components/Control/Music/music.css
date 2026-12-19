@@ -624,3 +624,15 @@
 .music-workbench .mp-trim input[type='range'] {
   accent-color: #8abbdc;
 }
+.music-workbench[data-editing='true'] {
+  grid-template-rows: auto minmax(450px, 1fr) 205px;
+}
+.mp-scene-info select {
+  max-width: 165px;
+}
+.mp-scene-info b {
+  max-width: 38%;
+}
+.mp-launch-settings select {
+  max-width: 61%;
+}

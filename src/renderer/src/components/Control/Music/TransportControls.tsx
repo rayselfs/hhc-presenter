@@ -21,28 +21,28 @@ export default function TransportControls(): React.JSX.Element | null {
       >
         {t(sections ? 'music.sections' : 'music.free')}
       </button>
+      <label>
+        <input
+          type="number"
+          aria-label="BPM"
+          min={40}
+          max={240}
+          step={1}
+          defaultValue={bpm}
+          disabled={locked}
+          onBlur={(e) => {
+            const value = Math.min(240, Math.max(40, Math.round(+e.target.value || bpm)))
+            engine.configure({ bpm: value })
+            e.target.value = String(engine.snapshot().transport.bpm)
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') e.currentTarget.blur()
+          }}
+        />
+        BPM · 4/4
+      </label>
       {sections && (
         <>
-          <label>
-            <input
-              type="number"
-              aria-label="BPM"
-              min={40}
-              max={240}
-              step={1}
-              defaultValue={bpm}
-              disabled={locked}
-              onBlur={(e) => {
-                const value = Math.min(240, Math.max(40, Math.round(+e.target.value || bpm)))
-                engine.configure({ bpm: value })
-                e.target.value = String(engine.snapshot().transport.bpm)
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') e.currentTarget.blur()
-              }}
-            />
-            BPM · 4/4
-          </label>
           <select
             aria-label={t('music.grid')}
             disabled={locked}
@@ -56,12 +56,12 @@ export default function TransportControls(): React.JSX.Element | null {
           <button disabled={locked} onClick={() => engine.configure({ keep: !keep })}>
             {t(keep ? 'music.keep' : 'music.silence')}
           </button>
-          {scheduled && (
-            <button data-testid="cancel-scene" onClick={() => engine.cancelRow()}>
-              {t('music.cancelRow')}
-            </button>
-          )}
         </>
+      )}
+      {scheduled && (
+        <button data-testid="cancel-scene" onClick={() => engine.cancelRow()}>
+          {t('music.cancelRow')}
+        </button>
       )}
     </>
   )

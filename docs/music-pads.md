@@ -14,13 +14,24 @@ Stop the music and switch **Free launch** to **Scenes**. Set BPM, 4/4 launch qua
 
 Prepare the bank, then launch from the right column in Live. The first launch establishes the downbeat. Later launches use the audio clock with a 50 ms scheduling margin. Cancel an upcoming launch with **Cancel launch**. An invalid row leaves the current audio playing. A new valid row replaces the pending row.
 
-Use trimmed, tempo-matched whole-bar loops in Toggle mode. Gate pads and duplicate groups are excluded from row launches. Check for leading silence, clicks and matching tempo by ear. Length checks cannot validate the musical content. There is no automatic warping or synchronization to the backing player.
+Use trimmed, tempo-matched whole-bar loops in Toggle mode. A row with Gate or Repeat pads or duplicate groups cannot launch. Check for leading silence, clicks and matching tempo by ear. Length checks cannot validate the musical content. There is no automatic warping or synchronization to the backing player.
+
+The status line shows the current scene, upcoming scene and target beat, including tracks scheduled to stop. Each track displays loop progress or time remaining for a one-shot. In Edit, choose an optional Follow Action on a row. After 1–128 bars it can repeat, advance (wrapping to the first row), jump to a specific row or stop the pad tracks. Use **Free launch** for a backing track with layered pads. **Scenes** uses the pad tracks alone. Check the next row before performing. Cancel the pending change to break the chain.
+
+## Pad regions and timing
+
+- Prepare a bank, enter Edit and select a pad. Drag the waveform handles or enter start and end times in seconds. The loop range must fit inside the trimmed region. Loop playback begins at the loop start. Use the note button to fit whole bars at the selected tempo. These settings leave the source file intact.
+- Use the default launch behavior for immediate sound effects and free layering. For an individual pad, choose immediate, next beat or next bar. Row launches use the global setting. One quantized change can be pending at a time.
+- Hold **Repeat** for a hit every beat or bar. A shorter sound leaves silence between hits. Release to stop. **Legato** switches to another clip on the same track at the corresponding playback position. Use matching lengths for a seamless handoff.
+- **M** mutes a track or backing. **S** lets you hear the selected channels through the main output. Neither changes the stored faders. Stereo meters hold overload indicators until clicked. A dash indicates unavailable metering. The sample peak display does not limit the output.
 
 ## MIDI input
 
 1. In Edit, connect MIDI and select an input. Select a pad to learn its Note or volume CC. You can also learn an absolute CC for tracks 1–8, backing or main output. Confirm before replacing a mapping.
 2. For the original **AKAI APC mini**, choose the preset and review any replacements. It maps channel 1 CC 48–55 to tracks 1–8 and CC 56 to backing. The rightmost physical fader controls only backing. Main output remains independent. Note assignments and other ports are preserved. If your device sends different numbers, learn each fader manually.
 3. Return to Live to play. Move a fader through its current value to take control, including after reconnecting or recovering audio. Live mode locks assignments. Re-select a disconnected device. Use on-screen controls when MIDI is unavailable.
+
+For the original APC mini, optionally enable the 8 × 8 grid in Edit and select the LED output separately. The grid follows the selected bank. Learned notes take priority. Red means unprepared, yellow ready, green playing and flashing green queued. Select the port again after a disconnect. Check the physical orientation, notes and colors in rehearsal before relying on them. This profile targets the original controller only.
 
 Each pad stores its own gain. The eight track faders and the backing fader are shared across songs. Check levels when changing songs.
 

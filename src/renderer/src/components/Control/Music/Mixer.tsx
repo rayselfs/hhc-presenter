@@ -14,7 +14,7 @@ function Meter({ index }: { index: number }): React.JSX.Element {
     if (!el || !engine || !enabled) return
     const timer = setInterval(() => {
       const meter = engine.meter(index)
-      el.title = t('music.' + (!meter && index === 8 ? 'meterOff' : 'clearPeak'))
+      el.title = t(!meter && index === 8 ? 'music.meterOff' : 'music.clearPeak')
       el.classList.toggle('missing', index === 8 && !meter)
       for (let i = 0; i < 2; i++) {
         const lane = el.children[i] as HTMLElement
@@ -49,8 +49,8 @@ export function MixSwitches({ index, label }: { index: number; label: string }):
       {(['mute', 'solo'] as const).map((mode) => (
         <button
           key={mode}
-          aria-label={t('music.' + mode) + ' ' + label}
-          title={t('music.' + mode)}
+          aria-label={t(mode === 'mute' ? 'music.mute' : 'music.solo') + ' ' + label}
+          title={t(mode === 'mute' ? 'music.mute' : 'music.solo')}
           aria-pressed={(mode === 'mute' ? mute : solo)?.includes(index) ?? false}
           onClick={() => engine?.toggleMix(mode, index)}
         >
@@ -115,27 +115,4 @@ export function Mixer({ index }: { index: number }): React.JSX.Element {
     </div>
   )
 }
-export function Wave({ id, color }: { id: string; color: string }): React.JSX.Element {
-  const service = useMusicEngine()
-  const samples = service?.samples(id)
-  const canvas = useRef<HTMLCanvasElement>(null)
-  useEffect(() => {
-    const ctx = canvas.current?.getContext('2d')
-    if (!ctx) return
-    ctx.clearRect(0, 0, 1000, 110)
-    if (!samples) return
-    ctx.fillStyle = color
-    for (let x = 0; x < 1000; x++) {
-      const start = Math.floor((x * samples.length) / 1000)
-      const end = Math.floor(((x + 1) * samples.length) / 1000)
-      let high = 0,
-        low = 0
-      for (let i = start; i < end; i++) {
-        high = Math.max(high, samples[i])
-        low = Math.min(low, samples[i])
-      }
-      ctx.fillRect(x, 55 - high * 54, 1, Math.max(1, (high - low) * 54))
-    }
-  }, [samples, color])
-  return <canvas className="mp-wave" width={1000} height={110} ref={canvas} />
-}
+export { Wave } from './ClipRegion'

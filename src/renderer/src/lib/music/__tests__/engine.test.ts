@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
+import { newBank } from '../../../stores/music'
 import { MusicEngine } from '../engine'
 import { localAudio, readLimited } from '../assets'
 import type { FolderRecord, FileItemRecord } from '@shared/types/folder'
@@ -62,7 +63,7 @@ describe('local music', () => {
     const decode = vi
       .fn()
       .mockReturnValueOnce(pending.promise)
-      .mockResolvedValue({ length: 8, numberOfChannels: 1 })
+      .mockResolvedValue({ length: 8, numberOfChannels: 1, sampleRate: 48000 })
     const start = vi.fn()
     const node = {
       connect: vi.fn(),
@@ -90,7 +91,7 @@ describe('local music', () => {
     await vi.waitFor(() => expect(decode).toHaveBeenCalledOnce())
     engine.panic()
     await engine.prepare('x', 'pad')
-    pending.resolve({ length: 8, numberOfChannels: 1 } as AudioBuffer)
+    pending.resolve({ length: 8, numberOfChannels: 1, sampleRate: 48000 } as AudioBuffer)
     await first
     expect(engine.snapshot().ready).toEqual(['pad:x'])
     expect(start).not.toHaveBeenCalled()
@@ -255,7 +256,7 @@ it('keeps staged and current gain in sync, stops a pending track and never leave
       removeAttribute = vi.fn()
     }
   )
-  const nodes: { stop: ReturnType<typeof vi.fn> }[] = []
+  const nodes: { stop: ReturnType<typeof vi.fn>; start: ReturnType<typeof vi.fn> }[] = []
   const ctx = {
     state: 'running',
     currentTime: 0,
@@ -369,6 +370,81 @@ it('keeps staged and current gain in sync, stops a pending track and never leave
   engine.launch([b], false, ['keep', 'stop'])
   engine.press({ ...oneShot, mode: 'gate' }, 'second')
   expect(engine.snapshot()).toMatchObject({ scheduled: false, error: 'sceneConflict' })
+  engine.panic()
+  const clip = { ...a, channel: 0, color: 0, start: 0.1, end: 1.6, loopStart: 0.25, loopEnd: 1.25 }
+  engine.configure({ sections: false })
+  engine.press({ ...clip, loop: false }, 'tap')
+  expect(nodes.at(-1)?.start).toHaveBeenCalledWith(ctx.currentTime, 0.1, 1.5)
+  engine.stopChannel()
+  engine.press(clip, 'loop')
+  ctx.currentTime += 0.375
+  engine.press({ ...clip, id: 'legato', legato: true }, 'second')
+  expect(nodes.at(-1)?.start).toHaveBeenCalledWith(ctx.currentTime, 0.625)
+  expect(engine.snapshot().active).toHaveLength(1)
+  engine.panic()
+  engine.press({ ...clip, mode: 'repeat', loop: false, quantum: 1 }, 'key')
+  expect(engine.snapshot().queued).toHaveLength(1)
+  engine.release('key')
+  expect(engine.snapshot().queued).toHaveLength(0)
+  engine.press({ ...clip, mode: 'repeat', loop: false, quantum: 1 }, 'key')
+  ctx.currentTime += 0.1
+  expect(engine.trackStatus(0)?.length).toBe(0.5)
+  engine.release('key')
+  expect(engine.snapshot().active).toHaveLength(0)
+  for (let i = 0; i < 7; i++) engine.press({ ...a, id: 'existing' + i, channel: i }, 'tap')
+  engine.press({ ...a, id: 'queued', quantum: 4, channel: 7 }, 'tap')
+  engine.press({ ...a, id: 'extra', channel: 2 }, 'tap')
+  expect(engine.snapshot().error).toBe('limit')
+  expect(engine.snapshot().active).toHaveLength(7)
+  engine.cancelRow()
+  engine.press({ ...a, id: 'extra', channel: 2 }, 'tap')
+  expect(engine.snapshot().active).toHaveLength(8)
+  engine.panic()
+  engine.configure({ sections: true })
+  const page = newBank()
+  page.pads[0] = { ...a, channel: 0, color: 0 }
+  page.pads[8] = { ...a, channel: 0, id: 'second', color: 1 }
+  page.rows[0] = 'Verse'
+  page.rows[1] = 'Chorus'
+  page.follow = { 0: { action: 'next', bars: 1 }, 1: { action: 'stop', bars: 1 } }
+  engine.launchScene(() => page, 0)
+  ctx.currentTime += 0.06
+  engine.trackStatus(0)
+  expect(engine.snapshot()).toMatchObject({ scene: 'Verse', nextScene: 'Chorus', boundary: '2.1' })
+  ctx.currentTime += 2
+  engine.trackStatus(0)
+  expect(engine.snapshot()).toMatchObject({ scene: 'Chorus', stopping: [0] })
+  ctx.currentTime += 2
+  engine.trackStatus(0)
+  expect(engine.snapshot()).toMatchObject({ scheduled: false, active: [] })
+  engine.launchScene(() => page, 0)
+  ctx.currentTime += 0.06
+  engine.trackStatus(0)
+  engine.cancelRow()
+  ctx.currentTime += 3
+  engine.trackStatus(0)
+  expect(engine.snapshot()).toMatchObject({ scheduled: false, scene: 'Verse' })
+  engine.panic()
+  page.pads[8] = null
+  engine.launchScene(() => page, 0)
+  ctx.currentTime += 0.06
+  engine.trackStatus(0)
+  expect(engine.snapshot().nextScene).toBe('Chorus')
+  ctx.currentTime += 2
+  engine.trackStatus(0)
+  expect(engine.snapshot()).toMatchObject({ scene: 'Chorus', stopping: [0] })
+  engine.panic()
+  ctx.currentTime += 2
+  engine.trackStatus(0)
+  expect(engine.snapshot()).toMatchObject({ scheduled: false, active: [] })
+  page.follow = { 0: { action: 'again', bars: 1 } }
+  engine.launchScene(() => page, 0)
+  ctx.currentTime += 0.06
+  for (let i = 0; i < 50; i++) {
+    engine.trackStatus(0)
+    expect(engine.snapshot().boundary).toBe(i + 2 + '.1')
+    ctx.currentTime += 2
+  }
   engine.panic()
   engine.launch([b, { ...a, itemId: 'missing' }])
   expect(engine.snapshot().queued).toHaveLength(0)

@@ -11,11 +11,18 @@ const id = z.string().check(z.minLength(1))
 const name = z.string().check(z.maxLength(100))
 const gain = z.number().check(z.gte(0), z.lte(1))
 const clipGainDb = z.catch(z.number().check(z.gte(minClipDb), z.lte(maxClipDb)), 0)
+const point = z.optional(z.number().check(z.gte(0), z.lte(90)))
 const pad = z.object({
+  start: point,
+  end: point,
+  loopStart: point,
+  loopEnd: point,
+  legato: z.optional(z.boolean()),
+  quantum: z.optional(z.literal([0, 1, 4])),
   id,
   label: name,
   itemId: id,
-  mode: z.enum(['toggle', 'gate', 'trigger']),
+  mode: z.enum(['toggle', 'gate', 'trigger', 'repeat']),
   gain,
   clipGainDb,
   group: name,
@@ -24,6 +31,15 @@ const pad = z.object({
   color: z.int().check(z.gte(0), z.lte(7))
 })
 const bank = z.object({
+  follow: z.optional(
+    z.record(
+      z.string(),
+      z.object({
+        bars: z.int().check(z.gte(1), z.lte(128)),
+        action: z.union([z.enum(['next', 'again', 'stop']), z.int().check(z.gte(0), z.lte(7))])
+      })
+    )
+  ),
   id,
   name,
   rows: z.array(name).check(z.length(8)),
@@ -114,10 +130,10 @@ export const useMusicStore = create<MusicStore>()(
     {
       name: createPersistName('music'),
       storage: hhcPersistStorage,
-      version: 1,
+      version: 2,
       // Parsing inserts unity trim for pre-v1 songs and pads, retaining all faders.
       migrate: (saved, version) => {
-        if (version !== 0) throw new Error('Unsupported music configuration')
+        if (version !== 0 && version !== 1) throw new Error('Unsupported music configuration')
         return persistedMusic.parse(saved)
       },
       partialize: ({ config }) => ({ config }),

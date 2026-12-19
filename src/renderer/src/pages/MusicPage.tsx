@@ -32,6 +32,7 @@ import {
   newBank,
   newSong,
   newBoard,
+  type MusicPageData,
   type MusicPad
 } from '../stores/music'
 import { useFileExplorerStore, addFileItemToStore } from '../stores/file-explorer'
@@ -100,6 +101,14 @@ export default function MusicPage(): React.JSX.Element | null {
   const songName = (i: number): string => board.songs[i].name || tr('song') + ' ' + (i + 1)
   const current = live.song && names.get(live.song)
   const selected = slot % 8
+  const row = Math.floor(slot / 8)
+  const action = page.follow?.[row]
+  const setAction = (next?: NonNullable<MusicPageData['follow']>[number]): void =>
+    edit((c) => {
+      const target = c.boards[boardIndex].songs[songIndex].pages[pageIndex]
+      if (next) (target.follow ??= {})[row] = next
+      else if (target.follow) delete target.follow[row]
+    })
   if (!engine) return null
   const ready = live.ready.includes('song:' + song.backing)
   const playing =
@@ -276,7 +285,7 @@ export default function MusicPage(): React.JSX.Element | null {
     </div>
   )
   return (
-    <div className="music-workbench">
+    <div className="music-workbench" data-editing={editing}>
       <div className="mp-top">
         <button title={tr('back')} aria-label={tr('back')} onClick={() => navigate('/timer')}>
           <Timer size={17} />
@@ -575,7 +584,63 @@ export default function MusicPage(): React.JSX.Element | null {
               </button>
             )}
           </div>
-          {live.transport.sections && (live.scene || live.scheduled) && (
+          {live.transport.sections && editing && (
+            <div className="mp-scene-info mp-line">
+              <b>
+                {tr('sceneName')} {row + 1} {page.rows[row]}
+              </b>
+              <label>
+                {tr('followAction')}
+                <select
+                  data-testid="scene-follow"
+                  value={action?.action ?? ''}
+                  onChange={(e) => {
+                    const value = e.target.value
+                    if (!value) return setAction()
+                    setAction({
+                      action:
+                        value === 'again' || value === 'next' || value === 'stop'
+                          ? value
+                          : Number(value),
+                      bars: action?.bars ?? 4
+                    })
+                  }}
+                >
+                  <option value="">{tr('none')}</option>
+                  <option value="next">{tr('nextRow')}</option>
+                  <option value="again">{tr('again')}</option>
+                  <option value="stop">{tr('stop')}</option>
+                  {page.rows.map((label, i) => (
+                    <option key={i} value={i}>
+                      → {i + 1} {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {action && (
+                <label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={128}
+                    data-testid="scene-bars"
+                    key={page.id + ':' + row}
+                    defaultValue={action.bars}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') e.currentTarget.blur()
+                    }}
+                    onBlur={(e) => {
+                      const bars = Math.max(1, Math.min(128, Math.round(+e.target.value || 1)))
+                      setAction({ ...action, bars })
+                      e.target.value = String(bars)
+                    }}
+                  />
+                  {tr('bars')}
+                </label>
+              )}
+            </div>
+          )}
+          {(live.scene || live.scheduled) && (
             <div className="mp-scene-info" role="status">
               {live.scene && <b>▶ {live.scene}</b>}
               {live.scheduled && (
@@ -675,9 +740,16 @@ export default function MusicPage(): React.JSX.Element | null {
                   data-testid="pad-mode"
                   aria-label={tr('mode')}
                   value={pad.mode}
-                  onChange={(e) => editPad({ mode: e.target.value as MusicPad['mode'] })}
+                  onChange={(e) => {
+                    const mode = e.target.value as MusicPad['mode']
+                    editPad(
+                      mode === 'repeat'
+                        ? { mode, loop: false, legato: false, quantum: pad.quantum || 1 }
+                        : { mode }
+                    )
+                  }}
                 >
-                  {['trigger', 'toggle', 'gate'].map((m) => (
+                  {['trigger', 'toggle', 'gate', 'repeat'].map((m) => (
                     <option key={m} value={m}>
                       {tr(m)}
                     </option>
@@ -687,11 +759,46 @@ export default function MusicPage(): React.JSX.Element | null {
                   <input
                     type="checkbox"
                     data-testid="pad-loop"
+                    disabled={pad.mode === 'repeat'}
                     checked={pad.loop}
                     onChange={(e) => editPad({ loop: e.target.checked })}
                   />
                   {tr('loop')}
                 </label>
+              </div>
+              <div className="mp-line mp-launch-settings">
+                <select
+                  data-testid="pad-quantum"
+                  aria-label={tr('grid')}
+                  title={tr('grid')}
+                  value={pad.quantum ?? ''}
+                  onChange={(e) =>
+                    editPad({
+                      quantum:
+                        e.target.value === '' ? undefined : (Number(e.target.value) as 0 | 1 | 4)
+                    })
+                  }
+                >
+                  {pad.mode !== 'repeat' && (
+                    <>
+                      <option value="">{tr('follow')}</option>
+                      <option value="0">{tr('now')}</option>
+                    </>
+                  )}
+                  <option value="1">{tr('beat')}</option>
+                  <option value="4">{tr('bar')}</option>
+                </select>
+                {pad.mode !== 'repeat' && (
+                  <label title={tr('legato')}>
+                    <input
+                      type="checkbox"
+                      data-testid="pad-legato"
+                      checked={!!pad.legato}
+                      onChange={(e) => editPad({ legato: e.target.checked })}
+                    />
+                    Legato
+                  </label>
+                )}
               </div>
               <input
                 maxLength={100}
@@ -749,7 +856,18 @@ export default function MusicPage(): React.JSX.Element | null {
                   <button
                     disabled={previewBusy || !live.ready.includes('pad:' + pad.itemId)}
                     onClick={() =>
-                      engine.press({ ...pad, loop: false, mode: 'trigger' }, 'preview')
+                      engine.press(
+                        {
+                          ...pad,
+                          start: pad.loop ? (pad.loopStart ?? pad.start) : pad.start,
+                          end: pad.loop ? (pad.loopEnd ?? pad.end) : pad.end,
+                          loop: false,
+                          mode: 'trigger',
+                          legato: false,
+                          quantum: 0
+                        },
+                        'preview'
+                      )
                     }
                     title={tr(previewBusy ? 'previewBusy' : 'preview')}
                   >
@@ -789,7 +907,7 @@ export default function MusicPage(): React.JSX.Element | null {
             />
           )}
           {pad && live.ready.includes('pad:' + pad.itemId) ? (
-            <Wave id={pad.itemId} color={colors[pad.color]} />
+            <Wave pad={pad} edit={editing ? editPad : undefined} color={colors[pad.color]} />
           ) : (
             <div className="mp-empty">
               {tr(!editing && !elements.length ? 'start' : pad ? 'prepareHelp' : 'assignHelp')}

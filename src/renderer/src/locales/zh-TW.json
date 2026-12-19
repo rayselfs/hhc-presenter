@@ -1584,7 +1584,7 @@
     "launch": "啟動整列",
     "cancelRow": "取消待播",
     "late": "已錯過切換時間，請重試。",
-    "unaligned": "請用整小節循環並設為切換。同列不得使用按住或重複互斥組。",
+    "unaligned": "循環須為整小節且用切換模式。段落不可含按住、按住重複或重複的互斥組。",
     "emptyCell": "此空格的動作",
     "follow": "沿用上方設定",
     "sceneName": "段落",
@@ -1605,6 +1605,17 @@
     "clearPeak": "清除左右聲道過載警示",
     "meterOff": "無法讀取峰值",
     "next": "待播",
-    "stopping": "待停音軌"
+    "stopping": "待停音軌",
+    "region": "裁切",
+    "regionStart": "起點",
+    "regionEnd": "終點",
+    "repeat": "按住重複",
+    "badRegion": "片段範圍無效，請重新設定起訖點。",
+    "legato": "接續同軌位置",
+    "followAction": "自動換段",
+    "bars": "小節後",
+    "nextRow": "下一段",
+    "again": "重播本段",
+    "snapLoop": "將循環終點對齊最近的完整小節"
   }
 }

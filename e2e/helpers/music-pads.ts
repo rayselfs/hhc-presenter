@@ -30,8 +30,25 @@ export async function simulateMidi(page: Page): Promise<void> {
       onmidimessage: null as null | ((event: unknown) => void),
       close: async (): Promise<void> => {}
     }
+    const lights: number[] = []
+    const output = {
+      id: 'leds',
+      name: 'APC mini',
+      state: 'connected',
+      send: ([, note, color]: number[]) => {
+        lights[note] = color
+      },
+      close: async (): Promise<void> => {}
+    }
+    Reflect.set(window, 'lights', lights)
+    Reflect.set(window, 'keyDown', (note: number, value: number) =>
+      input.onmidimessage?.({ target: input, data: new Uint8Array([144, note, value]) })
+    )
     Object.defineProperty(navigator, 'requestMIDIAccess', {
-      value: async () => ({ inputs: new Map([[input.id, input]]) })
+      value: async () => ({
+        inputs: new Map([[input.id, input]]),
+        outputs: new Map([[output.id, output]])
+      })
     })
     Reflect.set(window, 'sendCC', (cc: number, value: number) =>
       input.onmidimessage?.({ target: input, data: new Uint8Array([176, cc, value]) })

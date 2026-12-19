@@ -5,8 +5,7 @@ import {
   useMusicRuntime,
   useMusicSelection,
   useMusicStore,
-  type MusicPageData,
-  type MusicPad
+  type MusicPageData
 } from '@renderer/stores/music'
 import { colors } from './colors'
 import { Mixer, TrackProgress } from './Mixer'
@@ -68,6 +67,7 @@ export default function SessionGrid({
               className="mp-scene-name"
               maxLength={100}
               value={page.rows[row]}
+              onFocus={() => select(row * 8 + selected)}
               aria-label={tr('sceneName') + ' ' + (row + 1)}
               placeholder={tr('sceneName') + ' ' + (row + 1)}
               onChange={(e) =>
@@ -85,16 +85,18 @@ export default function SessionGrid({
               }
               onClick={() => {
                 if (live.transport.sections && !editing) {
-                  engine.launch(
-                    page.pads.slice(row * 8, row * 8 + 8).filter((p): p is MusicPad => !!p),
-                    false,
-                    page.empty.slice(row * 8, row * 8 + 8),
-                    page.rows[row] || tr('sceneName') + ' ' + (row + 1)
-                  )
+                  engine.launchScene(() => {
+                    const current =
+                      useMusicStore.getState().config.boards[boardIndex]?.songs[songIndex]?.pages[
+                        pageIndex
+                      ]
+                    return current?.id === page.id ? current : undefined
+                  }, row)
                 } else select(row * 8 + selected)
               }}
             >
               {live.transport.sections && !editing && <Play size={12} fill="currentColor" />}
+              {live.transport.sections && page.follow?.[row] && <span>↪</span>}
               <span>{String(row + 1).padStart(2, '0')}</span>
               {live.transport.sections && page.rows[row] ? (
                 <b>{page.rows[row]}</b>

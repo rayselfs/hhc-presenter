@@ -1,4 +1,7 @@
+import type { MusicPageData } from '../../stores/music'
 import {
+  begin,
+  region,
   type Clip as Voice,
   type Transport,
   defaultTransport,
@@ -14,7 +17,13 @@ export type Pad = {
   id: string
   label: string
   itemId: string
-  mode: 'trigger' | 'gate' | 'toggle'
+  mode: 'trigger' | 'gate' | 'toggle' | 'repeat'
+  start?: number
+  end?: number
+  loopStart?: number
+  loopEnd?: number
+  quantum?: 0 | 1 | 4
+  legato?: boolean
   loop: boolean
   group: string
   gain: number
@@ -467,6 +476,10 @@ export class MusicEngine {
   meter(index: number): Peaks | undefined {
     return this.mix?.meters.read(index)
   }
+  duration(id: string): number {
+    const b = this.buffers.get(id)
+    return b ? b.length / b.sampleRate : 0
+  }
   samples(itemId: string): Float32Array | undefined {
     return this.buffers.get(itemId)?.getChannelData(0)
   }
@@ -605,16 +618,47 @@ export class MusicEngine {
     if (!this.active.size) this.origin = undefined
     this.publish()
   }
+  launchScene(read: () => MusicPageData | undefined, row: number, at?: number): void {
+    const page = read()
+    if (!page) return
+    const first = row * 8
+    const pads = page.pads.slice(first, first + 8).flatMap((p) => (p ? [p] : []))
+    const action = page.follow?.[row]
+    const follow = action
+      ? (started: number): void => {
+          const next = started + (action.bars * 240) / this.transport.bpm
+          const target = action.action
+          if (target === 'stop') this.launch([], false, Array(8).fill('stop'), '■', next)
+          else
+            this.launchScene(
+              read,
+              target === 'next' ? (row + 1) % 8 : target === 'again' ? row : target,
+              next
+            )
+        }
+      : undefined
+    this.launch(
+      pads,
+      false,
+      page.empty.slice(first, first + 8),
+      page.rows[row] || String(row + 1),
+      at,
+      follow
+    )
+  }
   launch(
     pads: Pad[],
     single = false,
     empty: ('default' | 'keep' | 'stop')[] = [],
-    name?: string
+    name?: string,
+    deadline?: number,
+    follow?: (at: number) => void,
+    token?: string
   ): void {
     this.switcher.settle()
     const mix = this.mix
     const { sections, bpm, quantum, keep } = this.transport
-    if (!sections || !mix || mix.ctx.state !== 'running' || this.fadeTimer) return
+    if ((!sections && !single) || !mix || mix.ctx.state !== 'running' || this.fadeTimer) return
     const columns = new Set<number>()
     const groups = new Set<string>()
     for (const p of pads) {
@@ -623,12 +667,24 @@ export class MusicEngine {
         this.fail('prepare')
         return
       }
+      const span = region(p, buffer)
+      if (!span.length) {
+        this.fail('badRegion')
+        return
+      }
       if (
         p.channel === undefined ||
         columns.has(p.channel) ||
-        p.mode === 'gate' ||
+        (!single && (p.mode === 'gate' || p.mode === 'repeat')) ||
         (p.group && groups.has(p.group)) ||
-        (p.loop && (!aligned(buffer, bpm) || p.mode !== 'toggle'))
+        (sections &&
+          p.loop &&
+          p.mode !== 'repeat' &&
+          (!aligned(
+            { length: span.length * buffer.sampleRate, sampleRate: buffer.sampleRate },
+            bpm
+          ) ||
+            p.mode !== 'toggle'))
       ) {
         this.fail('unaligned')
         return
@@ -638,8 +694,9 @@ export class MusicEngine {
     }
     // Resolve any previous boundary before taking the outgoing-voice snapshot.
     this.switcher.cancel()
-    if (!this.active.size) this.origin = undefined
-    const at = gridTime(mix.ctx.currentTime, this.origin, bpm, quantum)
+    if (!this.active.size && deadline === undefined) this.origin = undefined
+    const q = single ? (pads[0].quantum ?? quantum) : quantum
+    const at = deadline ?? gridTime(mix.ctx.currentTime, this.origin, bpm, q)
     // Reserve stop slots even when the track is silent at scheduling time.
     if (!single) {
       for (let i = 0; i < 8; i++) {
@@ -648,9 +705,12 @@ export class MusicEngine {
       }
     }
     const old = [...this.active.values()].filter(
-      (v) => columns.has(v.pad.channel ?? 0) || groups.has(v.pad.group)
+      (v) =>
+        ((sections || pads[0]?.legato) && columns.has(v.pad.channel ?? 0)) ||
+        groups.has(v.pad.group) ||
+        pads.some((p) => p.id === v.pad.id)
     )
-    if (!old.length && !pads.length) {
+    if (!old.length && !pads.length && !name && !follow) {
       this.publish()
       return
     }
@@ -658,9 +718,11 @@ export class MusicEngine {
       this.fail('limit')
       return
     }
-    const next = pads.map((p) => this.makeVoice(mix, p, this.buffers.get(p.itemId)!, 'scene'))
+    const next = pads.map((p) =>
+      this.makeVoice(mix, p, this.buffers.get(p.itemId)!, token ?? 'scene', at)
+    )
     try {
-      this.switcher.queue(at, old, next, columns, name)
+      this.switcher.queue(at, old, next, columns, name, follow)
       this.origin ??= at
       this.error = undefined
       this.publish()
@@ -668,11 +730,52 @@ export class MusicEngine {
       this.fail('late')
     }
   }
-  private makeVoice(mix: Mix, pad: Pad, buffer: AudioBuffer, token: string): Voice {
+  private makeVoice(
+    mix: Mix,
+    pad: Pad,
+    buffer: AudioBuffer,
+    token: string,
+    at = mix.ctx.currentTime
+  ): Voice {
+    let { start: base, length } = region(pad, buffer)
+    if (pad.mode === 'repeat') {
+      const frames = Math.round((buffer.sampleRate * 60 * (pad.quantum || 1)) / this.transport.bpm)
+      // Pad a short hit with silence once so repetition runs entirely on the audio clock.
+      if (length * buffer.sampleRate < frames) {
+        const repeat = mix.ctx.createBuffer(
+          Math.min(2, buffer.numberOfChannels),
+          frames,
+          buffer.sampleRate
+        )
+        for (let i = 0; i < repeat.numberOfChannels; i++)
+          repeat.copyToChannel(
+            buffer
+              .getChannelData(i)
+              .subarray(
+                Math.round(base * buffer.sampleRate),
+                Math.round((base + length) * buffer.sampleRate)
+              ),
+            i
+          )
+        buffer = repeat
+        base = 0
+      }
+      length = frames / buffer.sampleRate
+      pad = { ...pad, loop: true }
+    }
+    const previous = pad.legato
+      ? [...this.active.values()].reverse().find((v) => v.pad.channel === pad.channel)
+      : undefined
+    const offset =
+      previous && (previous.pad.loop || at - previous.started + previous.offset < previous.length)
+        ? ((at - previous.started + previous.offset) % previous.length) % length
+        : 0
     const node = mix.ctx.createBufferSource()
     const gain = mix.ctx.createGain()
     node.buffer = buffer
     node.loop = pad.loop
+    node.loopStart = base
+    node.loopEnd = base + length
     const trim = mix.ctx.createGain()
     trim.gain.value = clipAmplitude(pad.clipGainDb)
     node.connect(trim)
@@ -685,8 +788,9 @@ export class MusicEngine {
       trim,
       node,
       started: mix.ctx.currentTime,
-      offset: 0,
-      length: buffer.length / buffer.sampleRate,
+      base,
+      offset,
+      length,
       held: new Set([token])
     }
     node.onended = () => {
@@ -716,35 +820,41 @@ export class MusicEngine {
       this.fail('previewBusy')
       return
     }
+    if (!region(pad, buffer).length) {
+      this.fail('badRegion')
+      return
+    }
     const old = this.active.get(pad.id)
     this.error = undefined
-    if (this.transport.sections) {
-      const conflict =
-        this.switcher.reserves(pad.channel ?? 0) ||
-        this.switcher.pending.some((v) => !!pad.group && pad.group === v.pad.group)
-      if (pad.loop && token !== 'preview') {
-        const queued = this.switcher.pending.some((v) => v.pad.id === pad.id)
-        if (queued || (old && pad.mode === 'toggle')) {
-          if (conflict) {
-            this.error = 'sceneConflict'
-            this.cancelRow()
-          }
-          if (!queued) this.stop(pad.id)
-        } else if (this.switcher.scheduled && !conflict) {
-          // The clock supports one pending change. Preserve an unrelated scene.
-          this.fail('scenePending')
-        } else {
-          this.launch([pad], true)
-          if (conflict && !this.error) this.fail('sceneConflict')
-        }
+    const conflict =
+      this.switcher.reserves(pad.channel ?? 0) ||
+      this.switcher.pending.some((v) => !!pad.group && pad.group === v.pad.group)
+    const quantized =
+      pad.quantum === undefined ? this.transport.sections && pad.loop : pad.quantum > 0
+    if ((quantized || pad.mode === 'repeat') && token !== 'preview') {
+      const queued = this.switcher.pending.find((v) => v.pad.id === pad.id)
+      if ((pad.mode === 'gate' || pad.mode === 'repeat') && (queued || old)) {
+        ;(queued ?? old)?.held.add(token)
         return
       }
+      if (queued || (old && pad.mode === 'toggle')) {
+        if (conflict) {
+          this.error = 'sceneConflict'
+          this.cancelRow()
+        }
+        if (!queued) this.stop(pad.id)
+      } else if (this.switcher.scheduled && !conflict) {
+        this.fail('scenePending')
+      } else {
+        this.launch([pad], true, [], undefined, undefined, undefined, token)
+        if (conflict && !this.error) this.fail('sceneConflict')
+      }
+      return
+    }
+    if (this.transport.sections || conflict) {
       if (conflict) {
         this.error = 'sceneConflict'
         this.cancelRow()
-      }
-      for (const other of this.active.values()) {
-        if (other !== old && other.pad.channel === pad.channel) this.finish(other, 0)
       }
     }
     if (old && pad.mode === 'toggle') {
@@ -758,29 +868,51 @@ export class MusicEngine {
     const group = pad.group
       ? [...this.active.values()].filter((v) => v.pad.group === pad.group)
       : []
-    if (!old && !group.length && this.active.size >= 8) {
+    const replaced =
+      this.transport.sections || pad.legato
+        ? [...this.active.values()].filter((v) => v !== old && v.pad.channel === pad.channel)
+        : []
+    const kept = [...this.active.values()].filter(
+      (v) => v !== old && !group.includes(v) && !replaced.includes(v)
+    )
+    const after =
+      kept.filter((v) => !this.switcher.target?.old.includes(v)).length +
+      this.switcher.pending.length
+    if (kept.length >= 8 || after >= 8) {
       this.fail('limit')
       return
     }
-    if (old) this.finish(old, 0)
-    for (const v of group) if (v !== old) this.finish(v, 0.25)
     const v = this.makeVoice(mix, pad, buffer, token)
-    const { node, gain } = v
+    if (old) this.finish(old, 0)
+    for (const other of replaced) this.finish(other, 0)
+    for (const voice of group)
+      if (voice !== old && !replaced.includes(voice)) this.finish(voice, 0.25)
+    const { gain } = v
     if (group.length) {
       gain.gain.setValueAtTime(0, mix.ctx.currentTime)
       gain.gain.linearRampToValueAtTime(pad.gain, mix.ctx.currentTime + 0.25)
     }
+    if (token !== 'preview' && !this.active.size && !this.switcher.scheduled)
+      this.origin = v.started
     this.active.set(pad.id, v)
-    node.start()
+    begin(v, v.started)
     this.publish()
   }
   release(token: string): void {
     this.switcher.settle()
-    for (const v of this.active.values())
-      if (v.pad.mode === 'gate' && v.held.delete(token) && !v.held.size) this.finish(v, 0)
+    for (const v of [...this.active.values(), ...this.switcher.pending]) {
+      if (
+        (v.pad.mode === 'gate' || v.pad.mode === 'repeat') &&
+        v.held.delete(token) &&
+        !v.held.size
+      ) {
+        if (this.switcher.pending.includes(v)) this.cancelRow()
+        else this.finish(v, 0)
+      }
+    }
   }
   releaseAll(prefix: string): void {
-    for (const v of this.active.values())
+    for (const v of [...this.active.values(), ...this.switcher.pending])
       for (const t of v.held) if (t.startsWith(prefix)) this.release(t)
   }
   private drop(v: Voice): void {

@@ -1584,7 +1584,7 @@
     "launch": "Launch scene",
     "cancelRow": "Cancel launch",
     "late": "Missed the launch. Try again.",
-    "unaligned": "Use whole-bar toggle loops. Remove gates and duplicate groups from this row.",
+    "unaligned": "Use whole-bar toggle loops. Remove gates, repeat pads and duplicate groups from scenes.",
     "emptyCell": "Empty slot action",
     "follow": "Use global setting",
     "sceneName": "Scene",
@@ -1605,6 +1605,17 @@
     "clearPeak": "Clear left and right overloads",
     "meterOff": "Meter unavailable",
     "next": "Next",
-    "stopping": "Stopping tracks"
+    "stopping": "Stopping tracks",
+    "region": "Trim",
+    "regionStart": "Start",
+    "regionEnd": "End",
+    "repeat": "Repeat",
+    "badRegion": "Invalid clip range. Reset the start and end points.",
+    "legato": "Legato",
+    "followAction": "Follow Action",
+    "bars": "bars",
+    "nextRow": "Next scene",
+    "again": "Restart scene",
+    "snapLoop": "Snap loop end to the nearest complete bar"
   }
 }
