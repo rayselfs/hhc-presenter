@@ -2,7 +2,7 @@ import { MusicEngineProvider } from '@renderer/contexts/MusicEngineContext'
 import MusicBar from './Music/MusicBar'
 import { CameraSessionProvider } from '@renderer/contexts/CameraSessionContext'
 import { Outlet, useLocation } from 'react-router-dom'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import AppInitializationScreen from '@renderer/components/Control/AppInitializationScreen'
 import Sidebar from '@renderer/components/Control/Sidebar'
 import Header from '@renderer/components/Control/Header/Header'
@@ -27,6 +27,8 @@ import { useRefreshWeeklyAccess } from '@renderer/stores/weekly-access'
 import { useAutoUpdateCheck } from '@renderer/hooks/useAutoUpdateCheck'
 import { useHhcAuth } from '@renderer/contexts/HhcAuthContext'
 import { createMeetingWindowsApi } from '@renderer/lib/meeting-windows-api'
+
+const MusicPage = lazy(() => import('@renderer/pages/MusicPage'))
 
 export default function Layout(): React.JSX.Element {
   const [initialized, setInitialized] = useState(false)
@@ -70,6 +72,8 @@ export default function Layout(): React.JSX.Element {
   const music = location.pathname === '/music'
   const isMediaWorkspace = location.pathname === '/media'
   const isBulletinWorkspace = location.pathname === '/bulletins/present'
+  // Preserve the live reader and its access checks while the operator adjusts music.
+  const musicOverlay = isBulletinWorkspace && location.state?.musicOverlay === true
   const fullWorkspace = isMediaWorkspace || isBulletinWorkspace || music
   useRefreshWeeklyAccess()
   useAutoUpdateCheck()
@@ -119,7 +123,7 @@ export default function Layout(): React.JSX.Element {
                   <ConfirmDialogProvider>
                     <div className="flex h-screen overflow-hidden bg-background text-foreground">
                       {!fullWorkspace && <Sidebar />}
-                      <div className="flex flex-1 flex-col min-h-0 min-w-0">
+                      <div inert={musicOverlay} className="flex flex-1 flex-col min-h-0 min-w-0">
                         <MusicBar />
                         {isPresentationWorkspace ? (
                           <PresentationWorkspaceHeader />
@@ -136,6 +140,13 @@ export default function Layout(): React.JSX.Element {
                           <Outlet />
                         </main>
                       </div>
+                      {musicOverlay && (
+                        <div className="absolute inset-0 z-10">
+                          <Suspense fallback={null}>
+                            <MusicPage />
+                          </Suspense>
+                        </div>
+                      )}
                       {!fullWorkspace && <FloatingTimer />}
                     </div>
                     <ConfirmDialog />

@@ -152,6 +152,7 @@ export default defineConfig(({ mode }) => {
           rollupFormat: 'iife',
           globPatterns: ['**/*.{js,css,html,ico,png,svg,webmanifest}'],
           globIgnores: [
+            '**/favicon.ico',
             '**/lyrics-runtime/**',
             '**/assets/pdf-*.js',
             '**/assets/pdf.worker-*.js',

@@ -33,10 +33,17 @@ export default function MusicBar(): React.JSX.Element | null {
     config.boards[failed.boardIndex].songs[failed.songIndex].pages[failed.pageIndex].pads[
       failed.slot
     ]
+  const showMusic = (): void | Promise<void> => {
+    const musicOverlay = pathname === '/bulletins/present'
+    return navigate(musicOverlay ? pathname : '/music', {
+      state: { fromPresenter: true, musicOverlay },
+      replace: false
+    })
+  }
   const openMusic = (): void => {
     void safe(() => {
       if (failed) useMusicSelection.setState(failed)
-      return navigate('/music', { state: { fromPresenter: true } })
+      return showMusic()
     })
   }
   const boardIndex = config.boards.findIndex((b) => b.songs.some((song) => song.id === live.owner))
@@ -55,7 +62,7 @@ export default function MusicBar(): React.JSX.Element | null {
         <div role="alert" className="min-w-0 w-full">
           <button
             className="block max-w-full truncate text-danger underline"
-            onClick={() => void safe(() => navigate('/music', { state: { fromPresenter: true } }))}
+            onClick={() => void safe(showMusic)}
           >
             {t('music.lostInput', { device: lostInput })}
           </button>
