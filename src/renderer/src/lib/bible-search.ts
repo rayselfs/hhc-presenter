@@ -271,6 +271,8 @@ export async function switchVersionIndex(
   const gen = ++switchGeneration
   await initPromise
   if (gen !== switchGeneration || activeVersionId === versionId) return
+  // The worker may already be replacing the old index when a new selection arrives.
+  activeVersionId = null
   const { setIndexReady } = useBibleSearchStore.getState()
   setIndexReady(false)
 
