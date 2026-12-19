@@ -352,3 +352,71 @@ test('before enabling audio, validate a replacement and ask before discarding th
   await expect(page.getByTestId('pad-clip-db')).toHaveValue('0.0')
   await expect(page.getByTestId('music-enable')).toBeVisible()
 })
+
+test('a late validation cannot prompt for the wrong pad after the operator switches slots', async ({
+  page
+}) => {
+  const id = (key: string): ReturnType<Page['getByTestId']> => page.getByTestId(key)
+  await putPad(page, 0, 440)
+  await putPad(page, 1, 660)
+  await id('backing-upload').setInputFiles({
+    name: 'new.wav',
+    mimeType: 'audio/wav',
+    buffer: tone(990)
+  })
+  const replacement = page.locator('.mp-library').getByText('new.wav')
+  await expect(replacement).toBeVisible()
+  await page.evaluate(() => {
+    const original = OfflineAudioContext.prototype.decodeAudioData
+    const gate = new Promise<void>((resolve) => Reflect.set(window, 'releaseDecode', resolve))
+    OfflineAudioContext.prototype.decodeAudioData = new Proxy(original, {
+      async apply(target, self, args) {
+        Reflect.set(window, 'decoding', true)
+        await gate
+        return Reflect.apply(target, self, args)
+      }
+    })
+  })
+  await id('pad-0').click()
+  await replacement.click()
+  await page.waitForFunction(() => Reflect.get(window, 'decoding'))
+  await id('pad-1').click()
+  await page.evaluate(() => Reflect.get(window, 'releaseDecode')())
+  // A second, valid choice on the new slot must be the only confirmation.
+  await replacement.click()
+  const dialog = page.getByRole('alertdialog')
+  await expect(dialog).toContainText('660')
+  await dialog.getByRole('button', { name: 'Confirm' }).click()
+  await expect(id('pad-1')).toContainText('new')
+  await expect(id('pad-0')).toContainText('440')
+  await expect(dialog).toHaveCount(0)
+})
+
+test('a replacement deleted while confirmation is open cannot displace the original pad', async ({
+  page,
+  context
+}) => {
+  await putPad(page, 0, 440)
+  await setClipDb(page, 'pad', -12)
+  await page
+    .getByTestId('backing-upload')
+    .setInputFiles({ name: '990.wav', mimeType: 'audio/wav', buffer: tone(990) })
+  await page.locator('.mp-library').getByText('990.wav').click()
+  const dialog = page.getByRole('alertdialog')
+  await expect(dialog).toBeVisible()
+
+  const other = await context.newPage()
+  await other.goto('/#/files')
+  await other.locator('[data-item-id]').filter({ hasText: 'Music Pads' }).first().dblclick()
+  const file = other.locator('[data-item-id]').filter({ hasText: '990' }).first()
+  await file.click({ button: 'right' })
+  await other.getByRole('menuitem', { name: 'Delete', exact: true }).click()
+  await other.getByRole('alertdialog').getByRole('button', { name: 'Confirm', exact: true }).click()
+  await expect(file).toHaveCount(0)
+  await other.close()
+
+  await dialog.getByRole('button', { name: 'Confirm', exact: true }).click()
+  await expect(page.locator('.mp-warning')).toContainText('unavailable')
+  await expect(page.getByTestId('pad-0')).toContainText('440')
+  await expect(page.getByTestId('pad-clip-db')).toHaveValue('-12.0')
+})

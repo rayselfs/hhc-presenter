@@ -360,13 +360,10 @@ it('validates replacements offline without claiming output or filling the playba
     }
   )
   const makeContext = vi.fn()
-  const engine = new MusicEngine(
-    vi.fn(),
-    makeContext,
-    async () => new Blob(['audio']),
-    async (key) => ({ key, expires: Infinity })
-  )
-  const check = (): Promise<void> => engine.validatePad('a', new AbortController().signal)
+  const inspect = vi.fn(async (key: string) => ({ key, expires: Infinity }))
+  const engine = new MusicEngine(vi.fn(), makeContext, async () => new Blob(['audio']), inspect)
+  const check = (): ReturnType<MusicEngine['validatePad']> =>
+    engine.validatePad('a', new AbortController().signal)
   const controller = new AbortController()
   const revoke = vi.spyOn(URL, 'revokeObjectURL')
   decode.mockImplementationOnce(async () => {
@@ -378,7 +375,15 @@ it('validates replacements offline without claiming output or filling the playba
   })
   expect(revoke).toHaveBeenCalledOnce()
   revoke.mockRestore()
-  await check()
+  const stamp = await check()
+  expect(stamp).toEqual({ key: 'a', expires: Infinity })
+  expect(await engine.isSourceCurrent('a', stamp)).toBe(true)
+  inspect.mockResolvedValueOnce({ key: 'changed', expires: Infinity })
+  expect(await engine.isSourceCurrent('a', stamp)).toBe(false)
+  inspect.mockResolvedValueOnce({ key: 'a', expires: Date.now() - 1 })
+  expect(await engine.isSourceCurrent('a', stamp)).toBe(false)
+  inspect.mockRejectedValueOnce(new Error('missing'))
+  expect(await engine.isSourceCurrent('a', stamp)).toBe(false)
   expect(makeContext).not.toHaveBeenCalled()
   expect(engine.snapshot().ready).toEqual([])
   decode.mockRejectedValueOnce(new Error('decode'))

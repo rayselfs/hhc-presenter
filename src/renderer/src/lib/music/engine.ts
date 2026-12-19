@@ -137,14 +137,16 @@ export class MusicEngine {
   private playVersion = 0
   private starting?: Song
   private stamps = new Map<string, AssetStamp>()
-  private async check(id: string, stamp: AssetStamp): Promise<void> {
+  async isSourceCurrent(id: string, stamp: AssetStamp): Promise<boolean> {
     try {
       const fresh = await this.inspect(id)
-      if (fresh.key === stamp.key && fresh.expires > Date.now()) return
+      return fresh.key === stamp.key && fresh.expires > Date.now()
     } catch {
-      /* A removed file is no longer playable. */
+      return false
     }
-    if (this.stamps.get(id) === stamp) this.forget(id)
+  }
+  private async check(id: string, stamp: AssetStamp): Promise<void> {
+    if (!(await this.isSourceCurrent(id, stamp)) && this.stamps.get(id) === stamp) this.forget(id)
   }
   refresh(): void {
     for (const [id, stamp] of this.stamps) void this.check(id, stamp)
@@ -371,12 +373,13 @@ export class MusicEngine {
     return buffer
   }
   // Use the same bounded decode queue without activating the output or evicting live pads.
-  validatePad(id: string, signal: AbortSignal): Promise<void> {
+  validatePad(id: string, signal: AbortSignal): Promise<AssetStamp> {
     const check = this.queue.then(async () => {
       signal.throwIfAborted()
       if (this.buffers.has(id)) {
-        if (this.stamps.get(id)?.key !== (await this.inspect(id)).key) throw new Error('missing')
-        return
+        const stamp = this.stamps.get(id)
+        if (!stamp || !(await this.isSourceCurrent(id, stamp))) throw new Error('missing')
+        return stamp
       }
       const source = await this.openAudio(id, 'pad', signal)
       try {
@@ -386,11 +389,15 @@ export class MusicEngine {
           this.mix?.ctx ?? new OfflineAudioContext(2, 1, 48000),
           signal
         )
+        return source.stamp
       } finally {
         source.cleanup()
       }
     })
-    this.queue = check.catch(() => undefined)
+    this.queue = check.then(
+      () => undefined,
+      () => undefined
+    )
     return check
   }
   prepare(id: string, kind: SourceKind): Promise<void> {

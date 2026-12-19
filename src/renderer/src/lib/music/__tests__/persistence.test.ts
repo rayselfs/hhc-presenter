@@ -73,3 +73,17 @@ it.each(['{', '{"version":2,"state":{}}', '{"version":3,"state":{}}'])(
     expect(useMusicWarning.getState()).toBe('damagedMusic')
   }
 )
+
+it.each([-71, '-6'])('protects explicitly invalid clip gain %s after fader edits', async (gain) => {
+  const config = initialMusic()
+  config.boards[0].songs.push(newSong())
+  const raw = JSON.stringify({ version: 2, state: { config } }, (key, value) =>
+    key === 'clipGainDb' ? gain : value
+  )
+  localStorage.setItem(key, raw)
+  await useMusicStore.persist.rehydrate()
+  expect(useMusicStore.getState().config).toEqual(config)
+  expect(useMusicWarning.getState()).toBe('damagedMusic')
+  setMixerGain('master', 0.33)
+  expect(localStorage.getItem(key)).toBe(raw)
+})

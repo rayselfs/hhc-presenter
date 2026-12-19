@@ -1561,7 +1561,7 @@
     "preview": "主輸出試聽",
     "staleMusic": "其他分頁已變更曲目庫。此頁變更不會儲存，請重新載入後再編輯。",
     "damagedMusic": "部分音盤設定無法讀取。已保留原始資料，此頁變更不會儲存。",
-    "replacePad": "替換會停止此 Pad 並移除原設定和 MIDI 指派，是否繼續？",
+    "replacePad": "要將第 {{slot}} 格「{{current}}」替換為「{{file}}」嗎？這會停止此 Pad 並移除原設定和 MIDI 指派。",
     "stopConfirm": "這會停止目前的 Pad，繼續嗎？",
     "size": "超過上限。伴奏限 128 MiB，Pad 限 16 MiB、90 秒，請縮短音檔或減少預載。",
     "missing": "音檔不可用，請重新指派本機音檔。",

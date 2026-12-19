@@ -39,7 +39,7 @@ import {
 } from '../stores/music'
 import { useFileExplorerStore, addFileItemToStore } from '../stores/file-explorer'
 import { openFileExplorerDB } from '../lib/file-explorer-db'
-import { localAudio } from '../lib/music/assets'
+import { localAudio, type AssetStamp } from '../lib/music/assets'
 import { classifyFile } from '../lib/media-capabilities'
 import type { FileItemRecord } from '@shared/types/folder'
 import TransportControls from '../components/Control/Music/TransportControls'
@@ -112,6 +112,13 @@ export default function MusicPage(): React.JSX.Element | null {
     song = board.songs[songIndex],
     page = song.pages[pageIndex],
     pad = page.pads[slot]
+  const padKey = page.id + ':' + slot
+  const padId = pad?.id
+  useEffect(() => {
+    if (!padId) return
+    const pending = assignments.current
+    return () => pending.get(padKey)?.abort()
+  }, [padKey, padId])
   const names = new Map(files.map((f) => [f.id, f.name]))
   const songName = (i: number): string => board.songs[i].name || tr('song') + ' ' + (i + 1)
   const current = live.song && names.get(live.song)
@@ -136,7 +143,6 @@ export default function MusicPage(): React.JSX.Element | null {
     live.scheduled ||
     live.fading
   )
-  const padKey = page.id + ':' + slot
   const beginAssignment = (key: string): AbortSignal => {
     assignments.current.get(key)?.abort()
     const next = new AbortController()
@@ -154,17 +160,28 @@ export default function MusicPage(): React.JSX.Element | null {
   }
   const setPad = async (
     value: MusicPad | null,
-    signal = beginAssignment(padKey)
+    signal = beginAssignment(padKey),
+    fileName?: string
   ): Promise<void> => {
     const current = (): boolean => {
+      const selection = useMusicSelection.getState()
+      if (
+        pad &&
+        (selection.slot !== slot ||
+          selection.pageIndex !== pageIndex ||
+          selection.songIndex !== songIndex ||
+          selection.boardIndex !== boardIndex)
+      )
+        return false
       const bank =
         useMusicStore.getState().config.boards[boardIndex]?.songs[songIndex]?.pages[pageIndex]
       return !signal.aborted && bank?.id === page.id && bank.pads[slot]?.id === pad?.id
     }
     if (!current()) return
+    let stamp: AssetStamp | undefined
     if (pad && value) {
       try {
-        await engine.validatePad(value.itemId, signal)
+        stamp = await engine.validatePad(value.itemId, signal)
       } catch (error) {
         if (current())
           say(
@@ -183,12 +200,26 @@ export default function MusicPage(): React.JSX.Element | null {
     ) {
       if (
         !(await confirm({
-          description: tr(value ? 'replacePad' : 'stopConfirm'),
+          description: value
+            ? t('music.replacePad', {
+                slot: slot + 1,
+                current: pad.label || names.get(pad.itemId) || tr('missing'),
+                file: fileName || names.get(value.itemId) || value.label
+              })
+            : tr('stopConfirm'),
           status: 'danger'
         })) ||
         !current()
       )
         return
+      if (value && stamp) {
+        const valid = await engine.isSourceCurrent(value.itemId, stamp)
+        if (!current()) return
+        if (!valid) {
+          say('missing')
+          return
+        }
+      }
       engine.stop(pad.id)
     }
     say('')
@@ -212,7 +243,8 @@ export default function MusicPage(): React.JSX.Element | null {
         clipGainDb: 0,
         gain: 0.8
       },
-      signal
+      signal,
+      name
     )
   }
   const backing = (id: string): void => {

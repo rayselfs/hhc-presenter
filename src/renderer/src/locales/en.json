@@ -1561,7 +1561,7 @@
     "preview": "Preview on main",
     "staleMusic": "Another tab changed the library. Changes here will not be saved. Reload before editing.",
     "damagedMusic": "Could not read all music settings. The original is preserved. Changes will not be saved.",
-    "replacePad": "Replacing this pad stops it and removes its settings and MIDI mappings. Continue?",
+    "replacePad": "Replace Pad {{slot}} “{{current}}” with “{{file}}”? This stops the pad and removes its settings and MIDI mappings.",
     "stopConfirm": "Stop this pad and continue?",
     "size": "Limit reached. Use backing up to 128 MiB and pads up to 16 MiB / 90 s. Prepare fewer sounds.",
     "missing": "File unavailable. Assign a local audio file.",

@@ -10,9 +10,12 @@ import type { MusicSnapshot } from '../lib/music/engine'
 const id = z.string().check(z.minLength(1))
 const name = z.string().check(z.maxLength(100))
 const gain = z.number().check(z.gte(0), z.lte(1))
-const clipGainDb = z.catch(z.number().check(z.gte(minClipDb), z.lte(maxClipDb)), 0)
 export const useMusicWarning = create(() => '' as string)
 const damaged = (): void => useMusicWarning.setState('damagedMusic')
+const clipGainDb = z.catch(z.number().check(z.gte(minClipDb), z.lte(maxClipDb)), ({ value }) => {
+  if (value !== undefined) damaged()
+  return 0
+})
 const point = z.catch(z.optional(z.number().check(z.gte(0), z.lte(90))), () => {
   damaged()
   return undefined
