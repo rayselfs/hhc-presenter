@@ -1,3 +1,5 @@
+import { MusicEngineProvider } from '@renderer/contexts/MusicEngineContext'
+import MusicBar from './Music/MusicBar'
 import { CameraSessionProvider } from '@renderer/contexts/CameraSessionContext'
 import { Outlet, useLocation } from 'react-router-dom'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -64,6 +66,7 @@ export default function Layout(): React.JSX.Element {
   )
   const location = useLocation()
   const isPresentationWorkspace = location.pathname.startsWith('/presentations')
+  const music = location.pathname === '/music'
   const isMediaWorkspace = location.pathname === '/media'
   useAutoUpdateCheck()
 
@@ -106,40 +109,43 @@ export default function Layout(): React.JSX.Element {
       <ShortcutScopeProvider>
         <TimerEngineProvider>
           <ProjectionProvider>
-            <CameraSessionProvider>
-              <ContextMenuProvider>
-                <ConfirmDialogProvider>
-                  <div className="flex h-screen overflow-hidden bg-background text-foreground">
-                    {!isMediaWorkspace && <Sidebar />}
-                    <div className="flex flex-1 flex-col min-h-0">
-                      {isPresentationWorkspace ? (
-                        <PresentationWorkspaceHeader />
-                      ) : isMediaWorkspace ? null : (
-                        <Header />
-                      )}
-                      <main
-                        className={
-                          isPresentationWorkspace || isMediaWorkspace
-                            ? 'flex-1 overflow-hidden'
-                            : 'flex-1 overflow-y-auto py-4 px-3'
-                        }
-                      >
-                        <Outlet />
-                      </main>
+            <MusicEngineProvider>
+              <CameraSessionProvider>
+                <ContextMenuProvider>
+                  <ConfirmDialogProvider>
+                    <div className="flex h-screen overflow-hidden bg-background text-foreground">
+                      {!isMediaWorkspace && !music && <Sidebar />}
+                      <div className="flex flex-1 flex-col min-h-0 min-w-0">
+                        <MusicBar />
+                        {music ? null : isPresentationWorkspace ? (
+                          <PresentationWorkspaceHeader />
+                        ) : isMediaWorkspace ? null : (
+                          <Header />
+                        )}
+                        <main
+                          className={
+                            music || isPresentationWorkspace || isMediaWorkspace
+                              ? 'flex-1 overflow-hidden'
+                              : 'flex-1 overflow-y-auto py-4 px-3'
+                          }
+                        >
+                          <Outlet />
+                        </main>
+                      </div>
+                      {!isMediaWorkspace && !music && <FloatingTimer />}
                     </div>
-                    {!isMediaWorkspace && <FloatingTimer />}
-                  </div>
-                  <ConfirmDialog />
+                    <ConfirmDialog />
 
-                  <PresentationNavigationGuard />
+                    <PresentationNavigationGuard />
 
-                  <TimerProjectionBridge />
-                  <MediaProjectionBridge onHhcAccessRevoked={handleHhcProjectionAccessRevoked} />
-                  <LanRemoteBridge />
-                  <ProjectionRecoveryNotice />
-                </ConfirmDialogProvider>
-              </ContextMenuProvider>
-            </CameraSessionProvider>
+                    <TimerProjectionBridge />
+                    <MediaProjectionBridge onHhcAccessRevoked={handleHhcProjectionAccessRevoked} />
+                    <LanRemoteBridge />
+                    <ProjectionRecoveryNotice />
+                  </ConfirmDialogProvider>
+                </ContextMenuProvider>
+              </CameraSessionProvider>
+            </MusicEngineProvider>
           </ProjectionProvider>
         </TimerEngineProvider>
       </ShortcutScopeProvider>

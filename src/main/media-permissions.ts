@@ -24,7 +24,8 @@ export function registerMediaPermissions(
 ): void {
   session.setPermissionCheckHandler((contents, permission, _origin, details) => {
     // Preserve Electron's existing behavior for unrelated permissions.
-    if (permission !== 'media') return true
+    if (permission === 'midiSysex') return false
+    if (permission !== 'media' && permission !== 'midi') return true
     const main = getMainContents()
     return (
       !!main &&
@@ -33,16 +34,18 @@ export function registerMediaPermissions(
     )
   })
   session.setPermissionRequestHandler((contents, permission, callback, details) => {
-    if (permission !== 'media') return callback(true)
+    if (permission === 'midiSysex') return callback(false)
+    if (permission !== 'media' && permission !== 'midi') return callback(true)
     const main = getMainContents()
     callback(
       !!main &&
         contents === main &&
         isTrustedMediaFrame(details.requestingUrl, main.getURL(), details.isMainFrame) &&
-        'mediaTypes' in details &&
-        !!details.mediaTypes &&
-        details.mediaTypes.length > 0 &&
-        details.mediaTypes.every((type) => type === 'video' || type === 'audio')
+        (permission === 'midi' ||
+          ('mediaTypes' in details &&
+            !!details.mediaTypes &&
+            details.mediaTypes.length > 0 &&
+            details.mediaTypes.every((type) => type === 'video' || type === 'audio')))
     )
   })
 }

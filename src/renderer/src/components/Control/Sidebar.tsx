@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { useLocation, Link, useNavigate } from 'react-router-dom'
 import {
   Timer,
+  AudioLines,
   BookOpen,
   ChevronDown,
   ChevronRight,
@@ -97,6 +98,7 @@ export default function Sidebar(): React.JSX.Element {
   const topItems: NavItem[] = [
     { to: '/timer', icon: Timer, label: t('nav.timer') },
     { to: '/bible', icon: BookOpen, label: t('nav.bible') },
+    { to: '/music', icon: AudioLines, label: t('music.title') },
     { to: '/camera', icon: Camera, label: t('camera.title') }
   ]
 

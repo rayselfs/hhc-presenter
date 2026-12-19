@@ -179,6 +179,8 @@ export default defineConfig(({ mode }) => {
       },
       build: {
         minify: 'esbuild',
+        // Keep small font subsets in the same on-demand cache as the larger WOFF2 files.
+        assetsInlineLimit: (path) => (path.endsWith('.woff2') ? false : undefined),
         rollupOptions: {
           output: {
             manualChunks: rendererManualChunk

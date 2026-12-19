@@ -1,0 +1,89 @@
+.mp-region {
+  display: flex;
+  flex: 1;
+  min-height: 76px;
+  flex-direction: column;
+  gap: 4px;
+}
+.mp-timeline {
+  flex: 1;
+  position: relative;
+  overflow: hidden;
+}
+.mp-timeline canvas {
+  position: absolute;
+  inset: 0;
+}
+.mp-cut,
+.mp-cycle {
+  position: absolute;
+  border-inline: 1px solid currentColor;
+  pointer-events: none;
+}
+.mp-cut {
+  inset-block: 0;
+  color: var(--amber);
+  box-shadow: 0 0 0 100vw #0008;
+  border-top: 2px solid;
+}
+.mp-cycle {
+  bottom: 0;
+  height: 45%;
+  color: #8abbdc;
+  border-bottom: 2px solid;
+  background: #8abbdc18;
+}
+.mp-edge {
+  pointer-events: auto;
+  position: absolute;
+  cursor: ew-resize;
+  touch-action: none;
+  width: 18px;
+  height: 50%;
+  top: 0;
+}
+.mp-edge.left {
+  left: -5px;
+}
+.mp-edge.right {
+  right: -5px;
+}
+.mp-cycle .mp-edge {
+  height: 100%;
+}
+.mp-edge:after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  width: 9px;
+  height: 12px;
+  background: currentColor;
+  clip-path: polygon(0 0, 100% 0, 100% 40%, 0 100%);
+}
+.mp-edge.right:after {
+  transform: scaleX(-1);
+}
+.mp-cycle .mp-edge:after {
+  bottom: 0;
+  scale: 1 -1;
+}
+.mp-region-fields,
+.mp-region-fields span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.mp-region-fields span {
+  border-left: 3px solid var(--amber);
+  padding-left: 5px;
+  font-size: 11px;
+}
+.mp-region-fields span + span {
+  border-color: #8abbdc;
+  margin-left: 7px;
+}
+.music-workbench .mp-region-fields input[type='number'] {
+  width: 72px;
+  padding: 3px;
+  font-size: 12px;
+}
