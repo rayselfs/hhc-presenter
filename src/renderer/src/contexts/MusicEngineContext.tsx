@@ -1,0 +1,75 @@
+import { createContext, useContext, useEffect, useState } from 'react'
+import { MusicEngine } from '../lib/music/engine'
+import { useMusicRuntime, useMusicStore } from '../stores/music'
+import { useFileExplorerStore } from '../stores/file-explorer'
+import { registerShortcut, unregisterShortcut } from '../lib/shortcut-registry'
+import { matchesConfig } from '../lib/shortcut-config'
+import { SHORTCUTS } from '../config/shortcuts'
+
+const MusicContext = createContext<MusicEngine | null>(null)
+// eslint-disable-next-line react-refresh/only-export-components
+export const useMusicEngine = (): MusicEngine | null => useContext(MusicContext)
+
+export function MusicEngineProvider({
+  children
+}: {
+  children: React.ReactNode
+}): React.JSX.Element {
+  const [service, setService] = useState<MusicEngine | null>(null)
+  useEffect(() => {
+    const engine = new MusicEngine((snapshot) => useMusicRuntime.setState(snapshot, true))
+    const sync = (): void => {
+      const { config } = useMusicStore.getState()
+      engine.master(config.master)
+      engine.backing(config.backing)
+      engine.channels(config.channels)
+    }
+    sync()
+    const unmix = useMusicStore.subscribe(sync)
+    let timerId: ReturnType<typeof setTimeout> | undefined
+    const refresh = (): void => {
+      if (timerId) return
+      timerId = setTimeout(() => {
+        timerId = undefined
+        engine.refresh()
+      }, 75)
+    }
+    const files = useFileExplorerStore.subscribe((s, old) => {
+      if (s.items !== old.items || s.folders !== old.folders) refresh()
+    })
+    const blur = (): void => engine.releaseAll('ui:')
+    const hide = (): void => engine.shutdown()
+    const panic = (e: KeyboardEvent): void => {
+      if (matchesConfig(e, SHORTCUTS.MUSIC.PANIC) && engine.snapshot().enabled) {
+        e.preventDefault()
+        engine.panic()
+      }
+    }
+    const timer = setInterval(() => engine.tick(), 500)
+    registerShortcut({
+      id: 'music.panic',
+      config: SHORTCUTS.MUSIC.PANIC,
+      description: 'music.panic'
+    })
+    window.addEventListener('keydown', panic, true)
+    window.addEventListener('pagehide', hide)
+    window.addEventListener('blur', blur)
+    window.addEventListener('focus', refresh)
+    useMusicRuntime.setState(engine.snapshot(), true)
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setService(engine)
+    return () => {
+      unmix()
+      files()
+      clearTimeout(timerId)
+      clearInterval(timer)
+      engine.dispose()
+      unregisterShortcut('music.panic')
+      window.removeEventListener('keydown', panic, true)
+      window.removeEventListener('pagehide', hide)
+      window.removeEventListener('blur', blur)
+      window.removeEventListener('focus', refresh)
+    }
+  }, [])
+  return <MusicContext.Provider value={service}>{children}</MusicContext.Provider>
+}

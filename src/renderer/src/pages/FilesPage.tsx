@@ -1,3 +1,6 @@
+import { useMusicEngine } from '@renderer/contexts/MusicEngineContext'
+import { useMusicStore } from '@renderer/stores/music'
+import { openFileExplorerDB } from '@renderer/lib/file-explorer-db'
 import { Button } from '@heroui/react/button'
 import { EVENTS } from '@renderer/config/events'
 import { dismissSyncFolderPrompt, syncFolderPromptDismissed } from '@renderer/lib/onboarding'
@@ -153,6 +156,7 @@ function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
   const { session, getAccessToken, getAuthGeneration, refreshAfterUnauthorized, endSession } =
     useHhcAuth()
   const navigate = useNavigate()
+  const music = useMusicEngine()
   const confirm = useConfirm()
   const currentFolderId = useFileExplorerStore((state) => state.currentFolderId)
   const foldersById = useFileExplorerStore((state) => state.folders)
@@ -571,12 +575,60 @@ function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
       const syncRoot = findSingleSelectedSyncRoot(targetIds)
       if (syncRoot) return handleUnlinkSyncRoot(syncRoot)
       if (areIdsReadOnly(targetIds)) return false
+      const references = new Map<string, Set<string>>()
+      const add = (id: string, label: string): void => {
+        if (!id) return
+        const names = references.get(id) ?? new Set<string>()
+        names.add(label)
+        references.set(id, names)
+      }
+      for (const board of useMusicStore.getState().config.boards) {
+        for (const song of board.songs) {
+          add(song.backing, song.name || t('music.backing'))
+          for (const bank of song.pages)
+            for (const pad of bank.pads) if (pad) add(pad.itemId, pad.label || 'Pad')
+        }
+      }
+      const playing = music?.snapshot()
+      if (playing?.song) add(playing.song, t('music.playing'))
+      if (playing?.starting) add(playing.starting, t('music.loading'))
+      for (const pad of playing?.active ?? []) add(pad.itemId, pad.label || 'Pad')
+      const affected = new Map<string, string[]>()
+      const folders = useFileExplorerStore.getState().folders
+      const folderIds = [...targetIds].filter((id) => folders[id])
+      if (references.size) {
+        try {
+          const db = folderIds.length ? await openFileExplorerDB() : undefined
+          for (const id of references.keys()) {
+            if (targetIds.has(id)) {
+              affected.set(id, [id])
+              continue
+            }
+            if (!db) continue
+            const item = await db.get('folder-items', id)
+            if (!item) continue
+            const root = folderIds.find((key) =>
+              isInsideAnyFolder(item.parentId, new Set([key]), folders)
+            )
+            if (root) affected.set(root, [...(affected.get(root) ?? []), id])
+          }
+        } catch (error) {
+          toast.danger(error instanceof Error ? error.message : String(error))
+          return false
+        }
+      }
+      const labels = [
+        ...new Set([...affected.values()].flat().flatMap((id) => [...(references.get(id) ?? [])]))
+      ]
       const confirmed = await confirm({
         title: t('folder.deleteSelectedTitle', {
           count: targetIds.size,
           defaultValue: `Delete ${targetIds.size} item(s)?`
         }),
-        description: t('folder.deleteItemDescription', 'This action cannot be undone.'),
+        description: [
+          t('folder.deleteItemDescription', 'This action cannot be undone.'),
+          labels.length ? t('music.delete') + ' ' + labels.join(', ') : ''
+        ].join(' '),
         status: 'danger'
       })
       if (!confirmed) return false
@@ -588,6 +640,7 @@ function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
           } else {
             await removeFileItemFromStore(id)
           }
+          for (const source of affected.get(id) ?? []) music?.forget(source)
         }
         clearSelection()
         return true
@@ -596,7 +649,15 @@ function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
         return false
       }
     },
-    [confirm, t, areIdsReadOnly, findSingleSelectedSyncRoot, handleUnlinkSyncRoot, clearSelection]
+    [
+      music,
+      confirm,
+      t,
+      areIdsReadOnly,
+      findSingleSelectedSyncRoot,
+      handleUnlinkSyncRoot,
+      clearSelection
+    ]
   )
 
   const handlePaste = useCallback(async (): Promise<void> => {

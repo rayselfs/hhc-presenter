@@ -202,10 +202,16 @@ it('keeps the previous backing when a replacement rejects and cancels delayed pl
   await engine.prepare('b', 'song')
   await engine.playSong('b')
   expect(engine.snapshot()).toMatchObject({ song: 'a', elapsed: 7 })
-  const pending = engine.playSong('b')
-  engine.fade(2)
+  engine.removeSong('unrelated')
+  expect(engine.snapshot().song).toBe('a')
+  const pending = engine.playSong('b', 'next')
+  engine.removeSong('next')
   later.resolve()
   await pending
+  expect(engine.snapshot().song).toBe('a')
+  const again = engine.playSong('b')
+  engine.fade(2)
+  await again
   expect(engine.snapshot().song).toBe('a')
   engine.panic()
 })

@@ -1,5 +1,6 @@
 import { loadAudio, inspectAudio, type AssetStamp, type SourceKind } from './assets'
 export type Pad = {
+  channel?: number
   id: string
   label: string
   itemId: string
@@ -16,7 +17,12 @@ type Song = {
   gain: GainNode
   release: () => void
 }
-type Mix = { ctx: AudioContext; master: GainNode }
+type Mix = {
+  ctx: AudioContext
+  master: GainNode
+  strips: Map<number, GainNode>
+  meters: Map<number, AnalyserNode>
+}
 export type MusicSnapshot = {
   enabled: boolean
   ready: string[]
@@ -24,6 +30,8 @@ export type MusicSnapshot = {
   errors: Record<string, string>
   active: Pad[]
   song?: string
+  owner?: string
+  starting?: string
   paused: boolean
   elapsed: number
   duration: number
@@ -64,6 +72,8 @@ export class MusicEngine {
   private active = new Map<string, Voice>()
   private tails = new Set<Voice>()
   private song?: Song
+  private owner?: string
+  private nextOwner?: string
   private errors: Record<string, string> = {}
   private error?: string
   private fadeTimer?: ReturnType<typeof setTimeout>
@@ -115,6 +125,8 @@ export class MusicEngine {
       error: this.error,
       active: [...this.active.values()].map((v) => v.pad),
       song: this.song?.id,
+      owner: this.owner,
+      starting: this.starting?.id,
       paused: audio?.paused ?? true,
       elapsed: audio?.currentTime ?? 0,
       duration: audio?.duration || 0,
@@ -167,7 +179,7 @@ export class MusicEngine {
         const master = ctx.createGain()
         master.gain.value = this.volume
         master.connect(ctx.destination)
-        this.mix = { ctx, master }
+        this.mix = { ctx, master, strips: new Map(), meters: new Map() }
         ctx.onstatechange = () => {
           if (ctx.state !== 'running') this.panic()
           else this.publish()
@@ -254,6 +266,7 @@ export class MusicEngine {
             if (song !== this.song && song !== this.starting) {
               song.release()
               this.songs.delete(other)
+              if (!this.buffers.has(other)) this.stamps.delete(other)
             }
           const gain = mix.ctx.createGain()
           const node = mix.ctx.createMediaElementSource(audio)
@@ -299,6 +312,8 @@ export class MusicEngine {
           this.buffers.set(id, buffer)
         }
       } catch (e) {
+        if (!this.songs.has(id) && !this.buffers.has(id) && this.pending.get(key) === controller)
+          this.stamps.delete(id)
         if (!signal.aborted)
           this.errors[key] =
             e instanceof Error && ['size', 'missing'].includes(e.message) ? e.message : 'decode'
@@ -329,9 +344,41 @@ export class MusicEngine {
   }
   trim(ids: Set<string>): void {
     for (const id of this.buffers.keys())
-      if (!ids.has(id) && ![...this.active.values()].some((v) => v.pad.itemId === id))
+      if (!ids.has(id) && ![...this.active.values()].some((v) => v.pad.itemId === id)) {
         this.buffers.delete(id)
+        if (!this.songs.has(id)) this.stamps.delete(id)
+      }
     this.publish()
+  }
+  private levels: number[] = Array(8).fill(1)
+  channels(values: number[]): void {
+    this.levels = values
+    for (const [index, node] of this.mix?.strips ?? []) node.gain.value = values[index]
+  }
+  private strip(mix: Mix, channel: number): GainNode {
+    const existing = mix.strips.get(channel)
+    if (existing) return existing
+    const gain = mix.ctx.createGain()
+    gain.gain.value = this.levels[channel]
+    gain.connect(mix.master)
+    mix.strips.set(channel, gain)
+    return gain
+  }
+  meter(index: number): AnalyserNode | undefined {
+    const mix = this.mix
+    if (!mix) return
+    const source = index === 8 ? mix.master : mix.strips.get(index)
+    if (!source) return
+    if (!mix.meters.has(index)) {
+      const meter = mix.ctx.createAnalyser()
+      meter.fftSize = 1024
+      source.connect(meter)
+      mix.meters.set(index, meter)
+    }
+    return mix.meters.get(index)
+  }
+  samples(itemId: string): Float32Array | undefined {
+    return this.buffers.get(itemId)?.getChannelData(0)
   }
   master(value: number): void {
     this.volume = value
@@ -351,7 +398,13 @@ export class MusicEngine {
       this.publish()
     }
   }
+  removeSong(owner: string): void {
+    if (this.nextOwner === owner) this.cancelStart()
+    if (this.owner === owner) this.resetSong()
+    this.publish()
+  }
   private cancelStart(): void {
+    this.nextOwner = undefined
     this.playVersion++
     if (this.starting) {
       this.starting.gain.gain.value = 0
@@ -359,7 +412,7 @@ export class MusicEngine {
       this.starting = undefined
     }
   }
-  async playSong(id: string): Promise<void> {
+  async playSong(id: string, owner = id): Promise<void> {
     const next = this.songs.get(id)
     if (this.fadeTimer || !next || this.expired(id) || this.mix?.ctx.state !== 'running') {
       this.fail('prepare')
@@ -367,11 +420,13 @@ export class MusicEngine {
     }
     this.cancelStart()
     if (next === this.song && !next.audio.paused) {
+      this.owner = owner
       this.publish()
       return
     }
     const version = this.playVersion
     this.error = undefined
+    this.nextOwner = owner
     this.starting = next
     next.gain.gain.value = 0
     this.publish()
@@ -384,6 +439,8 @@ export class MusicEngine {
       if (this.expired(id)) return
       this.starting = undefined
       if (this.song && this.song !== next) this.resetSong()
+      this.owner = owner
+      this.nextOwner = undefined
       this.song = next
       next.gain.gain.value = this.backingVolume
     } catch {
@@ -407,6 +464,7 @@ export class MusicEngine {
       this.song.gain.gain.value = 0
       this.song.audio.pause()
       this.song.audio.currentTime = 0
+      this.owner = undefined
       this.song = undefined
     }
   }
@@ -452,7 +510,7 @@ export class MusicEngine {
     node.buffer = buffer
     node.loop = pad.loop
     node.connect(gain)
-    gain.connect(mix.master)
+    gain.connect(this.strip(mix, pad.channel ?? 0))
     gain.gain.value = pad.gain
     if (group.length) {
       gain.gain.setValueAtTime(0, mix.ctx.currentTime)
