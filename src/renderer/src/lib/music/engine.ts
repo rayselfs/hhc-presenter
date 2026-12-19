@@ -1,0 +1,533 @@
+import { loadAudio, inspectAudio, type AssetStamp, type SourceKind } from './assets'
+export type Pad = {
+  id: string
+  label: string
+  itemId: string
+  mode: 'trigger' | 'gate' | 'toggle'
+  loop: boolean
+  group: string
+  gain: number
+}
+type Voice = { pad: Pad; node: AudioBufferSourceNode; gain: GainNode; held: Set<string> }
+type Song = {
+  id: string
+  audio: HTMLAudioElement
+  node: MediaElementAudioSourceNode
+  gain: GainNode
+  release: () => void
+}
+type Mix = { ctx: AudioContext; master: GainNode }
+export type MusicSnapshot = {
+  enabled: boolean
+  ready: string[]
+  pending: string[]
+  errors: Record<string, string>
+  active: Pad[]
+  song?: string
+  paused: boolean
+  elapsed: number
+  duration: number
+  fading: boolean
+  error?: string
+}
+const keyFor = (id: string, kind: SourceKind): string => kind + ':' + id
+const bytes = (b: AudioBuffer): number => b.length * b.numberOfChannels * 4
+const maxBytes = 128 * 1024 * 1024
+
+function metadata(audio: HTMLAudioElement, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const done = (error?: Error): void => {
+      clearTimeout(timer)
+      audio.onloadedmetadata = audio.onerror = null
+      signal.removeEventListener('abort', fail)
+      if (error) reject(error)
+      else resolve()
+    }
+    const fail = (): void => done(new Error('decode'))
+    const timer = setTimeout(fail, 15000)
+    signal.addEventListener('abort', fail, { once: true })
+    audio.onloadedmetadata = () => done()
+    audio.onerror = fail
+    audio.preload = 'metadata'
+    audio.load()
+  })
+}
+
+export class MusicEngine {
+  private mix?: Mix
+  private releaseLock?: () => void
+  private enabling = false
+  private generation = 0
+  private buffers = new Map<string, AudioBuffer>()
+  private songs = new Map<string, Song>()
+  private pending = new Map<string, AbortController>()
+  private active = new Map<string, Voice>()
+  private tails = new Set<Voice>()
+  private song?: Song
+  private errors: Record<string, string> = {}
+  private error?: string
+  private fadeTimer?: ReturnType<typeof setTimeout>
+  private volume = 0.7
+  private backingVolume = 0.8
+  private queue = Promise.resolve()
+  private playVersion = 0
+  private starting?: Song
+  private stamps = new Map<string, AssetStamp>()
+  private async check(id: string, stamp: AssetStamp): Promise<void> {
+    try {
+      const fresh = await this.inspect(id)
+      if (fresh.key === stamp.key && fresh.expires > Date.now()) return
+    } catch {
+      /* A removed file is no longer playable. */
+    }
+    if (this.stamps.get(id) === stamp) this.forget(id)
+  }
+  refresh(): void {
+    for (const [id, stamp] of this.stamps) void this.check(id, stamp)
+  }
+  private expired(id: string): boolean {
+    if ((this.stamps.get(id)?.expires ?? Infinity) > Date.now()) return false
+    this.forget(id)
+    return true
+  }
+  tick(): void {
+    for (const id of this.stamps.keys()) this.expired(id)
+  }
+
+  private disposed = false
+  constructor(
+    private notify: (s: MusicSnapshot) => void,
+    private makeContext = () => new AudioContext({ latencyHint: 'interactive' }),
+    private load = loadAudio,
+    private inspect = inspectAudio
+  ) {}
+
+  snapshot(): MusicSnapshot {
+    const audio = this.song?.audio
+    return {
+      enabled: this.mix?.ctx.state === 'running',
+      ready: [
+        ...[...this.buffers.keys()].map((id) => keyFor(id, 'pad')),
+        ...[...this.songs.keys()].map((id) => keyFor(id, 'song'))
+      ],
+      pending: [...this.pending.keys(), ...(this.starting ? ['play:' + this.starting.id] : [])],
+      errors: { ...this.errors },
+      error: this.error,
+      active: [...this.active.values()].map((v) => v.pad),
+      song: this.song?.id,
+      paused: audio?.paused ?? true,
+      elapsed: audio?.currentTime ?? 0,
+      duration: audio?.duration || 0,
+      fading: !!this.fadeTimer
+    }
+  }
+  private publish = (): void => {
+    if (!this.disposed) this.notify(this.snapshot())
+  }
+  private fail(error: string): void {
+    this.error = error
+    this.publish()
+  }
+
+  async enable(): Promise<void> {
+    if (this.enabling || this.disposed) return
+    this.enabling = true
+    this.error = undefined
+    const generation = this.generation
+    try {
+      if (!this.mix) {
+        if (navigator.locks) {
+          const acquired = await new Promise<boolean>((resolve, reject) => {
+            void navigator.locks
+              .request('hhc-music', { ifAvailable: true }, (lock) => {
+                if (!lock || generation !== this.generation) {
+                  resolve(false)
+                  return
+                }
+                return new Promise<void>((release) => {
+                  this.releaseLock = release
+                  resolve(true)
+                })
+              })
+              .catch(reject)
+          })
+          if (!acquired) {
+            this.fail('busy')
+            return
+          }
+        } else if (!window.api) {
+          this.fail('unsupported')
+          return
+        }
+        if (generation !== this.generation) {
+          this.unlock()
+          return
+        }
+        const ctx = this.makeContext()
+        const master = ctx.createGain()
+        master.gain.value = this.volume
+        master.connect(ctx.destination)
+        this.mix = { ctx, master }
+        ctx.onstatechange = () => {
+          if (ctx.state !== 'running') this.panic()
+          else this.publish()
+        }
+      }
+      if (this.mix.ctx.state !== 'running') await this.mix.ctx.resume()
+    } catch {
+      this.shutdown()
+      this.error = 'unsupported'
+    } finally {
+      this.enabling = false
+      this.publish()
+    }
+  }
+  private unlock(): void {
+    this.releaseLock?.()
+    this.releaseLock = undefined
+  }
+  shutdown(): void {
+    this.panic()
+    for (const song of this.songs.values()) song.release()
+    this.songs.clear()
+    this.buffers.clear()
+    this.stamps.clear()
+    if (this.mix) {
+      this.mix.ctx.onstatechange = null
+      void this.mix.ctx.close().catch(() => undefined)
+      this.mix = undefined
+    }
+    this.unlock()
+    this.publish()
+  }
+  dispose(): void {
+    this.disposed = true
+    this.shutdown()
+  }
+  prepare(id: string, kind: SourceKind): Promise<void> {
+    const key = keyFor(id, kind)
+    const mix = this.mix
+    if (
+      !mix ||
+      this.fadeTimer ||
+      !id ||
+      this.pending.has(key) ||
+      (kind === 'pad' ? this.buffers.has(id) : this.songs.has(id))
+    )
+      return Promise.resolve()
+    const controller = new AbortController()
+    const signal = controller.signal
+    this.pending.set(key, controller)
+    delete this.errors[key]
+    this.error = undefined
+    this.publish()
+    this.queue = this.queue.then(async () => {
+      let cleanup: (() => void) | undefined
+      try {
+        signal.throwIfAborted()
+        const stamp = await this.inspect(id)
+        signal.throwIfAborted()
+        const blob = await this.load(id, kind, signal)
+        signal.throwIfAborted()
+        const url = URL.createObjectURL(blob)
+        const audio = new Audio(url)
+        cleanup = () => {
+          audio.pause()
+          audio.removeAttribute('src')
+          audio.load()
+          URL.revokeObjectURL(url)
+        }
+        await metadata(audio, signal)
+        signal.throwIfAborted()
+        if (!Number.isFinite(audio.duration) || audio.duration <= 0) throw new Error('decode')
+        if (stamp.key !== (await this.inspect(id)).key) throw new Error('missing')
+        signal.throwIfAborted()
+        const previous = this.stamps.get(id)
+        if (previous && previous.key !== stamp.key) {
+          this.forget(id)
+          this.fail('prepare')
+          return
+        }
+        this.stamps.set(id, stamp)
+        if (kind === 'song') {
+          for (const [other, song] of this.songs)
+            if (song !== this.song && song !== this.starting) {
+              song.release()
+              this.songs.delete(other)
+            }
+          const gain = mix.ctx.createGain()
+          const node = mix.ctx.createMediaElementSource(audio)
+          node.connect(gain)
+          gain.connect(mix.master)
+          gain.gain.value = 0
+          const free = cleanup
+          const song: Song = {
+            id,
+            audio,
+            node,
+            gain,
+            release: () => {
+              audio.onended = audio.onerror = audio.ontimeupdate = null
+              node.disconnect()
+              gain.disconnect()
+              free()
+            }
+          }
+          audio.onended = () => {
+            if (this.song === song) this.stopSong()
+          }
+          audio.ontimeupdate = () => {
+            if (this.song === song) this.publish()
+          }
+          audio.onerror = () => {
+            this.forget(id)
+            this.fail('decode')
+          }
+          this.songs.set(id, song)
+          cleanup = undefined
+        } else {
+          const used = [...this.buffers.values()].reduce((sum, b) => sum + bytes(b), 0)
+          if (audio.duration > 90 || used + audio.duration * mix.ctx.sampleRate * 8 > maxBytes)
+            throw new Error('size')
+          const data = await blob.arrayBuffer()
+          signal.throwIfAborted()
+          const buffer = await mix.ctx.decodeAudioData(data)
+          signal.throwIfAborted()
+          if (used + bytes(buffer) > maxBytes) throw new Error('size')
+          if (stamp.key !== (await this.inspect(id)).key) throw new Error('missing')
+          signal.throwIfAborted()
+          this.buffers.set(id, buffer)
+        }
+      } catch (e) {
+        if (!signal.aborted)
+          this.errors[key] =
+            e instanceof Error && ['size', 'missing'].includes(e.message) ? e.message : 'decode'
+      } finally {
+        cleanup?.()
+        if (this.pending.get(key) === controller) this.pending.delete(key)
+        this.publish()
+      }
+    })
+    return this.queue
+  }
+  forget(id: string): void {
+    for (const kind of ['song', 'pad'] as const) {
+      const key = keyFor(id, kind)
+      this.pending.get(key)?.abort()
+      this.pending.delete(key)
+      delete this.errors[key]
+    }
+    this.stamps.delete(id)
+    if (this.starting?.id === id) this.cancelStart()
+    if (this.song?.id === id) this.stopSong()
+    this.songs.get(id)?.release()
+    this.songs.delete(id)
+    this.buffers.delete(id)
+    for (const v of [...this.active.values(), ...this.tails])
+      if (v.pad.itemId === id) this.finish(v, 0)
+    this.publish()
+  }
+  trim(ids: Set<string>): void {
+    for (const id of this.buffers.keys())
+      if (!ids.has(id) && ![...this.active.values()].some((v) => v.pad.itemId === id))
+        this.buffers.delete(id)
+    this.publish()
+  }
+  master(value: number): void {
+    this.volume = value
+    if (this.mix) this.mix.master.gain.value = value
+  }
+  backing(value: number): void {
+    this.backingVolume = value
+    if (this.song && !this.song.audio.paused && this.starting !== this.song)
+      this.song.gain.gain.value = value
+  }
+  level(id: string, value: number): void {
+    const v = this.active.get(id)
+    if (v) {
+      v.gain.gain.cancelScheduledValues(0)
+      v.gain.gain.value = value
+      v.pad = { ...v.pad, gain: value }
+      this.publish()
+    }
+  }
+  private cancelStart(): void {
+    this.playVersion++
+    if (this.starting) {
+      this.starting.gain.gain.value = 0
+      this.starting.audio.pause()
+      this.starting = undefined
+    }
+  }
+  async playSong(id: string): Promise<void> {
+    const next = this.songs.get(id)
+    if (this.fadeTimer || !next || this.expired(id) || this.mix?.ctx.state !== 'running') {
+      this.fail('prepare')
+      return
+    }
+    this.cancelStart()
+    if (next === this.song && !next.audio.paused) {
+      this.publish()
+      return
+    }
+    const version = this.playVersion
+    this.error = undefined
+    this.starting = next
+    next.gain.gain.value = 0
+    this.publish()
+    try {
+      await next.audio.play()
+      if (version !== this.playVersion) {
+        if (this.starting !== next && this.song !== next) next.audio.pause()
+        return
+      }
+      if (this.expired(id)) return
+      this.starting = undefined
+      if (this.song && this.song !== next) this.resetSong()
+      this.song = next
+      next.gain.gain.value = this.backingVolume
+    } catch {
+      if (version === this.playVersion) {
+        this.cancelStart()
+        this.fail('decode')
+      }
+    }
+    this.publish()
+  }
+  pauseSong(): void {
+    this.cancelStart()
+    if (this.song) {
+      this.song.gain.gain.value = 0
+      this.song.audio.pause()
+    }
+    this.publish()
+  }
+  private resetSong(): void {
+    if (this.song) {
+      this.song.gain.gain.value = 0
+      this.song.audio.pause()
+      this.song.audio.currentTime = 0
+      this.song = undefined
+    }
+  }
+  stopSong(): void {
+    this.cancelStart()
+    this.resetSong()
+    this.publish()
+  }
+  press(pad: Pad, token: string): void {
+    const mix = this.mix
+    const buffer = this.buffers.get(pad.itemId)
+    if (
+      !mix ||
+      mix.ctx.state !== 'running' ||
+      !buffer ||
+      this.expired(pad.itemId) ||
+      this.fadeTimer
+    ) {
+      this.fail('prepare')
+      return
+    }
+    const old = this.active.get(pad.id)
+    if (old && pad.mode === 'toggle') {
+      this.stop(pad.id)
+      return
+    }
+    if (old && pad.mode === 'gate') {
+      old.held.add(token)
+      return
+    }
+    const group = pad.group
+      ? [...this.active.values()].filter((v) => v.pad.group === pad.group)
+      : []
+    if (!old && !group.length && this.active.size >= 8) {
+      this.fail('limit')
+      return
+    }
+    this.error = undefined
+    if (old) this.finish(old, 0)
+    for (const v of group) if (v !== old) this.finish(v, 0.25)
+    const node = mix.ctx.createBufferSource()
+    const gain = mix.ctx.createGain()
+    node.buffer = buffer
+    node.loop = pad.loop
+    node.connect(gain)
+    gain.connect(mix.master)
+    gain.gain.value = pad.gain
+    if (group.length) {
+      gain.gain.setValueAtTime(0, mix.ctx.currentTime)
+      gain.gain.linearRampToValueAtTime(pad.gain, mix.ctx.currentTime + 0.25)
+    }
+    const v = { pad, gain, node, held: new Set([token]) }
+    this.active.set(pad.id, v)
+    node.onended = () => this.drop(v)
+    node.start()
+    this.publish()
+  }
+  release(token: string): void {
+    for (const v of this.active.values())
+      if (v.pad.mode === 'gate' && v.held.delete(token) && !v.held.size) this.stop(v.pad.id)
+  }
+  releaseAll(prefix: string): void {
+    for (const v of this.active.values())
+      for (const t of v.held) if (t.startsWith(prefix)) this.release(t)
+  }
+  private drop(v: Voice): void {
+    if (this.active.get(v.pad.id) === v) this.active.delete(v.pad.id)
+    this.tails.delete(v)
+    v.node.onended = null
+    v.node.disconnect()
+    v.gain.disconnect()
+    this.publish()
+  }
+  private finish(v: Voice, seconds: number): void {
+    if (this.active.get(v.pad.id) === v) this.active.delete(v.pad.id)
+    const now = this.mix?.ctx.currentTime ?? 0
+    if (seconds) {
+      this.tails.add(v)
+      v.gain.gain.cancelAndHoldAtTime(now)
+      v.gain.gain.linearRampToValueAtTime(0, now + seconds)
+      v.node.stop(now + seconds)
+      if (this.tails.size > 8) {
+        const first = [...this.tails][0]
+        this.finish(first, 0)
+      }
+    } else {
+      v.node.stop()
+      this.drop(v)
+    }
+  }
+  stop(id: string): void {
+    const v = this.active.get(id)
+    if (v) this.finish(v, 0)
+  }
+  private cancel(): void {
+    this.generation++
+    for (const c of this.pending.values()) c.abort()
+    this.pending.clear()
+    this.queue = Promise.resolve()
+  }
+  fade(seconds: number): void {
+    if (!this.mix || this.fadeTimer) return
+    this.cancelStart()
+    this.cancel()
+    const { ctx, master } = this.mix
+    master.gain.setValueAtTime(this.volume, ctx.currentTime)
+    master.gain.linearRampToValueAtTime(0, ctx.currentTime + seconds)
+    this.fadeTimer = setTimeout(() => this.panic(), seconds * 1000)
+    this.publish()
+  }
+  panic(): void {
+    this.cancel()
+    clearTimeout(this.fadeTimer)
+    this.fadeTimer = undefined
+    this.stopSong()
+    for (const v of [...this.active.values(), ...this.tails]) this.finish(v, 0)
+    if (this.mix) {
+      this.mix.master.gain.cancelScheduledValues(0)
+      this.mix.master.gain.value = this.volume
+    }
+    this.error = undefined
+    this.publish()
+  }
+}

@@ -1,0 +1,211 @@
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { MusicEngine } from '../engine'
+import { localAudio, readLimited } from '../assets'
+import type { FolderRecord, FileItemRecord } from '@shared/types/folder'
+
+const file: FileItemRecord = {
+  type: 'file',
+  parentId: 'file-root',
+  name: 'x.wav',
+  id: 'x',
+  size: 100,
+  url: 'blob:x',
+  sortIndex: 0,
+  createdAt: 0,
+  expiresAt: null,
+  mimeType: 'audio/wav'
+}
+const folder: FolderRecord = {
+  id: 'dir',
+  name: 'Music',
+  parentId: 'file-root',
+  createdAt: 0,
+  expiresAt: null,
+  sortIndex: 0
+}
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+describe('local music', () => {
+  it('rejects leases, shared and unresolvable or cyclic parents', () => {
+    const child = { ...file, parentId: 'dir' }
+    expect(localAudio(child, { dir: folder })).toBe(true)
+    expect(localAudio({ ...file, sourceExpiresAt: Date.now() + 10000 }, {})).toBe(false)
+    for (const parent of [
+      { ...folder, sharedRecipientId: 'one' },
+      { ...folder, parentId: 'dir' },
+      { ...folder, deletedAt: 1 },
+      { ...folder, parentId: 'missing' },
+      { ...folder, expiresAt: 1 }
+    ])
+      expect(localAudio(child, { dir: parent })).toBe(false)
+  })
+  it('rejects excess bytes even when the response has no declared length', async () => {
+    await expect(readLimited(new Response(new Uint8Array(9)), 8)).rejects.toThrow('size')
+  })
+  it('discards a late decode after panic and lets a fresh preparation win', async () => {
+    vi.stubGlobal('api', {})
+    vi.stubGlobal(
+      'Audio',
+      class {
+        duration = 1
+        onloadedmetadata?: () => void
+        load(): void {
+          this.onloadedmetadata?.()
+        }
+        removeAttribute = vi.fn()
+        pause = vi.fn()
+      }
+    )
+    const pending = Promise.withResolvers<AudioBuffer>()
+    const decode = vi
+      .fn()
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValue({ length: 8, numberOfChannels: 1 })
+    const start = vi.fn()
+    const node = {
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+      gain: { value: 1, cancelScheduledValues: vi.fn() },
+      start,
+      stop: vi.fn()
+    }
+    const ctx = {
+      state: 'running',
+      createGain: () => node,
+      createBufferSource: () => ({ ...node }),
+      decodeAudioData: decode,
+      currentTime: 0
+    }
+    let key = 'same'
+    const engine = new MusicEngine(
+      () => {},
+      () => ctx as unknown as AudioContext,
+      async () => new Blob([new Uint8Array(8)]),
+      async () => ({ key, expires: Infinity })
+    )
+    await engine.enable()
+    const first = engine.prepare('x', 'pad')
+    await vi.waitFor(() => expect(decode).toHaveBeenCalledOnce())
+    engine.panic()
+    await engine.prepare('x', 'pad')
+    pending.resolve({ length: 8, numberOfChannels: 1 } as AudioBuffer)
+    await first
+    expect(engine.snapshot().ready).toEqual(['pad:x'])
+    expect(start).not.toHaveBeenCalled()
+    engine.press(
+      { id: 'one', itemId: 'x', mode: 'gate', label: 'a', gain: 1, group: '', loop: true },
+      'a'
+    )
+    expect(start).toHaveBeenCalledOnce()
+    key = 'changed'
+    await engine.prepare('x', 'song')
+    expect(engine.snapshot().ready).not.toContain('pad:x')
+    engine.refresh()
+    await vi.waitFor(() => expect(engine.snapshot().ready).toEqual([]))
+    expect(node.stop).toHaveBeenCalledOnce()
+    engine.panic()
+    expect(engine.snapshot().active).toEqual([])
+  })
+})
+
+it('keeps a cancelled backing track muted when play resolves late', async () => {
+  vi.stubGlobal('api', {})
+  const wait = Promise.withResolvers<void>()
+  const start = vi.fn(() => wait.promise)
+  const pause = vi.fn()
+  vi.stubGlobal(
+    'Audio',
+    class {
+      duration = 1
+      onloadedmetadata?: () => void
+      play = start
+      pause = pause
+      load(): void {
+        this.onloadedmetadata?.()
+      }
+      removeAttribute = vi.fn()
+    }
+  )
+  const gains: { value: number }[] = []
+  const ctx = {
+    state: 'running',
+    createGain: () => {
+      const gain = { value: 1, cancelScheduledValues: vi.fn() }
+      gains.push(gain)
+      return { connect: vi.fn(), disconnect: vi.fn(), gain }
+    },
+    createMediaElementSource: () => ({ connect: vi.fn(), disconnect: vi.fn() })
+  }
+  const engine = new MusicEngine(
+    vi.fn(),
+    () => ctx as unknown as AudioContext,
+    async () => new Blob(['sample']),
+    async () => ({ key: 'same', expires: Infinity })
+  )
+  await engine.enable()
+  await engine.prepare('song', 'song')
+  const p = engine.playSong('song')
+  expect(start).toHaveBeenCalledOnce()
+  engine.panic()
+  engine.backing(1)
+  expect(gains[1].value).toBe(0)
+  wait.resolve()
+  await p
+  expect(gains[1].value).toBe(0)
+  expect(engine.snapshot().song).toBeUndefined()
+})
+
+it('keeps the previous backing when a replacement rejects and cancels delayed playback on fade', async () => {
+  vi.stubGlobal('api', {})
+  const later = Promise.withResolvers<void>()
+  const play = vi
+    .fn()
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(new Error('codec'))
+    .mockReturnValueOnce(later.promise)
+  vi.stubGlobal(
+    'Audio',
+    class {
+      duration = 30
+      currentTime = 7
+      onloadedmetadata?: () => void
+      play = play
+      pause = vi.fn()
+      load(): void {
+        this.onloadedmetadata?.()
+      }
+      removeAttribute = vi.fn()
+    }
+  )
+  const gain = (): object => ({
+    connect: vi.fn(),
+    disconnect: vi.fn(),
+    gain: {
+      value: 1,
+      cancelScheduledValues: vi.fn(),
+      setValueAtTime: vi.fn(),
+      linearRampToValueAtTime: vi.fn()
+    }
+  })
+  const ctx = { state: 'running', createGain: gain, createMediaElementSource: gain, currentTime: 0 }
+  const engine = new MusicEngine(
+    vi.fn(),
+    () => ctx as unknown as AudioContext,
+    async () => new Blob(['sample']),
+    async () => ({ key: 'same', expires: Infinity })
+  )
+  await engine.enable()
+  await engine.prepare('a', 'song')
+  await engine.playSong('a')
+  await engine.prepare('b', 'song')
+  await engine.playSong('b')
+  expect(engine.snapshot()).toMatchObject({ song: 'a', elapsed: 7 })
+  const pending = engine.playSong('b')
+  engine.fade(2)
+  later.resolve()
+  await pending
+  expect(engine.snapshot().song).toBe('a')
+  engine.panic()
+})
