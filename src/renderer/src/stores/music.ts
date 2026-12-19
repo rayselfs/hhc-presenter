@@ -21,7 +21,17 @@ const pad = z.object({
 const bank = z.object({ id, name, pads: z.array(pad.nullable()).length(64) })
 const song = z.object({ id, name, backing: z.string(), pages: z.array(bank).min(1) })
 const board = z.object({ id, name, songs: z.array(song).min(1) })
+const binding = z.object({
+  key: id,
+  target: id,
+  type: z.enum(['cc', 'note']),
+  device: id,
+  number: z.number().int().min(0).max(127),
+  channel: z.number().int().min(1).max(16)
+})
+export type Binding = z.infer<typeof binding>
 const config = z.object({
+  bindings: z.array(binding).default([]),
   boards: z.array(board).min(1),
   master: gain,
   backing: gain,
@@ -51,6 +61,7 @@ export const newBoard = (): MusicBoard => ({
   songs: [newSong()]
 })
 export const initialMusic = (): MusicConfig => ({
+  bindings: [],
   boards: [newBoard()],
   master: 0.7,
   backing: 0.8,
@@ -70,6 +81,12 @@ export const useMusicStore = create<MusicStore>()(
         set((state) => {
           const draft = structuredClone(state.config)
           update(draft)
+          if (draft.bindings.length) {
+            const ids = new Set(allPads(draft).map((p) => p.id))
+            draft.bindings = draft.bindings.filter(
+              (b) => b.target === 'master' || ids.has(b.target)
+            )
+          }
           return { config: draft }
         })
     }),
@@ -96,4 +113,23 @@ export const useMusicRuntime = create<MusicSnapshot>(() => ({
   elapsed: 0,
   duration: 0,
   fading: false
+}))
+
+export const allPads = (config: MusicConfig): MusicPad[] =>
+  config.boards.flatMap((b) =>
+    b.songs.flatMap((s) => s.pages.flatMap((p) => p.pads.filter((pad): pad is MusicPad => !!pad)))
+  )
+interface MidiState {
+  inputs: { id: string; name: string }[]
+  device: string
+  status: string
+  learning?: Pick<Binding, 'type' | 'target'>
+  conflict?: Binding
+  editing: boolean
+}
+export const useMidiState = create<MidiState>(() => ({
+  inputs: [],
+  device: '',
+  status: '',
+  editing: false
 }))

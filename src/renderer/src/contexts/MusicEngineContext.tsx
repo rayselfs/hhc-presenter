@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState } from 'react'
+import { MidiInput } from '../lib/music/midi-input'
 import { MusicEngine } from '../lib/music/engine'
 import { useMusicRuntime, useMusicStore } from '../stores/music'
 import { useFileExplorerStore } from '../stores/file-explorer'
@@ -6,6 +7,9 @@ import { registerShortcut, unregisterShortcut } from '../lib/shortcut-registry'
 import { matchesConfig } from '../lib/shortcut-config'
 import { SHORTCUTS } from '../config/shortcuts'
 
+const MidiContext = createContext<MidiInput | null>(null)
+// eslint-disable-next-line react-refresh/only-export-components
+export const useMidiInput = (): MidiInput | null => useContext(MidiContext)
 const MusicContext = createContext<MusicEngine | null>(null)
 // eslint-disable-next-line react-refresh/only-export-components
 export const useMusicEngine = (): MusicEngine | null => useContext(MusicContext)
@@ -15,9 +19,10 @@ export function MusicEngineProvider({
 }: {
   children: React.ReactNode
 }): React.JSX.Element {
-  const [service, setService] = useState<MusicEngine | null>(null)
+  const [service, setService] = useState<{ engine: MusicEngine; midi: MidiInput } | null>(null)
   useEffect(() => {
     const engine = new MusicEngine((snapshot) => useMusicRuntime.setState(snapshot, true))
+    const midi = new MidiInput(engine)
     const sync = (): void => {
       const { config } = useMusicStore.getState()
       engine.master(config.master)
@@ -38,7 +43,10 @@ export function MusicEngineProvider({
       if (s.items !== old.items || s.folders !== old.folders) refresh()
     })
     const blur = (): void => engine.releaseAll('ui:')
-    const hide = (): void => engine.shutdown()
+    const hide = (): void => {
+      midi.dispose()
+      engine.shutdown()
+    }
     const panic = (e: KeyboardEvent): void => {
       if (matchesConfig(e, SHORTCUTS.MUSIC.PANIC) && engine.snapshot().enabled) {
         e.preventDefault()
@@ -57,12 +65,13 @@ export function MusicEngineProvider({
     window.addEventListener('focus', refresh)
     useMusicRuntime.setState(engine.snapshot(), true)
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setService(engine)
+    setService({ engine, midi })
     return () => {
       unmix()
       files()
       clearTimeout(timerId)
       clearInterval(timer)
+      midi.dispose()
       engine.dispose()
       unregisterShortcut('music.panic')
       window.removeEventListener('keydown', panic, true)
@@ -71,5 +80,9 @@ export function MusicEngineProvider({
       window.removeEventListener('focus', refresh)
     }
   }, [])
-  return <MusicContext.Provider value={service}>{children}</MusicContext.Provider>
+  return (
+    <MusicContext.Provider value={service?.engine ?? null}>
+      <MidiContext.Provider value={service?.midi ?? null}>{children}</MidiContext.Provider>
+    </MusicContext.Provider>
+  )
 }

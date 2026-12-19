@@ -26,6 +26,7 @@ import { useConfirm } from '../contexts/ConfirmDialogContext'
 import { useMusicEngine } from '../contexts/MusicEngineContext'
 import {
   useMusicRuntime,
+  useMidiState,
   useMusicStore,
   newBank,
   newSong,
@@ -37,6 +38,7 @@ import { openFileExplorerDB } from '../lib/file-explorer-db'
 import { localAudio } from '../lib/music/assets'
 import { classifyFile } from '../lib/media-capabilities'
 import type { FileItemRecord } from '@shared/types/folder'
+import MidiPanel from '../components/Control/Music/MidiPanel'
 import PadButton from '../components/Control/Music/PadButton'
 import { colors } from '../components/Control/Music/colors'
 import { Mixer, Wave } from '../components/Control/Music/Mixer'
@@ -80,7 +82,9 @@ export default function MusicPage(): React.JSX.Element | null {
   const engine = useMusicEngine()
   const live = useMusicRuntime()
   const { config, edit } = useMusicStore()
-  const [editing, changeMode] = useState(false)
+  const editing = useMidiState((s) => s.editing)
+  const changeMode = (editing: boolean): void =>
+    useMidiState.setState({ editing, learning: undefined, conflict: undefined })
   const [boardIndex, selectBoard] = useState(0),
     [songIndex, selectSong] = useState(0),
     [pageIndex, selectBank] = useState(0),
@@ -276,6 +280,7 @@ export default function MusicPage(): React.JSX.Element | null {
           <Film size={16} />
         </Link>
         {modeButtons}
+        <MidiPanel pad={pad} editing={editing} />
         <span className="mp-spacer" />
         <div className="mp-time">
           {clock(live.elapsed)} <span>/ {clock(live.duration)}</span>

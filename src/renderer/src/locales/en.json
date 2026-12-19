@@ -1566,6 +1566,12 @@
     "unsupported": "Check device and browser support.",
     "limit": "Stop one of the eight active pads first.",
     "delete": "Affected music assignments will need to be restored or replaced.",
-    "removeConfirm": "Remove these settings and stop their sounds? Source files will be kept."
+    "removeConfirm": "Remove these settings and stop their sounds? Source files will be kept.",
+    "connect": "Connect MIDI",
+    "noMidi": "MIDI unavailable. Use the mouse or check permissions.",
+    "noDevice": "No input connected. Use the mouse.",
+    "midiHelp": "Select a pad in Edit to map notes or volume. Play in Live. Move faders past the current value to take control.",
+    "learn": "Waiting for",
+    "overwrite": "Replace mapping for"
   }
 }

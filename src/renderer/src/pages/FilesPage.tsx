@@ -628,7 +628,9 @@ function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
         description: [
           t('folder.deleteItemDescription', 'This action cannot be undone.'),
           labels.length ? t('music.delete') + ' ' + labels.join(', ') : ''
-        ].join(' '),
+        ]
+          .filter(Boolean)
+          .join(' '),
         status: 'danger'
       })
       if (!confirmed) return false
