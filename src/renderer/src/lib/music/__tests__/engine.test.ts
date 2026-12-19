@@ -215,3 +215,81 @@ it('keeps the previous backing when a replacement rejects and cancels delayed pl
   expect(engine.snapshot().song).toBe('a')
   engine.panic()
 })
+
+it('keeps staged and current gain in sync, stops a pending track and never leaves orphan voices', async () => {
+  vi.stubGlobal('api', {})
+  vi.stubGlobal(
+    'Audio',
+    class {
+      duration = 2
+      onloadedmetadata?: () => void
+      load(): void {
+        this.onloadedmetadata?.()
+      }
+      pause = vi.fn()
+      removeAttribute = vi.fn()
+    }
+  )
+  const nodes: { stop: ReturnType<typeof vi.fn> }[] = []
+  const ctx = {
+    state: 'running',
+    currentTime: 0,
+    sampleRate: 48000,
+    createGain: () => ({
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+      gain: { value: 0, cancelScheduledValues: vi.fn(), setValueAtTime: vi.fn() }
+    }),
+    createBufferSource: () => {
+      const source = { connect: vi.fn(), disconnect: vi.fn(), start: vi.fn(), stop: vi.fn() }
+      nodes.push(source)
+      return source
+    },
+    decodeAudioData: async () => ({ sampleRate: 48000, length: 96000, numberOfChannels: 1 })
+  }
+  const engine = new MusicEngine(
+    vi.fn(),
+    () => ctx as unknown as AudioContext,
+    async () => new Blob(['a']),
+    async () => ({ key: 'same', expires: Infinity })
+  )
+  await engine.enable()
+  await engine.prepare('a', 'pad')
+  engine.configure({ sections: true })
+  const a = {
+    id: 'a',
+    mode: 'toggle' as const,
+    itemId: 'a',
+    channel: 1,
+    label: 'A',
+    group: '',
+    gain: 1,
+    loop: true
+  }
+  const b = { ...a, id: 'b', channel: 2 }
+  engine.launch([a, b])
+  engine.stopChannel(2)
+  expect(engine.snapshot().queued).toHaveLength(0)
+  engine.launch([a])
+  ctx.currentTime = 0.06
+  engine.press({ ...a, id: 'gate', channel: 3, loop: false, mode: 'gate' }, 'key')
+  engine.launch([b])
+  engine.release('key')
+  expect(engine.snapshot().queued[0].id).toBe('b')
+  engine.level('a', 0.3)
+  engine.level('b', 0)
+  expect(engine.snapshot().queued[0].gain).toBe(0)
+  expect(engine.snapshot().active[0].gain).toBe(0.3)
+  engine.cancelRow()
+  expect(engine.snapshot().active[0].gain).toBe(0.3)
+  engine.launch([b, { ...a, itemId: 'missing' }])
+  expect(engine.snapshot().queued).toHaveLength(0)
+  for (let i = 0; i < 100; i++) {
+    engine.launch([a, b])
+    ctx.currentTime += 2.01
+    engine.launch([a])
+    engine.panic()
+    expect(engine.snapshot()).toMatchObject({ queued: [], active: [] })
+  }
+  expect(nodes.every((n) => n.stop.mock.calls.length === 1)).toBe(true)
+})

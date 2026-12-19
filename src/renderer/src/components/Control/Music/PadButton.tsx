@@ -23,6 +23,7 @@ export default function PadButton({
   const live = useMusicRuntime()
   const held = useRef(new Set<string>())
   const active = !!pad && live.active.some((v) => v.id === pad.id)
+  const queued = !!pad && live.queued.some((v) => v.id === pad.id)
   const ready = !!pad && live.ready.includes('pad:' + pad.itemId)
   const error = missing || !!(pad && live.errors['pad:' + pad.itemId])
   const token = (key: string): string => 'ui:' + slot + ':' + key
@@ -55,6 +56,7 @@ export default function PadButton({
         'mp-pad' +
         (pad ? ' assigned' : '') +
         (selected ? ' selected' : '') +
+        (queued ? ' queued' : '') +
         (active ? ' active' : '')
       }
       aria-label={slot + 1 + ' ' + (pad?.label ?? '')}
@@ -94,7 +96,9 @@ export default function PadButton({
       }}
     >
       <span className="mp-launch">
-        {error ? (
+        {queued ? (
+          '◷'
+        ) : error ? (
           <AlertTriangle size={13} />
         ) : pad ? (
           <Play size={12} fill="currentColor" />

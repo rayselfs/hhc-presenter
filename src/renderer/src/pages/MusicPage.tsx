@@ -38,6 +38,7 @@ import { openFileExplorerDB } from '../lib/file-explorer-db'
 import { localAudio } from '../lib/music/assets'
 import { classifyFile } from '../lib/media-capabilities'
 import type { FileItemRecord } from '@shared/types/folder'
+import TransportControls from '../components/Control/Music/TransportControls'
 import MidiPanel from '../components/Control/Music/MidiPanel'
 import PadButton from '../components/Control/Music/PadButton'
 import { colors } from '../components/Control/Music/colors'
@@ -114,7 +115,10 @@ export default function MusicPage(): React.JSX.Element | null {
     if (changes.gain !== undefined) engine.level(pad.id, changes.gain)
   }
   const setPad = async (value: MusicPad | null): Promise<void> => {
-    if (pad && engine.snapshot().active.some((v) => v.id === pad.id)) {
+    if (
+      pad &&
+      [...engine.snapshot().active, ...engine.snapshot().queued].some((v) => v.id === pad.id)
+    ) {
       if (!(await confirm({ description: tr('stopConfirm'), status: 'danger' }))) return
       engine.stop(pad.id)
     }
@@ -255,6 +259,7 @@ export default function MusicPage(): React.JSX.Element | null {
         <button
           key={String(flag)}
           data-testid={flag ? 'music-edit' : 'music-live'}
+          disabled={live.queued.length > 0}
           aria-pressed={flag === editing}
           onClick={() => changeMode(flag)}
         >
@@ -280,6 +285,7 @@ export default function MusicPage(): React.JSX.Element | null {
           <Film size={16} />
         </Link>
         {modeButtons}
+        <TransportControls />
         <MidiPanel pad={pad} editing={editing} />
         <span className="mp-spacer" />
         <div className="mp-time">
@@ -289,7 +295,7 @@ export default function MusicPage(): React.JSX.Element | null {
           data-testid={playing ? 'backing-pause' : 'backing-play'}
           aria-label={tr(playing ? 'pause' : 'play')}
           className={playing ? 'mp-on' : ''}
-          disabled={!ready || busy || live.fading}
+          disabled={live.transport.sections || !ready || busy || live.fading}
           onClick={() =>
             playing ? engine.pauseSong() : void engine.playSong(song.backing, song.id)
           }
@@ -573,9 +579,19 @@ export default function MusicPage(): React.JSX.Element | null {
                 })}
                 <button
                   className="mp-scene"
-                  aria-label={tr('row') + ' ' + (row + 1)}
-                  onClick={() => select(row * 8 + selected)}
+                  data-testid={'scene-' + row}
+                  aria-label={
+                    tr(live.transport.sections && !editing ? 'launch' : 'row') + ' ' + (row + 1)
+                  }
+                  onClick={() => {
+                    if (live.transport.sections && !editing) {
+                      engine.launch(
+                        page.pads.slice(row * 8, row * 8 + 8).filter((p): p is MusicPad => !!p)
+                      )
+                    } else select(row * 8 + selected)
+                  }}
                 >
+                  {live.transport.sections && !editing && <Play size={12} fill="currentColor" />}
                   <span>{String(row + 1).padStart(2, '0')}</span>
                   <small>{page.pads.slice(row * 8, row * 8 + 8).filter(Boolean).length} / 8</small>
                 </button>
@@ -586,18 +602,13 @@ export default function MusicPage(): React.JSX.Element | null {
                 className="mp-trackstop"
                 aria-label={tr('stop') + ' ' + stripName(i)}
                 key={i}
-                onClick={() =>
-                  live.active.filter((v) => v.channel === i).forEach((v) => engine.stop(v.id))
-                }
+                onClick={() => engine.stopChannel(i)}
               >
                 <Square size={9} fill="currentColor" />
                 {live.active.some((v) => v.channel === i) && <AudioLines size={13} />}
               </button>
             ))}
-            <button
-              className="mp-trackstop"
-              onClick={() => live.active.forEach((v) => engine.stop(v.id))}
-            >
+            <button className="mp-trackstop" onClick={() => engine.stopChannel()}>
               <Square size={9} fill="currentColor" />
               Pad
             </button>

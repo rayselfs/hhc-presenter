@@ -1,12 +1,13 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import { z } from 'zod'
+import { z } from 'zod/mini'
 import { hhcPersistStorage, createPersistName } from '../lib/persist-storage'
+import { defaultTransport } from '../lib/music/transport'
 import type { MusicSnapshot } from '../lib/music/engine'
 
-const id = z.string().min(1)
-const name = z.string().max(100)
-const gain = z.number().min(0).max(1)
+const id = z.string().check(z.minLength(1))
+const name = z.string().check(z.maxLength(100))
+const gain = z.number().check(z.gte(0), z.lte(1))
 const pad = z.object({
   id,
   label: name,
@@ -15,29 +16,29 @@ const pad = z.object({
   gain,
   group: name,
   loop: z.boolean(),
-  channel: z.number().int().min(0).max(7),
-  color: z.number().int().min(0).max(7)
+  channel: z.int().check(z.gte(0), z.lte(7)),
+  color: z.int().check(z.gte(0), z.lte(7))
 })
-const bank = z.object({ id, name, pads: z.array(pad.nullable()).length(64) })
-const song = z.object({ id, name, backing: z.string(), pages: z.array(bank).min(1) })
-const board = z.object({ id, name, songs: z.array(song).min(1) })
+const bank = z.object({ id, name, pads: z.array(z.nullable(pad)).check(z.length(64)) })
+const song = z.object({ id, name, backing: z.string(), pages: z.array(bank).check(z.minLength(1)) })
+const board = z.object({ id, name, songs: z.array(song).check(z.minLength(1)) })
 const binding = z.object({
   key: id,
   target: id,
   type: z.enum(['cc', 'note']),
   device: id,
-  number: z.number().int().min(0).max(127),
-  channel: z.number().int().min(1).max(16)
+  number: z.int().check(z.gte(0), z.lte(127)),
+  channel: z.int().check(z.gte(1), z.lte(16))
 })
 export type Binding = z.infer<typeof binding>
 const config = z.object({
-  bindings: z.array(binding).default([]),
-  boards: z.array(board).min(1),
+  bindings: z.array(binding),
+  boards: z.array(board).check(z.minLength(1)),
   master: gain,
   backing: gain,
-  fade: z.number().min(0.1).max(15),
-  channels: z.array(gain).length(8),
-  tracks: z.array(name).length(8)
+  fade: z.number().check(z.gte(0.1), z.lte(15)),
+  channels: z.array(gain).check(z.length(8)),
+  tracks: z.array(name).check(z.length(8))
 })
 export type MusicConfig = z.infer<typeof config>
 export type MusicPageData = z.infer<typeof bank>
@@ -104,6 +105,8 @@ export const useMusicStore = create<MusicStore>()(
 )
 
 export const useMusicRuntime = create<MusicSnapshot>(() => ({
+  transport: defaultTransport,
+  queued: [],
   enabled: false,
   ready: [],
   pending: [],

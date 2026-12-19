@@ -16,7 +16,11 @@ export default function MusicBar(): React.JSX.Element | null {
   if (
     pathname === '/music' ||
     !engine ||
-    (!live.pending.length && !live.song && !live.active.length && !live.fading)
+    (!live.queued.length &&
+      !live.pending.length &&
+      !live.song &&
+      !live.active.length &&
+      !live.fading)
   )
     return null
   const name = config.boards.flatMap((b) => b.songs).find((s) => s.id === live.owner)?.name
@@ -42,6 +46,9 @@ export default function MusicBar(): React.JSX.Element | null {
           })
         }
       />
+      {!!live.queued.length && (
+        <button onClick={() => engine.cancelRow()}>{t('music.cancelRow')}</button>
+      )}
       <button className="ml-auto" disabled={live.fading} onClick={() => engine.fade(config.fade)}>
         {t('music.fade')}
       </button>

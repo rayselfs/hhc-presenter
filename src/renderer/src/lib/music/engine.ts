@@ -1,3 +1,11 @@
+import {
+  type Clip as Voice,
+  type Transport,
+  defaultTransport,
+  gridTime,
+  aligned,
+  SectionSwitch
+} from './transport'
 import { loadAudio, inspectAudio, type AssetStamp, type SourceKind } from './assets'
 export type Pad = {
   channel?: number
@@ -9,7 +17,6 @@ export type Pad = {
   group: string
   gain: number
 }
-type Voice = { pad: Pad; node: AudioBufferSourceNode; gain: GainNode; held: Set<string> }
 type Song = {
   id: string
   audio: HTMLAudioElement
@@ -24,6 +31,8 @@ type Mix = {
   meters: Map<number, AnalyserNode>
 }
 export type MusicSnapshot = {
+  transport: Transport
+  queued: Pad[]
   enabled: boolean
   ready: string[]
   pending: string[]
@@ -62,6 +71,16 @@ function metadata(audio: HTMLAudioElement, signal: AbortSignal): Promise<void> {
 }
 
 export class MusicEngine {
+  private transport = { ...defaultTransport }
+  private origin?: number
+  private switcher = new SectionSwitch(
+    () => this.mix?.ctx.currentTime ?? 0,
+    (old, next) => {
+      for (const v of old) if (this.active.get(v.pad.id) === v) this.finish(v, 0)
+      for (const v of next) this.active.set(v.pad.id, v)
+      this.publish()
+    }
+  )
   private mix?: Mix
   private releaseLock?: () => void
   private enabling = false
@@ -115,6 +134,8 @@ export class MusicEngine {
   snapshot(): MusicSnapshot {
     const audio = this.song?.audio
     return {
+      transport: this.transport,
+      queued: this.switcher.pending.map((v) => v.pad),
       enabled: this.mix?.ctx.state === 'running',
       ready: [
         ...[...this.buffers.keys()].map((id) => keyFor(id, 'pad')),
@@ -199,6 +220,7 @@ export class MusicEngine {
     this.releaseLock = undefined
   }
   shutdown(): void {
+    this.transport = { ...defaultTransport }
     this.panic()
     for (const song of this.songs.values()) song.release()
     this.songs.clear()
@@ -326,6 +348,7 @@ export class MusicEngine {
     return this.queue
   }
   forget(id: string): void {
+    if (this.switcher.pending.some((x) => x.pad.itemId === id)) this.cancelRow()
     for (const kind of ['song', 'pad'] as const) {
       const key = keyFor(id, kind)
       this.pending.get(key)?.abort()
@@ -344,7 +367,10 @@ export class MusicEngine {
   }
   trim(ids: Set<string>): void {
     for (const id of this.buffers.keys())
-      if (!ids.has(id) && ![...this.active.values()].some((v) => v.pad.itemId === id)) {
+      if (
+        !ids.has(id) &&
+        ![...this.active.values(), ...this.switcher.pending].some((v) => v.pad.itemId === id)
+      ) {
         this.buffers.delete(id)
         if (!this.songs.has(id)) this.stamps.delete(id)
       }
@@ -390,13 +416,16 @@ export class MusicEngine {
       this.song.gain.gain.value = value
   }
   level(id: string, value: number): void {
-    const v = this.active.get(id)
-    if (v) {
-      v.gain.gain.cancelScheduledValues(0)
-      v.gain.gain.value = value
+    this.switcher.settle()
+    const now = this.mix?.ctx.currentTime ?? 0
+    this.switcher.level(id, value)
+    for (const v of this.active.values()) {
+      if (v.pad.id !== id) continue
+      if (!this.switcher.pending.length) v.gain.gain.cancelScheduledValues(0)
+      v.gain.gain.setValueAtTime(value, now)
       v.pad = { ...v.pad, gain: value }
-      this.publish()
     }
+    this.publish()
   }
   removeSong(owner: string): void {
     if (this.nextOwner === owner) this.cancelStart()
@@ -413,6 +442,7 @@ export class MusicEngine {
     }
   }
   async playSong(id: string, owner = id): Promise<void> {
+    if (this.transport.sections) return
     const next = this.songs.get(id)
     if (this.fadeTimer || !next || this.expired(id) || this.mix?.ctx.state !== 'running') {
       this.fail('prepare')
@@ -473,7 +503,91 @@ export class MusicEngine {
     this.resetSong()
     this.publish()
   }
+  configure(settings: Partial<Transport>): void {
+    if (
+      this.song ||
+      this.starting ||
+      this.fadeTimer ||
+      this.switcher.pending.length ||
+      this.active.size
+    )
+      return
+    const next = { ...this.transport, ...settings }
+    if (!Number.isFinite(next.bpm) || next.bpm < 40 || next.bpm > 240) return
+    this.transport = next
+    this.origin = undefined
+    this.error = undefined
+    this.publish()
+  }
+  cancelRow(): void {
+    this.switcher.cancel()
+    if (!this.active.size) this.origin = undefined
+    this.publish()
+  }
+  launch(pads: Pad[], single = false): void {
+    this.switcher.settle()
+    const mix = this.mix
+    const { sections, bpm, quantum, keep } = this.transport
+    if (!sections || !mix || mix.ctx.state !== 'running' || this.fadeTimer || !pads.length) return
+    const columns = new Set<number>()
+    const groups = new Set<string>()
+    for (const p of pads) {
+      const buffer = this.buffers.get(p.itemId)
+      if (!buffer || this.expired(p.itemId)) {
+        this.fail('prepare')
+        return
+      }
+      if (
+        p.channel === undefined ||
+        columns.has(p.channel) ||
+        p.mode === 'gate' ||
+        (p.group && groups.has(p.group)) ||
+        (p.loop && (!aligned(buffer, bpm) || p.mode !== 'toggle'))
+      ) {
+        this.fail('unaligned')
+        return
+      }
+      columns.add(p.channel)
+      if (p.group) groups.add(p.group)
+    }
+    // Resolve any previous boundary before taking the outgoing-voice snapshot.
+    this.switcher.cancel()
+    if (!this.active.size) this.origin = undefined
+    const at = gridTime(mix.ctx.currentTime, this.origin, bpm, quantum)
+    const old = [...this.active.values()].filter(
+      (v) => (!single && !keep) || columns.has(v.pad.channel ?? 0) || groups.has(v.pad.group)
+    )
+    if (this.active.size - old.length + pads.length > 8) {
+      this.fail('limit')
+      return
+    }
+    const next = pads.map((p) => this.makeVoice(mix, p, this.buffers.get(p.itemId)!, 'scene'))
+    try {
+      this.switcher.queue(at, old, next)
+      this.origin ??= at
+      this.error = undefined
+      this.publish()
+    } catch {
+      this.fail('late')
+    }
+  }
+  private makeVoice(mix: Mix, pad: Pad, buffer: AudioBuffer, token: string): Voice {
+    const node = mix.ctx.createBufferSource()
+    const gain = mix.ctx.createGain()
+    node.buffer = buffer
+    node.loop = pad.loop
+    node.connect(gain)
+    gain.connect(this.strip(mix, pad.channel ?? 0))
+    gain.gain.value = pad.gain
+    const v = { pad, gain, node, held: new Set([token]) }
+    node.onended = () => {
+      this.switcher.settle()
+      this.drop(v)
+    }
+    return v
+  }
   press(pad: Pad, token: string): void {
+    this.switcher.settle()
     const mix = this.mix
     const buffer = this.buffers.get(pad.itemId)
     if (
@@ -487,6 +601,22 @@ export class MusicEngine {
       return
     }
     const old = this.active.get(pad.id)
+    if (this.transport.sections) {
+      if (pad.loop && token !== 'preview') {
+        if (old && pad.mode === 'toggle') this.stop(pad.id)
+        else this.launch([pad], true)
+        return
+      }
+      if (
+        this.switcher.pending.some(
+          (v) => v.pad.channel === pad.channel || (pad.group && pad.group === v.pad.group)
+        )
+      )
+        this.cancelRow()
+      for (const other of this.active.values()) {
+        if (other !== old && other.pad.channel === pad.channel) this.finish(other, 0)
+      }
+    }
     if (old && pad.mode === 'toggle') {
       this.stop(pad.id)
       return
@@ -505,26 +635,20 @@ export class MusicEngine {
     this.error = undefined
     if (old) this.finish(old, 0)
     for (const v of group) if (v !== old) this.finish(v, 0.25)
-    const node = mix.ctx.createBufferSource()
-    const gain = mix.ctx.createGain()
-    node.buffer = buffer
-    node.loop = pad.loop
-    node.connect(gain)
-    gain.connect(this.strip(mix, pad.channel ?? 0))
-    gain.gain.value = pad.gain
+    const v = this.makeVoice(mix, pad, buffer, token)
+    const { node, gain } = v
     if (group.length) {
       gain.gain.setValueAtTime(0, mix.ctx.currentTime)
       gain.gain.linearRampToValueAtTime(pad.gain, mix.ctx.currentTime + 0.25)
     }
-    const v = { pad, gain, node, held: new Set([token]) }
     this.active.set(pad.id, v)
-    node.onended = () => this.drop(v)
     node.start()
     this.publish()
   }
   release(token: string): void {
+    this.switcher.settle()
     for (const v of this.active.values())
-      if (v.pad.mode === 'gate' && v.held.delete(token) && !v.held.size) this.stop(v.pad.id)
+      if (v.pad.mode === 'gate' && v.held.delete(token) && !v.held.size) this.finish(v, 0)
   }
   releaseAll(prefix: string): void {
     for (const v of this.active.values())
@@ -555,11 +679,22 @@ export class MusicEngine {
       this.drop(v)
     }
   }
+  stopChannel(channel?: number): void {
+    this.switcher.settle()
+    if (channel === undefined || this.switcher.pending.some((v) => v.pad.channel === channel))
+      this.cancelRow()
+    for (const v of [...this.active.values(), ...this.tails])
+      if (channel === undefined || v.pad.channel === channel) this.finish(v, 0)
+  }
   stop(id: string): void {
+    this.switcher.settle()
+    if (this.switcher.pending.some((v) => v.pad.id === id)) this.cancelRow()
     const v = this.active.get(id)
     if (v) this.finish(v, 0)
   }
   private cancel(): void {
+    this.cancelRow()
+    this.origin = undefined
     this.generation++
     for (const c of this.pending.values()) c.abort()
     this.pending.clear()

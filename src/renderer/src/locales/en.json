@@ -1572,6 +1572,18 @@
     "noDevice": "No input connected. Use the mouse.",
     "midiHelp": "Select a pad in Edit to map notes or volume. Play in Live. Move faders past the current value to take control.",
     "learn": "Waiting for",
-    "overwrite": "Replace mapping for"
+    "overwrite": "Replace mapping for",
+    "sections": "Scenes",
+    "free": "Free launch",
+    "grid": "Launch quantization",
+    "now": "None",
+    "beat": "Beat",
+    "bar": "Bar",
+    "keep": "Keep empty",
+    "silence": "Stop empty",
+    "launch": "Launch scene",
+    "cancelRow": "Cancel launch",
+    "late": "Missed the launch. Try again.",
+    "unaligned": "Use whole-bar toggle loops. Remove gates and duplicate groups from this row."
   }
 }

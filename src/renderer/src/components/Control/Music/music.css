@@ -535,3 +535,15 @@
   overflow-wrap: anywhere;
   flex-wrap: wrap;
 }
+
+.mp-pad.queued .mp-launch {
+  background: #ffb847;
+  color: #171717;
+  font-size: 17px;
+}
+.mp-top input[type='number'] {
+  width: 62px;
+}
+.mp-top:has(button.mp-on[aria-pressed='true']) .mp-time {
+  display: none;
+}
