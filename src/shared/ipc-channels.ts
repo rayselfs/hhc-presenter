@@ -1,3 +1,4 @@
+import type { WeeklyEdition, WeeklyList, WeeklyIssue, WeeklyDocument } from './weekly-reader'
 import type { CameraSource } from './camera'
 /**
  * Typed IPC channel contract.
@@ -313,6 +314,9 @@ export interface IpcInvokeMap {
   'onedrive:delete-credentials': { args: [string]; result: void }
   'onedrive:get-auth-redirect-uri': { args: []; result: string }
   'onedrive:wait-auth-callback': { args: [string?]; result: string | null }
+  'weekly:editions': { args: [string]; result: WeeklyEdition[] }
+  'weekly:list': { args: [string, WeeklyEdition, number]; result: WeeklyList }
+  'weekly:open': { args: [string, WeeklyIssue, string]; result: WeeklyDocument }
   'hhc-auth:begin': { args: []; result: HhcPendingSignIn }
   'hhc-auth:cancel': { args: []; result: void }
   'hhc-auth:get-access-token': { args: []; result: string | null }

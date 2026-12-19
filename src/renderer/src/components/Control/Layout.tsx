@@ -23,6 +23,7 @@ import { AppInitContext } from '@renderer/contexts/AppInitContext'
 import { initializeApp } from '@renderer/lib/app-init'
 import { useFileExplorerStore } from '@renderer/stores/file-explorer'
 import { useBibleFolderStore } from '@renderer/stores/folder'
+import { useRefreshWeeklyAccess } from '@renderer/stores/weekly-access'
 import { useAutoUpdateCheck } from '@renderer/hooks/useAutoUpdateCheck'
 import { useHhcAuth } from '@renderer/contexts/HhcAuthContext'
 import { createMeetingWindowsApi } from '@renderer/lib/meeting-windows-api'
@@ -68,6 +69,9 @@ export default function Layout(): React.JSX.Element {
   const isPresentationWorkspace = location.pathname.startsWith('/presentations')
   const music = location.pathname === '/music'
   const isMediaWorkspace = location.pathname === '/media'
+  const isBulletinWorkspace = location.pathname === '/bulletins/present'
+  const fullWorkspace = isMediaWorkspace || isBulletinWorkspace || music
+  useRefreshWeeklyAccess()
   useAutoUpdateCheck()
 
   useEffect(() => {
@@ -114,17 +118,17 @@ export default function Layout(): React.JSX.Element {
                 <ContextMenuProvider>
                   <ConfirmDialogProvider>
                     <div className="flex h-screen overflow-hidden bg-background text-foreground">
-                      {!isMediaWorkspace && !music && <Sidebar />}
+                      {!fullWorkspace && <Sidebar />}
                       <div className="flex flex-1 flex-col min-h-0 min-w-0">
                         <MusicBar />
-                        {music ? null : isPresentationWorkspace ? (
+                        {isPresentationWorkspace ? (
                           <PresentationWorkspaceHeader />
-                        ) : isMediaWorkspace ? null : (
+                        ) : fullWorkspace ? null : (
                           <Header />
                         )}
                         <main
                           className={
-                            music || isPresentationWorkspace || isMediaWorkspace
+                            isPresentationWorkspace || fullWorkspace
                               ? 'flex-1 overflow-hidden'
                               : 'flex-1 overflow-y-auto py-4 px-3'
                           }
@@ -132,7 +136,7 @@ export default function Layout(): React.JSX.Element {
                           <Outlet />
                         </main>
                       </div>
-                      {!isMediaWorkspace && !music && <FloatingTimer />}
+                      {!fullWorkspace && <FloatingTimer />}
                     </div>
                     <ConfirmDialog />
 
