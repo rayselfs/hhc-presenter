@@ -124,13 +124,14 @@ export class SectionSwitch {
     }
     this.rollback()
     this.change = pending
-    // Attack automation must survive cancellation of a later exit on the same voice.
-    for (const clip of next) {
-      clip.gain.gain.setValueAtTime(1, at)
-      if (clip.pad.group && old.some((v) => v.pad.group === clip.pad.group)) fadeIn(clip, at)
-    }
+    for (const clip of next) clip.gain.gain.setValueAtTime(1, at)
     for (const clip of old) {
-      if (clip.pad.group && next.some((v) => v.pad.group === clip.pad.group)) {
+      // A short hit can end before its onended callback reaches the main thread.
+      const overlaps = clip.pad.loop || clip.started + clip.length - clip.offset > at
+      const incoming =
+        overlaps && clip.pad.group && next.find((v) => v.pad.group === clip.pad.group)
+      if (incoming) {
+        fadeIn(incoming, at)
         clip.fadeEnd = at + crossfadeSeconds
         clip.gain.gain.setValueAtTime(1, at)
         clip.gain.gain.linearRampToValueAtTime(0, clip.fadeEnd)
@@ -138,6 +139,13 @@ export class SectionSwitch {
     }
     this.settle()
     if (this.change === pending) this.schedule()
+  }
+  dropOutgoing(clip: Clip): void {
+    const pending = this.change
+    if (!pending || !clip.fadeEnd || !pending.old.includes(clip)) return
+    // Manual stops before the boundary leave no matching voice to crossfade.
+    const incoming = pending.next.find((v) => v.pad.group === clip.pad.group)
+    incoming?.attack.gain.cancelScheduledValues(pending.at)
   }
   private schedule(): void {
     const pending = this.change

@@ -938,7 +938,7 @@ export class MusicEngine {
         return
       }
     }
-    if (pad.mode === 'toggle' && (queued || old)) {
+    if (pad.mode === 'toggle' && (queued ?? old)?.pad.mode === 'toggle') {
       if (queued && !this.switcher.target?.name) this.cancelRow()
       else {
         cancelConflict()
@@ -992,8 +992,15 @@ export class MusicEngine {
         v.held.delete(token) &&
         !v.held.size
       ) {
-        if (this.switcher.pending.includes(v)) this.cancelRow()
-        else this.finish(v, 0)
+        if (this.switcher.pending.includes(v)) {
+          // Releasing a pending hold also ends the latched voice it was replacing.
+          this.cancelRow()
+          const previous = this.active.get(v.pad.id)
+          if (previous && previous.pad.mode !== 'gate' && previous.pad.mode !== 'repeat')
+            this.finish(previous, 0)
+        }
+        // Cancellation can settle the boundary and promote this very voice.
+        if (this.active.get(v.pad.id) === v) this.finish(v, 0)
       }
     }
   }
@@ -1002,6 +1009,7 @@ export class MusicEngine {
       for (const t of v.held) if (t.startsWith(prefix)) this.release(t)
   }
   private drop(v: Voice): void {
+    this.switcher.dropOutgoing(v)
     if (this.active.get(v.pad.id) === v) this.active.delete(v.pad.id)
     if (!this.active.size) this.scene = undefined
     this.tails.delete(v)

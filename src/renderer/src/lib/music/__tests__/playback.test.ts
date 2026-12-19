@@ -389,3 +389,95 @@ it('validates replacements offline without claiming output or filling the playba
   await expect(check()).rejects.toThrow('size')
   await check()
 })
+
+it.each(['gate', 'repeat'] as const)(
+  'ends the previous toggle on early release of the last queued %s hold',
+  async (mode) => {
+    const { engine, ctx, nodes } = await setup()
+    const unrelated = { ...other, group: '' }
+    engine.press(unrelated, 'other')
+    engine.press(pad, 'tap')
+    const held = { ...pad, mode, quantum: 4 as const }
+    engine.press(held, 'midi')
+    engine.press(held, 'key')
+    ctx.currentTime = 0.1
+    engine.release('midi')
+    expect(engine.snapshot().queued[0]?.mode).toBe(mode)
+    engine.release('key')
+    expect(engine.snapshot()).toMatchObject({ active: [unrelated], queued: [] })
+    expect(nodes[0].stop).not.toHaveBeenCalled()
+    expect(nodes[1].stop).toHaveBeenCalledOnce()
+    expect(nodes[2].stop).toHaveBeenCalledOnce()
+    engine.panic()
+  }
+)
+
+it('honors a new mode instead of treating a different queued mode as a second toggle', async () => {
+  const { engine, ctx } = await setup()
+  const toggle = { ...pad, quantum: 4 as const }
+  engine.press({ ...toggle, mode: 'gate' }, 'hold')
+  engine.press(toggle, 'tap')
+  engine.release('hold')
+  ctx.currentTime = 0.1
+  engine.trackStatus(0)
+  expect(engine.snapshot().active).toEqual([toggle])
+  engine.panic()
+})
+
+it('cancels the new queued hold without stopping a different pad in the same group', async () => {
+  const { engine, ctx } = await setup()
+  engine.press(other, 'tap')
+  engine.press({ ...pad, quantum: 4 }, 'toggle')
+  engine.press({ ...pad, mode: 'repeat', quantum: 4 }, 'hold')
+  expect(engine.snapshot().queued[0]?.mode).toBe('repeat')
+  ctx.currentTime = 0.1
+  engine.release('hold')
+  expect(engine.snapshot()).toMatchObject({ active: [other], queued: [] })
+  engine.panic()
+})
+
+it('starts a short grouped hit at full level when its predecessor expires before the beat even if ended is late', async () => {
+  const { engine, nodes, gains, ctx } = await setup()
+  engine.press({ ...pad, mode: 'trigger', loop: false, end: 0.25 }, 'tap')
+  engine.press({ ...hit, group: pad.group, end: 0.02 }, 'hit')
+  expect(nodes[1].start).toHaveBeenCalledWith(2, 0, 0.02)
+  expect(gains.some((g) => g.linearRampToValueAtTime.mock.calls.some(([v]) => v === 1))).toBe(false)
+  ctx.currentTime = 2.01
+  nodes[0].onended?.()
+  expect(engine.snapshot().active[0]?.id).toBe('hit')
+  engine.panic()
+})
+
+it('removes only the affected attack when the matching group stops ahead of a switch', async () => {
+  const { engine, ctx, gains } = await setup()
+  engine.configure({ sections: true })
+  engine.press({ ...pad, quantum: 0 }, 'a')
+  engine.press({ ...other, channel: 1, group: 'other', quantum: 0 }, 'b')
+  engine.launch([
+    { ...hit, id: '1', channel: 0, group: 'pair' },
+    { ...hit, id: '2', group: 'other' }
+  ])
+  const attacks = gains.filter((g) => g.linearRampToValueAtTime.mock.calls.some(([v]) => v === 1))
+  expect(attacks).toHaveLength(2)
+  ctx.currentTime = 0.3
+  engine.stop('a')
+  expect(attacks[0].cancelScheduledValues).toHaveBeenCalledWith(2)
+  expect(attacks[1].cancelScheduledValues).not.toHaveBeenCalled()
+  expect(engine.snapshot().queued).toHaveLength(2)
+  engine.panic()
+})
+
+it.each(['gate', 'repeat'] as const)(
+  'stops a %s when release races the exact launch boundary',
+  async (mode) => {
+    const { engine, ctx, nodes } = await setup()
+    engine.press({ ...pad, mode, quantum: 1 }, 'midi')
+    expect(nodes[0].start).toHaveBeenCalledWith(0.05, 0)
+    const clock = vi.fn().mockReturnValueOnce(0.049).mockReturnValue(0.051)
+    Object.defineProperty(ctx, 'currentTime', { get: clock })
+    engine.release('midi')
+    expect(engine.snapshot()).toMatchObject({ active: [], queued: [] })
+    expect(nodes[0].stop).toHaveBeenCalledOnce()
+    engine.panic()
+  }
+)
