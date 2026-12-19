@@ -25,13 +25,11 @@ vi.mock('@renderer/lib/bible-api', () => ({
 const mockLoadBibleContent = vi.fn()
 const mockSaveBibleContent = vi.fn()
 const mockLoadBibleVersionMeta = vi.fn()
-const mockSaveBibleVersionMeta = vi.fn()
 
 vi.mock('@renderer/lib/bible-db', () => ({
   loadBibleContent: (...args: unknown[]) => mockLoadBibleContent(...args),
   saveBibleContent: (...args: unknown[]) => mockSaveBibleContent(...args),
   loadBibleVersionMeta: (...args: unknown[]) => mockLoadBibleVersionMeta(...args),
-  saveBibleVersionMeta: (...args: unknown[]) => mockSaveBibleVersionMeta(...args),
   saveFolderTree: vi.fn(),
   loadFolderTree: vi.fn()
 }))
@@ -81,11 +79,9 @@ beforeEach(() => {
   mockLoadBibleContent.mockReset()
   mockSaveBibleContent.mockReset()
   mockLoadBibleVersionMeta.mockReset()
-  mockSaveBibleVersionMeta.mockReset()
   mockLoadBibleContent.mockResolvedValue(undefined)
   mockLoadBibleVersionMeta.mockResolvedValue(undefined)
   mockSaveBibleContent.mockResolvedValue(undefined)
-  mockSaveBibleVersionMeta.mockResolvedValue(undefined)
 })
 
 describe('initial state', () => {
@@ -133,7 +129,7 @@ describe('initialize()', () => {
     await useBibleStore.getState().initialize()
 
     expect(mockFetchVersions).toHaveBeenCalledTimes(1)
-    expect(mockSaveBibleVersionMeta).toHaveBeenCalledWith([VERSION_1])
+    expect(mockSaveBibleContent).toHaveBeenCalledWith(VERSION_1, [makeBook(1)])
   })
 
   it('sets error state when API throws', async () => {
@@ -207,6 +203,7 @@ describe('fetchVersionContent() — cache strategy', () => {
   })
 
   it('fetches from API when DB cache is empty (cache miss)', async () => {
+    useBibleStore.setState({ versions: [VERSION_1] })
     const book = makeBook(1)
     mockLoadBibleContent.mockResolvedValue(undefined)
     mockFetchContent.mockResolvedValue([book])
@@ -214,7 +211,7 @@ describe('fetchVersionContent() — cache strategy', () => {
     await useBibleStore.getState().fetchVersionContent(1)
 
     expect(mockFetchContent).toHaveBeenCalledWith(1)
-    expect(mockSaveBibleContent).toHaveBeenCalledWith(1, [book])
+    expect(mockSaveBibleContent).toHaveBeenCalledWith(VERSION_1, [book])
     expect(useBibleStore.getState().content.get(1)).toEqual([book])
   })
 
@@ -320,7 +317,7 @@ describe('retry()', () => {
     useBibleStore.setState({ error: 'old error', isInitialized: true })
     mockLoadBibleVersionMeta.mockResolvedValue(undefined)
     mockFetchVersions.mockResolvedValue([VERSION_1])
-    mockLoadBibleContent.mockResolvedValue([makeBook(1)])
+    mockFetchContent.mockResolvedValue([makeBook(1)])
 
     await useBibleStore.getState().retry()
 
@@ -349,5 +346,68 @@ describe('getCurrentBook() / getCurrentChapter() / getCurrentVerses()', () => {
     expect(useBibleStore.getState().getCurrentBook()).toEqual(book)
     expect(useBibleStore.getState().getCurrentChapter()).toEqual(book.chapters[1])
     expect(useBibleStore.getState().getCurrentVerses()).toEqual(book.chapters[1].verses)
+  })
+})
+
+describe('local-first startup', () => {
+  const second = { ...VERSION_1, id: 2, code: 'second' }
+  const old = [makeBook(1)]
+  const updated = { ...VERSION_1, updatedAt: VERSION_1.updatedAt + 1 }
+
+  it('publishes the selected local translation before the catalogue or another local read finishes', async () => {
+    const remote = Promise.withResolvers<BibleVersion[]>()
+    const slower = Promise.withResolvers<BibleBook[]>()
+    useBibleSettingsStore.setState({ selectedVersionId: 2 })
+    mockLoadBibleVersionMeta.mockResolvedValue([VERSION_1, second])
+    mockLoadBibleContent.mockImplementation((id) => (id === 2 ? old : slower.promise))
+    mockFetchVersions.mockReturnValue(remote.promise)
+    const request = useBibleStore.getState().initialize()
+    try {
+      await vi.waitFor(() => expect(useBibleStore.getState().isInitialized).toBe(true))
+      expect(useBibleStore.getState().isLoading).toBe(false)
+      expect(useBibleStore.getState().getCurrentBook()).toEqual(old[0])
+      expect(useBibleSettingsStore.getState().selectedVersionId).toBe(2)
+    } finally {
+      slower.resolve([makeBook(2)])
+      remote.resolve([VERSION_1, second])
+      await request
+    }
+    expect(mockFetchContent).not.toHaveBeenCalled()
+    expect(useBibleStore.getState().content.size).toBe(2)
+  })
+
+  it('does not mark old content as updated when a refresh fails', async () => {
+    mockLoadBibleVersionMeta.mockResolvedValue([VERSION_1])
+    mockLoadBibleContent.mockResolvedValue(old)
+    mockFetchVersions.mockResolvedValue([updated])
+    mockFetchContent.mockRejectedValue(new Error('interrupted'))
+    await useBibleStore.getState().initialize()
+    expect(useBibleStore.getState().versions).toEqual([VERSION_1])
+    expect(useBibleStore.getState().content.get(1)).toEqual(old)
+    expect(mockSaveBibleContent).not.toHaveBeenCalled()
+  })
+
+  it('stages a newer edition without changing an active reading or its search revision', async () => {
+    const next = [makeBook(2)]
+    mockLoadBibleVersionMeta.mockResolvedValue([VERSION_1])
+    mockLoadBibleContent.mockResolvedValue(old)
+    mockFetchVersions.mockResolvedValue([updated])
+    mockFetchContent.mockResolvedValue(next)
+    await useBibleStore.getState().initialize()
+    expect(mockSaveBibleContent).toHaveBeenCalledWith(updated, next)
+    expect(useBibleStore.getState().versions).toEqual([VERSION_1])
+    expect(useBibleStore.getState().content.get(1)).toEqual(old)
+    expect(useBibleStore.getState().currentPassage?.bookNumber).toBe(1)
+  })
+
+  it('does not contact the content endpoint offline for a metadata-only cache entry', async () => {
+    mockLoadBibleVersionMeta.mockResolvedValue([VERSION_1, second])
+    mockLoadBibleContent.mockImplementation((id) => (id === 2 ? old : undefined))
+    mockFetchVersions.mockRejectedValue(new Error('offline'))
+    await useBibleStore.getState().initialize()
+    expect(useBibleStore.getState().versions).toEqual([second])
+    expect(useBibleStore.getState().isOffline).toBe(true)
+    expect(useBibleSettingsStore.getState().selectedVersionId).toBe(2)
+    expect(mockFetchContent).not.toHaveBeenCalled()
   })
 })

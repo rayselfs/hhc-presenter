@@ -9,7 +9,7 @@ import {
   removeCleanedEntriesFromStore,
   useFileExplorerStore
 } from '@renderer/stores/file-explorer'
-import { initializeSearchIndexes } from '@renderer/lib/bible-search'
+import { buildBackgroundCache, initializeSearchIndexes } from '@renderer/lib/bible-search'
 import { isElectron } from '@renderer/lib/env'
 import { toast } from '@heroui/react/toast'
 import i18n from '@renderer/i18n'
@@ -107,8 +107,16 @@ export function initializeApp(options: SyncRuntimeOptions = {}): () => void {
   }
 
   const unsubscribe = useBibleStore.subscribe((state, prev) => {
-    if (!prev.isInitialized && state.isInitialized) {
+    if (!state.isInitialized || state.versions === prev.versions) return
+    if (!prev.versions.length) {
       tryInitSearch(state)
+      return
+    }
+    for (const version of state.versions) {
+      const books = state.content.get(version.id)
+      if (books && !prev.content.has(version.id)) {
+        void buildBackgroundCache(version, books).catch(() => {})
+      }
     }
   })
 

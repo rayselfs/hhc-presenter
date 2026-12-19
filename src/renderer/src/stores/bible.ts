@@ -2,15 +2,11 @@ import { create } from 'zustand'
 import type { BibleVersion, BibleBook, BiblePassage } from '@shared/types/bible'
 import { BIBLE_BOOKS } from '@shared/types/bible'
 import { createBibleApiAdapter, type BibleApiAdapter } from '@renderer/lib/bible-api'
-import {
-  saveBibleContent,
-  loadBibleContent,
-  saveBibleVersionMeta,
-  loadBibleVersionMeta
-} from '@renderer/lib/bible-db'
+import { saveBibleContent, loadBibleContent, loadBibleVersionMeta } from '@renderer/lib/bible-db'
 import { useBibleSettingsStore } from './bible-settings'
 import { useBibleSearchStore } from './bible-search'
 
+let initializing = false
 const fetchPromises = new Map<number, Promise<BibleBook[]>>()
 
 function getSelectedVersionId(): number {
@@ -64,65 +60,77 @@ export const useBibleStore = create<BibleStore>()((set, get) => ({
   isOffline: false,
 
   initialize: async () => {
-    if (get().isLoading) return
+    if (initializing || get().isLoading) return
+    initializing = true
+    set({ isLoading: !get().isInitialized, error: null })
 
-    set({ isLoading: true, error: null })
-
-    let freshVersions: BibleVersion[] | null = null
-    try {
-      freshVersions = await getAdapter().fetchVersions()
-    } catch {
-      // network unavailable — fall through to offline path
+    // Publish only usable editions. Keep the active text and its search revision
+    // together for this session, even if a newer copy is installed in the background.
+    const publish = (version: BibleVersion, books: BibleBook[]): void => {
+      const state = get()
+      if (state.content.has(version.id)) return
+      if (!state.versions.length) {
+        useBibleSettingsStore.getState().setSelectedVersionId(version.id)
+      }
+      set({
+        versions: [...state.versions, version],
+        content: new Map(state.content).set(version.id, books),
+        isInitialized: true,
+        isLoading: false,
+        loadingProgress: null
+      })
     }
 
-    const isOffline = freshVersions === null
-
     try {
-      let versions: BibleVersion[]
-      let changedVersionIds: Set<number>
-
-      if (isOffline) {
-        const cached = await loadBibleVersionMeta()
-        if (!cached || cached.length === 0) {
-          set({ error: 'offline-no-cache', isLoading: false, isOffline: true })
-          return
-        }
-        versions = cached.map((v) => ({ ...v, locale: v.locale ?? '' }))
-        changedVersionIds = new Set()
-      } else {
-        const cachedVersions = (await loadBibleVersionMeta()) ?? []
-        versions = freshVersions!
-        changedVersionIds = new Set(
-          versions
-            .filter((v) => {
-              const c = cachedVersions.find((c) => c.id === v.id)
-              return !c || c.updatedAt !== v.updatedAt
-            })
-            .map((v) => v.id)
-        )
-        await saveBibleVersionMeta(versions)
+      const catalogue = getAdapter()
+        .fetchVersions()
+        .catch(() => null)
+      const preferred = getSelectedVersionId()
+      const cached = (await loadBibleVersionMeta()) ?? []
+      const installed = new Map<number, number>()
+      const read = async (v: (typeof cached)[number]): Promise<void> => {
+        const books = await loadBibleContent(v.id, v.updatedAt)
+        if (!books?.length) return
+        installed.set(v.id, v.updatedAt)
+        publish({ ...v, locale: v.locale ?? '' }, books)
       }
+      const selected = cached.find((v) => v.id === preferred) ?? cached[0]
+      if (selected) await read(selected)
+      for (const version of cached) if (version !== selected) await read(version)
 
-      if (versions.length === 0) {
-        set({ versions, isOffline, isLoading: false, isInitialized: true })
+      const versions = await catalogue
+      set({ isOffline: !versions })
+      if (!versions) {
+        if (!get().content.size) set({ error: 'offline-no-cache' })
         return
       }
 
-      const { selectedVersionId, setSelectedVersionId } = useBibleSettingsStore.getState()
-      if (!versions.some((version) => version.id === selectedVersionId)) {
-        setSelectedVersionId(versions[0].id)
-      }
-
-      set({ versions, isOffline })
-
-      await Promise.all(
-        versions.map((v) => get().fetchVersionContent(v.id, changedVersionIds.has(v.id)))
+      const pending = versions.filter((v) => (installed.get(v.id) ?? -Infinity) < v.updatedAt)
+      const results = await Promise.allSettled(
+        pending.map(async (version) => {
+          const books = await getAdapter().fetchContent(version.id)
+          if (!books.length) throw new Error('empty-bible-content')
+          await saveBibleContent(version, books)
+          return { version, books }
+        })
       )
-
-      set({ isInitialized: true, isLoading: false, loadingProgress: null })
+      const available = results.flatMap((result) =>
+        result.status === 'fulfilled' ? [result.value] : []
+      )
+      const first = available.find((item) => item.version.id === preferred)
+      if (first) publish(first.version, first.books)
+      for (const item of available) if (item !== first) publish(item.version, item.books)
+      if (!get().content.size) {
+        const failure = results.find((result) => result.status === 'rejected')
+        if (failure) throw failure.reason
+        set({ isInitialized: true })
+      }
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      set({ error: message, isLoading: false, loadingProgress: null })
+      if (!get().content.size)
+        set({ error: error instanceof Error ? error.message : String(error) })
+    } finally {
+      initializing = false
+      set({ isLoading: false, loadingProgress: null })
     }
   },
 
@@ -157,7 +165,8 @@ export const useBibleStore = create<BibleStore>()((set, get) => ({
       }
 
       const books = await getAdapter().fetchContent(versionId)
-      await saveBibleContent(versionId, books)
+      const version = get().versions.find((v) => v.id === versionId)
+      if (version) await saveBibleContent(version, books)
       return books
     })()
 
@@ -289,7 +298,6 @@ export const useBibleStore = create<BibleStore>()((set, get) => ({
   },
 
   retry: async () => {
-    set({ error: null, isInitialized: false, isOffline: false })
     await get().initialize()
   },
 
