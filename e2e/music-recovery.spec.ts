@@ -1,3 +1,4 @@
+import { multiPagePdf } from './helpers/pdf-fixtures'
 import { expect, test, type Page } from '@playwright/test'
 import { completeOnboarding } from './helpers'
 import { monitorMix, sendCC, setClipDb, simulateMidi, tone } from './helpers/music-pads'
@@ -421,4 +422,48 @@ test('a replacement deleted while confirmation is open cannot displace the origi
   await expect(page.locator('.mp-warning')).toContainText('unavailable')
   await expect(page.getByTestId('pad-0')).toContainText('440')
   await expect(page.getByTestId('pad-clip-db')).toHaveValue('-12.0')
+})
+
+test('preserves the projected PDF page and ignores media shortcuts while mixing', async ({
+  page,
+  context
+}) => {
+  await page.getByTestId('music-enable').click()
+  await putPad(page, 0, 990)
+  await page.getByTestId('pad-mode').selectOption('toggle')
+  await page.getByTestId('pad-loop').check()
+  await page.getByTestId('music-live').click()
+  await page.getByTestId('music-prepare').click()
+  await page.getByTestId('pad-0').click()
+  await page.getByTestId('music-back').click()
+  await page.locator('a[href="#/files"]').click()
+  await page
+    .locator('input[type="file"]:not([webkitdirectory])')
+    .first()
+    .setInputFiles({
+      name: 'Slides.pdf',
+      mimeType: 'application/pdf',
+      buffer: multiPagePdf(3)
+    })
+  const ready = context.waitForEvent('page')
+  await page.getByText('Slides.pdf').dblclick()
+  const projection = await ready
+  await page.getByRole('img', { name: 'page 2', exact: true }).click()
+  const projectedRed = (): Promise<number> =>
+    projection
+      .locator('canvas')
+      .first()
+      .evaluate(
+        (canvas: HTMLCanvasElement) =>
+          canvas.getContext('2d')!.getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data[0]
+      )
+  await expect.poll(projectedRed).toBe(170)
+  await page.getByTestId('music-panic').locator('..').getByRole('button').first().click()
+  await expect(page.locator('.music-workbench')).toBeVisible()
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('Escape')
+  await page.getByTestId('music-back').click()
+  await expect(page).toHaveURL(/#\/media$/)
+  await expect.poll(projectedRed).toBe(170)
+  await page.getByTestId('music-panic').click()
 })

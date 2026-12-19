@@ -17,7 +17,7 @@ import { ProjectionProvider } from '@renderer/contexts/ProjectionContext'
 import { TimerEngineProvider } from '@renderer/contexts/TimerEngineContext'
 import { ContextMenuProvider } from '@renderer/contexts/ContextMenuContext'
 import { ConfirmDialogProvider } from '@renderer/contexts/ConfirmDialogContext'
-import { ShortcutScopeProvider } from '@renderer/contexts/ShortcutScopeContext'
+import { ShortcutScope, ShortcutScopeProvider } from '@renderer/contexts/ShortcutScopeContext'
 import LanRemoteBridge from '@renderer/contexts/LanRemoteBridge'
 import { AppInitContext } from '@renderer/contexts/AppInitContext'
 import { initializeApp } from '@renderer/lib/app-init'
@@ -72,8 +72,9 @@ export default function Layout(): React.JSX.Element {
   const music = location.pathname === '/music'
   const isMediaWorkspace = location.pathname === '/media'
   const isBulletinWorkspace = location.pathname === '/bulletins/present'
-  // Preserve the live reader and its access checks while the operator adjusts music.
-  const musicOverlay = isBulletinWorkspace && location.state?.musicOverlay === true
+  // Preserve live presenters and their access checks while the operator adjusts music.
+  const musicOverlay =
+    (isMediaWorkspace || isBulletinWorkspace) && location.state?.musicOverlay === true
   const fullWorkspace = isMediaWorkspace || isBulletinWorkspace || music
   useRefreshWeeklyAccess()
   useAutoUpdateCheck()
@@ -142,9 +143,11 @@ export default function Layout(): React.JSX.Element {
                       </div>
                       {musicOverlay && (
                         <div className="absolute inset-0 z-10">
-                          <Suspense fallback={null}>
-                            <MusicPage />
-                          </Suspense>
+                          <ShortcutScope name="music">
+                            <Suspense fallback={null}>
+                              <MusicPage />
+                            </Suspense>
+                          </ShortcutScope>
                         </div>
                       )}
                       {!fullWorkspace && <FloatingTimer />}

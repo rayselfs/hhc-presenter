@@ -34,7 +34,7 @@ export default function MusicBar(): React.JSX.Element | null {
       failed.slot
     ]
   const showMusic = (): void | Promise<void> => {
-    const musicOverlay = pathname === '/bulletins/present'
+    const musicOverlay = pathname === '/bulletins/present' || pathname === '/media'
     return navigate(musicOverlay ? pathname : '/music', {
       state: { fromPresenter: true, musicOverlay },
       replace: false
