@@ -25,6 +25,7 @@ import {
 import { useConfirm } from '../contexts/ConfirmDialogContext'
 import { useMusicEngine } from '../contexts/MusicEngineContext'
 import {
+  findPadPosition,
   useMusicRuntime,
   useMusicWarning,
   useMusicSelection,
@@ -88,6 +89,7 @@ export default function MusicPage(): React.JSX.Element | null {
   const warning = useMusicWarning()
   const { config, edit } = useMusicStore()
   const editing = useMidiState((s) => s.editing)
+  const lostInput = useMidiState((s) => s.lostInput)
   const assignments = useRef(new Map<string, AbortController>())
   useEffect(() => {
     const pending = assignments.current
@@ -324,7 +326,22 @@ export default function MusicPage(): React.JSX.Element | null {
     song.backing && !live.transport.sections ? 'song:' + song.backing : '',
     ...page.pads.flatMap((p) => (p ? ['pad:' + p.itemId] : []))
   ].filter(Boolean)
-  const issue = message || live.error || elements.map((k) => live.errors[k]).find(Boolean)
+  const selectedError = pad && live.errors['pad:' + pad.itemId]
+  const issue = message || live.error
+  const fileError = selectedError || (!issue && elements.map((k) => live.errors[k]).find(Boolean))
+  const voiceLocation = (id: string): string => {
+    const position = findPadPosition(config, id)
+    if (!position) return ''
+    const { boardIndex, songIndex, pageIndex, slot } = position
+    return [
+      config.boards.length > 1 && tr('board') + ' ' + (boardIndex + 1),
+      tr('song') + ' ' + (songIndex + 1),
+      tr('page') + ' ' + (pageIndex + 1),
+      '#' + (slot + 1)
+    ]
+      .filter(Boolean)
+      .join(' / ')
+  }
   const stripName = (i: number): string => config.tracks[i] || tr('track') + ' ' + (i + 1)
   const modeButtons = (
     <div className="mp-tabs">
@@ -403,6 +420,11 @@ export default function MusicPage(): React.JSX.Element | null {
           <OctagonX size={14} />
           {tr('panic')}
         </button>
+        {lostInput && (
+          <div role="alert" className="mp-warning w-full wrap-anywhere">
+            {t('music.lostInput', { device: lostInput })}
+          </div>
+        )}
       </div>
       <div className="mp-body">
         <aside className="mp-browser">
@@ -713,9 +735,10 @@ export default function MusicPage(): React.JSX.Element | null {
               )}
             </div>
           )}
-          {(issue || warning) && (
+          {(issue || warning || fileError) && (
             <div role="alert" className="mp-warning">
-              {warning && tr(warning)} {issue && tr(issue)}
+              {warning && tr(warning)} {fileError && fileError !== issue && tr(fileError)}{' '}
+              {issue && tr(issue)}
             </div>
           )}
           <SessionGrid page={page} editing={editing} files={names} stripName={stripName} />
@@ -884,7 +907,7 @@ export default function MusicPage(): React.JSX.Element | null {
                 {live.active.map((v) => (
                   <button key={v.id} onClick={() => engine.stop(v.id)}>
                     <Square size={8} fill="currentColor" />
-                    {v.label}
+                    {voiceLocation(v.id)} <b>{v.label}</b>
                   </button>
                 ))}
                 {!live.active.length && <span>{tr('none')}</span>}

@@ -69,6 +69,7 @@ export type MusicSnapshot = {
   fading: boolean
   remaining?: number
   error?: string
+  errorPadId?: string
 }
 const keyFor = (id: string, kind: SourceKind): string => kind + ':' + id
 const bytes = (b: AudioBuffer): number => b.length * b.numberOfChannels * 4
@@ -127,6 +128,7 @@ export class MusicEngine {
   private nextOwner?: string
   private errors: Record<string, string> = {}
   private error?: string
+  private errorPadId?: string
   private fadeEnd = 0
   private fadeTimer?: ReturnType<typeof setTimeout>
   private volume = 0.7
@@ -187,6 +189,7 @@ export class MusicEngine {
       pending: [...this.pending.keys(), ...(this.starting ? ['play:' + this.starting.id] : [])],
       errors: { ...this.errors },
       error: this.error,
+      errorPadId: this.error ? this.errorPadId : undefined,
       active: [...this.active.values()].map((v) => v.pad),
       song: this.song?.id,
       owner: this.owner,
@@ -223,7 +226,8 @@ export class MusicEngine {
   private publish = (): void => {
     if (!this.disposed) this.notify(this.snapshot())
   }
-  private fail(error: string): void {
+  private fail(error: string, pad?: Pad): void {
+    this.errorPadId = pad?.id
     this.error = error
     this.publish()
   }
@@ -279,6 +283,7 @@ export class MusicEngine {
       if (this.mix.ctx.state !== 'running') await this.mix.ctx.resume()
     } catch {
       this.shutdown()
+      this.errorPadId = undefined
       this.error = 'unsupported'
     } finally {
       this.enabling = false
@@ -738,12 +743,12 @@ export class MusicEngine {
     for (const p of pads) {
       const buffer = this.buffers.get(p.itemId)
       if (!buffer || this.expired(p.itemId)) {
-        this.fail('prepare')
+        this.fail('prepare', p)
         return
       }
       const span = region(p, buffer)
       if (!span.length) {
-        this.fail('badRegion')
+        this.fail('badRegion', p)
         return
       }
       if (
@@ -893,18 +898,18 @@ export class MusicEngine {
       this.expired(pad.itemId) ||
       this.fadeTimer
     ) {
-      this.fail('prepare')
+      this.fail('prepare', pad)
       return
     }
     if (
       token === 'preview' &&
       (this.song || this.starting || this.active.size || this.switcher.scheduled)
     ) {
-      this.fail('previewBusy')
+      this.fail('previewBusy', pad)
       return
     }
     if (!region(pad, buffer).length) {
-      this.fail('badRegion')
+      this.fail('badRegion', pad)
       return
     }
     if (token !== 'preview') this.stopPreview()
@@ -918,6 +923,7 @@ export class MusicEngine {
     const queued = this.switcher.pending.find((v) => v.pad.id === pad.id)
     const cancelConflict = (): void => {
       if (!conflict) return
+      this.errorPadId = pad.id
       this.error = 'sceneConflict'
       this.cancelRow()
     }
@@ -942,10 +948,10 @@ export class MusicEngine {
     }
     if ((quantized || pad.mode === 'repeat') && token !== 'preview') {
       if (queued?.pad.mode === 'trigger' && pad.mode === 'trigger') return
-      if (this.switcher.scheduled && !conflict) this.fail('scenePending')
+      if (this.switcher.scheduled && !conflict) this.fail('scenePending', pad)
       else {
         this.launch([pad], true, [], undefined, undefined, undefined, token)
-        if (conflict && !this.error) this.fail('sceneConflict')
+        if (conflict && !this.error) this.fail('sceneConflict', pad)
       }
       return
     }
@@ -963,7 +969,7 @@ export class MusicEngine {
       kept.filter((v) => !this.switcher.target?.old.includes(v)).length +
       this.switcher.pending.length
     if (kept.length >= 8 || (!conflict && after >= 8)) {
-      this.fail('limit')
+      this.fail('limit', pad)
       return
     }
     const v = this.makeVoice(mix, pad, buffer, token)

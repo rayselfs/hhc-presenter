@@ -514,6 +514,9 @@
 .mp-colors [aria-pressed='true'] {
   outline: 2px solid var(--text);
 }
+.mp-voices button {
+  max-width: 100%;
+}
 .mp-voices {
   overflow: auto;
 }

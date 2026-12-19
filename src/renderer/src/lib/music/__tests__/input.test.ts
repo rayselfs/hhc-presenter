@@ -2,7 +2,9 @@ import { expect, it, vi, afterEach } from 'vitest'
 import { MidiInput, useApcGrid } from '../midi-input'
 import { MusicEngine } from '../engine'
 import {
+  findPadPosition,
   initialMusic,
+  newSong,
   newBank,
   useMusicSelection,
   useMidiState,
@@ -81,6 +83,73 @@ it('learns without playing, confirms conflicts, handles releases and detaches on
   expect(stop).toHaveBeenCalledWith('midi:')
   expect(input.onmidimessage).toBeNull()
   expect(useMidiState.getState().device).toBe('')
+  midi.dispose()
+})
+
+it('locates an unprepared pad among identical labels and slots in different banks and songs', () => {
+  const config = initialMusic()
+  const songs = config.boards[0].songs
+  songs.push(newSong())
+  songs[1].pages.push(newBank())
+  const pad = {
+    id: 'target',
+    itemId: 'same-file',
+    label: 'Same',
+    gain: 1,
+    clipGainDb: 0,
+    color: 0,
+    channel: 0,
+    mode: 'gate' as const,
+    loop: true,
+    group: ''
+  }
+  songs[0].pages[0].pads[8] = { ...pad, id: 'first' }
+  songs[1].pages[0].pads[8] = { ...pad, id: 'second' }
+  songs[1].pages[1].pads[8] = pad
+  const engine = new MusicEngine(vi.fn())
+  engine.press(pad, 'midi:note')
+  const { error, errorPadId } = engine.snapshot()
+  expect(error).toBe('prepare')
+  expect(errorPadId && findPadPosition(config, errorPadId)).toEqual({
+    boardIndex: 0,
+    songIndex: 1,
+    pageIndex: 1,
+    slot: 8
+  })
+  engine.panic()
+  expect(engine.snapshot().errorPadId).toBeUndefined()
+})
+
+it('retains the lost input name until a connected port is selected', async () => {
+  const engine = new MusicEngine(vi.fn())
+  const release = vi.spyOn(engine, 'releaseAll')
+  const input = { id: 'in', name: 'APC mini', state: 'connected', close: vi.fn(async () => {}) }
+  const other = { ...input, id: 'other', name: 'Synth' }
+  const access = {
+    inputs: new Map([input, other].map((port) => [port.id, port])),
+    onstatechange: null as null | (() => void)
+  }
+  vi.stubGlobal('navigator', { requestMIDIAccess: async () => access })
+  const midi = new MidiInput(engine)
+  await midi.connect()
+  midi.select(input.id)
+  release.mockClear()
+  input.state = 'disconnected'
+  access.onstatechange?.()
+  expect(release).toHaveBeenCalledWith('midi:')
+  expect(useMidiState.getState()).toMatchObject({
+    device: '',
+    lostInput: input.name,
+    inputs: [{ id: other.id, name: other.name }]
+  })
+  midi.select(input.id)
+  expect(useMidiState.getState()).toMatchObject({ device: '', lostInput: input.name })
+  input.state = 'connected'
+  access.onstatechange?.()
+  await midi.connect()
+  expect(useMidiState.getState()).toMatchObject({ device: '', lostInput: input.name })
+  midi.select(other.id)
+  expect(useMidiState.getState()).toMatchObject({ device: other.id, lostInput: '' })
   midi.dispose()
 })
 

@@ -83,7 +83,11 @@ export class MidiInput {
     const inputs = Array.from(this.access?.inputs.values() ?? []).filter(
       (i) => i.state === 'connected'
     )
-    if (this.input && !inputs.includes(this.input)) this.select('')
+    if (this.input && !inputs.includes(this.input)) {
+      const lostInput = this.input.name || this.input.id
+      this.select('')
+      update({ lostInput })
+    }
     const outputs = Array.from(this.access?.outputs?.values() ?? []).filter(
       (o) =>
         o.state === 'connected' &&
@@ -171,8 +175,14 @@ export class MidiInput {
     }
     this.engine.releaseAll('midi:')
     this.pickup.clear()
-    this.input = this.access?.inputs.get(id)
-    update({ device: this.input?.id ?? '', learning: undefined, conflict: undefined })
+    const input = this.access?.inputs.get(id)
+    this.input = input?.state === 'connected' ? input : undefined
+    update({
+      device: this.input?.id ?? '',
+      lostInput: this.input ? '' : useMidiState.getState().lostInput,
+      learning: undefined,
+      conflict: undefined
+    })
     if (this.input) this.input.onmidimessage = this.receive
   }
   dispose(): void {

@@ -46,6 +46,8 @@ export default function SessionGrid({
           {tracks.map((i) => {
             const n = row * 8 + i,
               p = page.pads[n]
+            const error =
+              p && (live.errors['pad:' + p.itemId] || (!files.has(p.itemId) && 'missing'))
             return (
               <PadButton
                 key={n}
@@ -53,7 +55,7 @@ export default function SessionGrid({
                 pad={p}
                 edit={editing}
                 select={() => select(n)}
-                missing={!!p && !files.has(p.itemId)}
+                error={error ? tr(error) : undefined}
                 keep={
                   live.transport.sections &&
                   (page.empty[n] === 'keep' || (page.empty[n] === 'default' && live.transport.keep))

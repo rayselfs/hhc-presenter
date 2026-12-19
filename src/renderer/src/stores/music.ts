@@ -202,6 +202,7 @@ export const allPads = (config: MusicConfig): MusicPad[] =>
 interface MidiState {
   inputs: { id: string; name: string }[]
   device: string
+  lostInput: string
   status: string
   learning?: Pick<Binding, 'type' | 'target'>
   conflict?: Binding
@@ -210,6 +211,7 @@ interface MidiState {
 export const useMidiState = create<MidiState>(() => ({
   inputs: [],
   device: '',
+  lostInput: '',
   status: '',
   editing: false
 }))
@@ -220,6 +222,19 @@ export const useMusicSelection = create(() => ({
   pageIndex: 0,
   slot: 0
 }))
+
+export function findPadPosition(
+  config: MusicConfig,
+  id: string
+): ReturnType<typeof useMusicSelection.getState> | undefined {
+  for (const [boardIndex, board] of config.boards.entries())
+    for (const [songIndex, song] of board.songs.entries())
+      for (const [pageIndex, page] of song.pages.entries()) {
+        const slot = page.pads.findIndex((pad) => pad?.id === id)
+        if (slot >= 0) return { boardIndex, songIndex, pageIndex, slot }
+      }
+  return undefined
+}
 
 // A moving fader should not clone the entire board library for each CC message.
 export function setMixerGain(target: string, value: number): void {

@@ -11,7 +11,7 @@ export default function PadButton({
   edit,
   select,
   keep,
-  missing
+  error
 }: {
   pad: MusicPad | null
   slot: number
@@ -19,7 +19,7 @@ export default function PadButton({
   edit: boolean
   select: () => void
   keep: boolean
-  missing: boolean
+  error?: string
 }): React.JSX.Element {
   const engine = useMusicEngine()
   const live = useMusicRuntime()
@@ -27,7 +27,6 @@ export default function PadButton({
   const active = !!pad && live.active.some((v) => v.id === pad.id)
   const queued = !!pad && live.queued.some((v) => v.id === pad.id)
   const ready = !!pad && live.ready.includes('pad:' + pad.itemId)
-  const error = missing || !!(pad && live.errors['pad:' + pad.itemId])
   const token = (key: string): string => 'ui:' + slot + ':' + key
   const down = (key: string): void => {
     if (edit || !pad || held.current.has(key)) return
@@ -61,7 +60,8 @@ export default function PadButton({
         (queued ? ' queued' : '') +
         (active ? ' active' : '')
       }
-      aria-label={slot + 1 + ' ' + (pad?.label ?? '')}
+      aria-label={[slot + 1, pad?.label, error].filter(Boolean).join(' ')}
+      title={error}
       aria-pressed={active}
       style={pad ? { backgroundColor: colors[pad.color] } : undefined}
       disabled={!edit && (!ready || live.fading)}
