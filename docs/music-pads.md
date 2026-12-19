@@ -1,0 +1,28 @@
+# Music and Pads
+
+## First rehearsal
+
+1. Open **Music & Pads** in the control window. Keep the system output low and use a disposable profile for testing. Choose **Edit**. Import a local backing file and select a pad before importing a short recording. Imports stay in the local Music Pads folder.
+2. Choose **Trigger** for a sound effect, **Gate** to play while held, or **Toggle** to start and stop. Enable **Loop** separately. Give two alternate sounds the same nonempty group to crossfade between them. Other groups keep playing.
+3. Choose **Enable audio**, then **Prepare**. This loads the current bank without starting playback. In Edit, preview uses the main output. Stop playback before previewing. In **Live**, start the backing and press a pad. Use the channel faders, individual pad gain and main fader. Stop a playing pad from the list at the bottom, even after changing banks.
+4. Pause or stop the backing to leave the pads playing. Selecting a different song is silent. Prepare that song and press play to replace the backing. The book and film icons open Bible and Media. The timer button follows normal timer projection rules.
+5. Use the music bar to fade out or stop across pages. **Stop music** or **Ctrl/Command + Shift + .** cancels loads, pending launches and playing music. Other media and timer sounds remain independent.
+
+## Scenes
+
+Stop the music and switch **Free launch** to **Scenes**. Set BPM, 4/4 launch quantization and the default action for empty slots. Edit the scene names at the right and select any empty cell to override its action. A square stops that track, an arrow keeps it playing. These settings apply to the current grid. Tempo and launch controls reset on restart.
+
+Prepare the bank, then launch from the right column in Live. The first launch establishes the downbeat. Later launches use the audio clock with a 50 ms scheduling margin. Cancel an upcoming launch with **Cancel launch**. An invalid row leaves the current audio playing. A new valid row replaces the pending row.
+
+Use trimmed, tempo-matched whole-bar loops in Toggle mode. Gate pads and duplicate groups are excluded from row launches. Check for leading silence, clicks and matching tempo by ear. Length checks cannot validate the musical content. There is no automatic warping or synchronization to the backing player.
+
+## MIDI input
+
+Connect MIDI explicitly, select an input and choose a pad in Edit. Learn a note, a pad volume CC or the main volume CC. Confirm before replacing a mapping. Return to Live to play. Move a fader through its current value to take control. Re-select a disconnected device. Use on-screen buttons when MIDI is unavailable.
+
+## Limits and recovery
+
+- One audio owner per origin. Close the other playback tab before enabling audio. Avoid concurrent editing. After reload, enable and prepare again. Playback never resumes on its own after a reload.
+- Use locally owned files. Reassign missing media or restore it from Trash, then prepare again. Try a trimmed WAV if decoding fails. Backing files are limited to 128 MiB. Each pad is limited to 16 MiB and 90 seconds. Decoded pad cache is limited to 128 MiB. Up to eight active pads can play.
+- The control layout owns the engine, Web MIDI listener and music bar. The projection window does not host music. Settings store file IDs and mappings. The engine owns media URLs, gain nodes, decoded buffers and playback state. Clearing data stops playback before cleanup.
+- Browser and packaged Electron tests use synthetic WAVs and measure the mix before system output. Verify real hardware, output levels, wired latency, sustained playback and MIDI disconnects separately before live use.
