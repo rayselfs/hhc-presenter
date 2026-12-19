@@ -91,8 +91,14 @@ export const useBibleStore = create<BibleStore>()((set, get) => ({
       const read = async (v: (typeof cached)[number]): Promise<void> => {
         const books = await loadBibleContent(v.id, v.updatedAt)
         if (!books?.length) return
-        installed.set(v.id, v.updatedAt)
-        publish({ ...v, locale: v.locale ?? '' }, books)
+        const { needsRefresh, ...version } = v
+        if (!needsRefresh) installed.set(v.id, v.updatedAt)
+        // Legacy text remains usable offline. Keep its search index separate from the
+        // catalogue revision until the first successful atomic reinstall.
+        publish(
+          { ...version, updatedAt: needsRefresh ? 0 : v.updatedAt, locale: v.locale ?? '' },
+          books
+        )
       }
       const selected = cached.find((v) => v.id === preferred) ?? cached[0]
       if (selected) await read(selected)

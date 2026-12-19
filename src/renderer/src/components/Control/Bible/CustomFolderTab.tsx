@@ -1,3 +1,4 @@
+import { toast } from '@heroui/react/toast'
 import React, { useCallback } from 'react'
 import { useBibleFolderStore } from '@renderer/stores/folder'
 import { useBibleStore } from '@renderer/stores/bible'
@@ -55,10 +56,11 @@ export function CustomFolderTab({
       const { content, versions } = useBibleStore.getState()
       const { selectedVersionId, setSelectedVersionId } = useBibleSettingsStore.getState()
 
-      const targetVersionId =
-        item.versionId && versions.some((v) => v.id === item.versionId)
-          ? item.versionId
-          : selectedVersionId
+      if (item.versionId > 0 && !versions.some((v) => v.id === item.versionId)) {
+        toast.warning(t('toast.bibleVersionUnavailable'))
+        return
+      }
+      const targetVersionId = item.versionId > 0 ? item.versionId : selectedVersionId
       if (targetVersionId !== selectedVersionId) {
         setSelectedVersionId(targetVersionId)
       }
@@ -83,7 +85,7 @@ export function CustomFolderTab({
       void startBibleProjection(payloads, { startProjection })
       onProjected?.({ bookNumber: item.bookNumber, chapter: item.chapter, verse: item.verse })
     },
-    [navigateTo, startProjection, onProjected]
+    [navigateTo, startProjection, onProjected, t]
   )
 
   const getItemReference = useCallback(

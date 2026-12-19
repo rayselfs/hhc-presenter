@@ -1201,6 +1201,7 @@
     "projectionOpenFailed": "Failed to open projection window",
     "projectionCloseFailed": "Failed to close projection window",
     "settingsReset": "Settings reset to defaults",
+    "bibleVersionUnavailable": "This translation is not ready. Try again when it is available.",
     "bibleIndexFailed": "Failed to load search index for this version",
     "updateAvailable": "Update {{version}} available",
     "updateCheckFailed": "Failed to check for updates",

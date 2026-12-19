@@ -1,3 +1,4 @@
+import { toast } from '@heroui/react/toast'
 import { useEffect, useMemo, useRef } from 'react'
 import { useBibleHistoryStore } from '@renderer/stores/bible-history'
 import { useBibleStore } from '@renderer/stores/bible'
@@ -46,10 +47,11 @@ export function HistoryTab(): React.JSX.Element | null {
   const handleNavigate = (item: VerseItem): void => {
     const { selectedVersionId, setSelectedVersionId } = useBibleSettingsStore.getState()
     const { versions } = useBibleStore.getState()
-    const targetVersionId =
-      item.versionId && versions.some((v) => v.id === item.versionId)
-        ? item.versionId
-        : selectedVersionId
+    if (item.versionId > 0 && !versions.some((v) => v.id === item.versionId)) {
+      toast.warning(t('toast.bibleVersionUnavailable'))
+      return
+    }
+    const targetVersionId = item.versionId > 0 ? item.versionId : selectedVersionId
     if (targetVersionId !== selectedVersionId) {
       setSelectedVersionId(targetVersionId)
     }

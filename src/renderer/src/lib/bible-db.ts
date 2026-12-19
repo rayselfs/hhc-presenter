@@ -14,6 +14,7 @@ interface BibleBookDB {
 }
 
 interface BibleVersionDB {
+  contentUpdatedAt?: number
   id: number
   code: string
   name: string
@@ -195,13 +196,14 @@ export async function saveBibleContent(
   if (!content.length) return
   try {
     const db = await openBibleDB()
-    const tx = db.transaction(['content', 'versions'], 'readwrite')
+    const tx = db.transaction(['content', 'versions', 'flexsearch'], 'readwrite')
     const versions = tx.objectStore('versions')
     const installed = await versions.get(version.id)
     if (installed && installed.updatedAt > version.updatedAt) return
     await Promise.all([
       tx.objectStore('content').put(content, version.id),
-      versions.put(version, version.id),
+      versions.put({ ...version, contentUpdatedAt: version.updatedAt }, version.id),
+      tx.objectStore('flexsearch').delete(version.id),
       tx.done
     ])
   } catch (error) {
@@ -227,11 +229,18 @@ export async function loadBibleContent(
   }
 }
 
-export async function loadBibleVersionMeta(): Promise<BibleVersionDB[] | undefined> {
+export async function loadBibleVersionMeta(): Promise<
+  (BibleVersionDB & { needsRefresh: boolean })[] | undefined
+> {
   try {
     const db = await openBibleDB()
     const all = await db.getAll('versions')
-    return all.length > 0 ? all : undefined
+    if (!all.length) return undefined
+    // Older builds stored the catalogue even if the corresponding download failed.
+    return all.map(({ contentUpdatedAt, ...version }) => ({
+      ...version,
+      needsRefresh: contentUpdatedAt !== version.updatedAt
+    }))
   } catch (error) {
     console.error('[bible-db] Failed to load version metadata:', error)
     return undefined

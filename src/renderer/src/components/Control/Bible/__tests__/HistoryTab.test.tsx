@@ -1,7 +1,10 @@
+import { toast } from '@heroui/react/toast'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import type { VerseItem } from '@shared/types/folder'
 import { HistoryTab } from '../HistoryTab'
+
+vi.mock('@heroui/react/toast', () => ({ toast: { warning: vi.fn() } }))
 
 const mockNavigateTo = vi.fn()
 const mockRemoveFromHistory = vi.fn()
@@ -109,6 +112,14 @@ describe('HistoryTab', () => {
     expect(
       screen.getByText('In the beginning God created the heavens and the earth.')
     ).toBeInTheDocument()
+  })
+
+  it('keeps the current passage when the requested translation is not ready', () => {
+    historySingleton.items = [{ ...mockItem1, versionId: 2 }]
+    render(<HistoryTab />)
+    fireEvent.click(screen.getByText('創世記 1:1').closest('button')!)
+    expect(mockNavigateTo).not.toHaveBeenCalled()
+    expect(toast.warning).toHaveBeenCalledWith('toast.bibleVersionUnavailable')
   })
 
   it('clicking history item calls navigateTo with correct passage', () => {

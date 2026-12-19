@@ -1201,6 +1201,7 @@
     "projectionOpenFailed": "開啟投影視窗失敗",
     "projectionCloseFailed": "關閉投影視窗失敗",
     "settingsReset": "設定已重設為預設值",
+    "bibleVersionUnavailable": "指定的譯本尚未就緒，請待譯本載入後再試。",
     "bibleIndexFailed": "載入此版本的搜尋索引失敗",
     "updateAvailable": "有可用的更新 {{version}}",
     "updateCheckFailed": "檢查更新失敗",

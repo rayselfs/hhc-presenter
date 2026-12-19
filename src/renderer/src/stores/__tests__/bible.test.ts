@@ -376,6 +376,19 @@ describe('local-first startup', () => {
     expect(useBibleStore.getState().content.size).toBe(2)
   })
 
+  it('refreshes legacy text once even with equal catalogue timestamps', async () => {
+    const fresh = [makeBook(2)]
+    mockLoadBibleVersionMeta.mockResolvedValue([{ ...VERSION_1, needsRefresh: true }])
+    mockLoadBibleContent.mockResolvedValue(old)
+    mockFetchVersions.mockResolvedValue([VERSION_1])
+    mockFetchContent.mockResolvedValue(fresh)
+    await useBibleStore.getState().initialize()
+    expect(mockFetchContent).toHaveBeenCalledExactlyOnceWith(VERSION_1.id)
+    expect(mockSaveBibleContent).toHaveBeenCalledWith(VERSION_1, fresh)
+    expect(useBibleStore.getState().versions[0].updatedAt).toBe(0)
+    expect(useBibleStore.getState().content.get(1)).toBe(old)
+  })
+
   it('does not mark old content as updated when a refresh fails', async () => {
     mockLoadBibleVersionMeta.mockResolvedValue([VERSION_1])
     mockLoadBibleContent.mockResolvedValue(old)
