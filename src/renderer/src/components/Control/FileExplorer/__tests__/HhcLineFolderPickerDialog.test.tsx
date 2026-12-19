@@ -47,8 +47,34 @@ describe('HHC LINE folder picker', () => {
     expect(listFolders).toHaveBeenCalledTimes(1)
 
     await user.click(await screen.findByRole('button', { name: 'Youth' }))
-    await user.click(screen.getByRole('button', { name: 'Add Folder' }))
+    await user.click(screen.getByRole('button', { name: 'Join and sync' }))
     expect(onImport).toHaveBeenCalledWith(expect.objectContaining({ remoteItemId: 'collection-2' }))
+  })
+
+  it('distinguishes joined folders with the same name by source and opens the right local root', async () => {
+    const user = userEvent.setup()
+    const open = vi.fn()
+    const joined = ['Choir', 'Youth'].map((sourceGroupName, index) => ({
+      remoteItemId: 'r' + index,
+      localFolderId: 'l' + index,
+      name: 'Sunday',
+      sourceGroupName,
+      parentRemoteItemId: null
+    }))
+    render(
+      <ShortcutScopeProvider>
+        <CloudFolderPickerDialog
+          provider={{ ...provider, listFolders: async () => joined }}
+          isOpen
+          onClose={() => undefined}
+          onOpenJoined={open}
+          onImport={vi.fn()}
+        />
+      </ShortcutScopeProvider>
+    )
+    await user.click(await screen.findByRole('button', { name: /Sunday.*Youth.*Open/ }))
+    expect(open).toHaveBeenCalledWith('l1')
+    expect(screen.getByRole('button', { name: 'Join and sync' })).toBeDisabled()
   })
 
   it('reloads the top-level collection list whenever the same dialog is reopened', async () => {

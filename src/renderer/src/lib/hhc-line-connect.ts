@@ -1,6 +1,7 @@
 import { releaseHhcBrowserLease } from './hhc-content-lease'
 import type { FileItemRecord, FolderRecord } from '@shared/types/folder'
 import type { HhcSession } from '@shared/hhc-auth'
+import type { HhcAssetCollectionPage } from '@shared/hhc-assets'
 import {
   FILE_EXPLORER_ROOT_ID,
   useFileExplorerStore,
@@ -71,26 +72,21 @@ function requireSession(auth: HhcLineCloudAuth): HhcSession {
   return session
 }
 
-function assertCurrentAccount(auth: HhcLineCloudAuth, expectedUserId: string): void {
-  if (auth.getSession()?.userId !== expectedUserId) {
+function assertCurrentAccount(
+  auth: HhcLineCloudAuth,
+  expectedUserId: string,
+  generation?: number
+): void {
+  if (
+    auth.getSession()?.userId !== expectedUserId ||
+    (generation !== undefined && (auth.getAuthGeneration?.() ?? 0) !== generation)
+  ) {
     throw Object.assign(new Error('HHC account changed'), { classification: 'auth-required' })
   }
 }
 
 function rootFolderId(connectionId: string, collectionId: string): string {
   return `${connectionId}:collection:${collectionId}`
-}
-
-function importedCollectionIds(connectionId: string): Set<string> {
-  return new Set(
-    Object.values(useFileExplorerStore.getState().folders)
-      .filter(
-        (folder) =>
-          folder.syncLink?.providerType === 'hhc-line' &&
-          folder.syncLink.providerConnectionId === connectionId
-      )
-      .map((folder) => folder.syncLink!.remoteFolderId)
-  )
 }
 
 function collectionEntries(entries: SyncEntryRecord[], collectionId: string): SyncEntryRecord[] {
@@ -291,10 +287,14 @@ export async function getConnectedHhcLineAccount(
   return connection ?? null
 }
 
-export async function listHhcLineCollections(
+async function readCollectionScope(
   auth: HhcLineCloudAuth,
-  sourcePolicyVersion: 0 | 1 = 0
-): Promise<CloudRemoteFolder[]> {
+  sourcePolicyVersion: 0 | 1,
+  {
+    includeJoined,
+    allowPartialResults = false
+  }: { includeJoined: boolean; allowPartialResults?: boolean }
+): Promise<{ folders: CloudRemoteFolder[]; incomplete: boolean; pageCount: number }> {
   const authGeneration = auth.getAuthGeneration?.() ?? 0
   const session = requireSession(auth)
   try {
@@ -304,16 +304,33 @@ export async function listHhcLineCollections(
     let cursor: string | undefined
     let hasMore = true
     let pageCount = 0
+    let incomplete = false
 
     while (hasMore) {
-      const page = await api.listCollections(cursor, sourcePolicyVersion)
+      let page: HhcAssetCollectionPage
+      try {
+        page = await api.listCollections(cursor, sourcePolicyVersion)
+      } catch (error) {
+        assertCurrentAccount(auth, session.userId, authGeneration)
+        if (
+          !allowPartialResults ||
+          !(error instanceof HhcAssetApiError) ||
+          error.classification !== 'retryable' ||
+          [401, 403, 404, 410].includes(error.status ?? 0)
+        )
+          throw error
+        incomplete = true
+        break
+      }
+      if (page.incomplete) incomplete = true
       pageCount += 1
-      assertCurrentAccount(auth, session.userId)
+      assertCurrentAccount(auth, session.userId, authGeneration)
       for (const collection of page.collections) {
         if (!collection.deletedAt) {
           collections.push({
             remoteItemId: collection.id,
             name: collection.name,
+            ...(collection.sourceGroupName ? { sourceGroupName: collection.sourceGroupName } : {}),
             parentRemoteItemId: null
           })
         }
@@ -328,9 +345,21 @@ export async function listHhcLineCollections(
     }
 
     await useFileExplorerStore.getState().initialize()
-    assertCurrentAccount(auth, session.userId)
-    const imported = importedCollectionIds(createHhcLineProviderConnectionId(session.userId))
-    return collections.filter((collection) => !imported.has(collection.remoteItemId))
+    assertCurrentAccount(auth, session.userId, authGeneration)
+    const connectionId = createHhcLineProviderConnectionId(session.userId)
+    const roots = new Map<string, FolderRecord>()
+    for (const folder of Object.values(useFileExplorerStore.getState().folders)) {
+      const link = folder.syncLink
+      if (link?.providerType === 'hhc-line' && link.providerConnectionId === connectionId)
+        roots.set(link.remoteFolderId, folder)
+    }
+    const folders = collections.flatMap((collection) => {
+      const root = roots.get(collection.remoteItemId)
+      if (!root) return [collection]
+      if (!includeJoined || root.deletedAt || root.syncLink?.status === 'access-revoked') return []
+      return [{ ...collection, localFolderId: root.id }]
+    })
+    return { folders, incomplete, pageCount }
   } catch (error) {
     await handleHhcLineAccessError(
       auth,
@@ -342,23 +371,33 @@ export async function listHhcLineCollections(
   }
 }
 
+export async function listHhcLineCollections(
+  auth: HhcLineCloudAuth,
+  sourcePolicyVersion: 0 | 1 = 0,
+  includeJoined = false
+): Promise<CloudRemoteFolder[]> {
+  const page = await readCollectionScope(auth, sourcePolicyVersion, { includeJoined })
+  if (page.incomplete) throw new HhcAssetApiError('retryable')
+  return page.folders
+}
+
 export async function listHhcLineCollectionChoices(
   auth: HhcLineCloudAuth
 ): Promise<CloudFolderListing> {
   const session = requireSession(auth)
   const generation = auth.getAuthGeneration?.() ?? 0
-  const legacy = await listHhcLineCollections(auth, 0)
-  try {
-    const source = await listHhcLineCollections(auth, 1)
-    return [...legacy, ...source]
-  } catch (error) {
-    assertCurrentAccount(auth, session.userId)
-    if ((auth.getAuthGeneration?.() ?? 0) !== generation) throw error
-    if (error instanceof HhcAssetApiError && error.classification === 'retryable') {
-      return { folders: legacy, incomplete: true }
-    }
-    throw error
+  const scopes = []
+  for (const version of [0, 1] as const) {
+    const scope = await readCollectionScope(auth, version, {
+      includeJoined: true,
+      allowPartialResults: true
+    })
+    assertCurrentAccount(auth, session.userId, generation)
+    scopes.push(scope)
   }
+  if (scopes.every((scope) => scope.pageCount === 0)) throw new HhcAssetApiError('retryable')
+  const folders = scopes.flatMap((scope) => scope.folders)
+  return scopes.some((scope) => scope.incomplete) ? { folders, incomplete: true } : folders
 }
 
 export function importHhcLineCollection(
@@ -419,6 +458,7 @@ async function runImport(
     return {
       connectionId,
       displayName: existing.name,
+      rootFolderId: existing.id,
       folderCount: 1,
       itemCount: 0,
       downloadedCount: 0,
@@ -541,6 +581,7 @@ async function runImport(
   return {
     connectionId,
     displayName: root.name,
+    rootFolderId: root.id,
     folderCount: plan.folders.length + 1,
     itemCount: plan.items.length,
     downloadedCount: 0,

@@ -1,3 +1,4 @@
+import { EVENTS } from '@renderer/config/events'
 import { useState, useEffect } from 'react'
 import { useWeeklyAccess } from '@renderer/stores/weekly-access'
 import { usePersonalSyncStore } from '@renderer/stores/personal-sync'
@@ -76,9 +77,9 @@ export default function Sidebar(): React.JSX.Element {
   const runPresentationSafeAction = usePresentationSafeAction()
   const isCollapsed = useIsCollapsed()
   const [prefsOpen, setPrefsOpen] = useState(false)
-  const [initialPreferenceRoute, setInitialPreferenceRoute] = useState<'general' | 'recovery'>(
-    'general'
-  )
+  const [initialPreferenceRoute, setInitialPreferenceRoute] = useState<
+    'general' | 'recovery' | 'bible' | 'media.general'
+  >('general')
   const [mediaOpen, setMediaOpen] = useState(true)
 
   useEffect(() => {
@@ -87,7 +88,21 @@ export default function Sidebar(): React.JSX.Element {
       setPrefsOpen(true)
     }
     window.addEventListener('hhc:open-recovery-center', openRecoveryCenter)
-    return () => window.removeEventListener('hhc:open-recovery-center', openRecoveryCenter)
+    const openBiblePreferences = (): void => {
+      setInitialPreferenceRoute('bible')
+      setPrefsOpen(true)
+    }
+    const openSyncPreferences = (): void => {
+      setInitialPreferenceRoute('media.general')
+      setPrefsOpen(true)
+    }
+    window.addEventListener(EVENTS.OPEN_SYNC_PREFERENCES, openSyncPreferences)
+    window.addEventListener(EVENTS.OPEN_BIBLE_PREFERENCES, openBiblePreferences)
+    return () => {
+      window.removeEventListener('hhc:open-recovery-center', openRecoveryCenter)
+      window.removeEventListener(EVENTS.OPEN_SYNC_PREFERENCES, openSyncPreferences)
+      window.removeEventListener(EVENTS.OPEN_BIBLE_PREFERENCES, openBiblePreferences)
+    }
   }, [])
 
   const topItems: NavItem[] = [

@@ -268,6 +268,7 @@ export function registerHhcAssetHandlers(wm: WindowManager, auth: HhcAuthService
           limit: '100',
           sourcePolicyVersion: String(sourcePolicyVersion)
         })
+        if (sourcePolicyVersion === 1) params.set('allowPartial', 'true')
         const validatedCursor = cursor(rawCursor)
         if (validatedCursor) params.set('cursor', validatedCursor)
         return json(auth, `/api/assets/collections?${params}`, projectHhcAssetCollectionPage)

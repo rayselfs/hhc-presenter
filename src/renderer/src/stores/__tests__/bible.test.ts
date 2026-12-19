@@ -179,16 +179,19 @@ describe('initialize()', () => {
     expect(useBibleSettingsStore.getState().selectedVersionId).toBe(1)
   })
 
-  it('does not overwrite existing selectedVersionId in settings store', async () => {
+  it.each([
+    [2, 2],
+    [99, 1]
+  ])('selects an available translation for saved preference %i', async (saved, expected) => {
     mockLoadBibleVersionMeta.mockResolvedValue(undefined)
-    mockFetchVersions.mockResolvedValue([VERSION_1])
+    mockFetchVersions.mockResolvedValue([VERSION_1, { ...VERSION_1, id: 2 }])
     mockLoadBibleContent.mockResolvedValue(undefined)
     mockFetchContent.mockResolvedValue([makeBook(1)])
-    useBibleSettingsStore.setState({ fontSize: 90, selectedVersionId: 99 })
+    useBibleSettingsStore.setState({ fontSize: 90, selectedVersionId: saved })
 
     await useBibleStore.getState().initialize()
 
-    expect(useBibleSettingsStore.getState().selectedVersionId).toBe(99)
+    expect(useBibleSettingsStore.getState().selectedVersionId).toBe(expected)
   })
 })
 

@@ -643,9 +643,11 @@ describe('HHC Asset IPC', () => {
 })
 
 it('isolates source discovery selectors at the IPC boundary', async () => {
-  mockFetch.mockResolvedValueOnce(json({ collections: [], hasMore: false }))
-  await handler('hhc-assets:list-collections')(event(), undefined, 1)
-  expect(String(mockFetch.mock.calls[0][0])).toContain('sourcePolicyVersion=1')
+  mockFetch.mockResolvedValueOnce(json({ collections: [], hasMore: false, incomplete: true }))
+  await expect(
+    handler('hhc-assets:list-collections')(event(), undefined, 1)
+  ).resolves.toMatchObject({ incomplete: true })
+  expect(String(mockFetch.mock.calls[0][0])).toContain('sourcePolicyVersion=1&allowPartial=true')
   for (const invalid of [2, '1', null, {}]) {
     await expect(
       handler('hhc-assets:list-collections')(event(), undefined, invalid)

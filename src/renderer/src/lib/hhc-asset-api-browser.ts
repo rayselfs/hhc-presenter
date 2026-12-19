@@ -113,6 +113,7 @@ export function createBrowserHhcAssetApi(options: BrowserHhcAssetApiOptions): Hh
         limit: '100',
         sourcePolicyVersion: String(sourcePolicyVersion)
       })
+      if (sourcePolicyVersion === 1) params.set('allowPartial', 'true')
       if (cursor) params.set('cursor', cursor)
       return parseHhcAssetCollectionPage(await json(`/api/assets/collections?${params}`))
     },
