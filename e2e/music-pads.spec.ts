@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { completeOnboarding } from './helpers'
-import { verifyMusic, simulateMidi, sendCC } from './helpers/music-pads'
+import { verifyMusic, simulateMidi, sendCC, tone, setClipDb } from './helpers/music-pads'
 
 test('mixes local backing and pad across pages without automatic replay', async ({ page }) => {
   await page.goto('/')
@@ -72,4 +72,59 @@ test('confirms APC mini faders and keeps the backing independent of the main out
   await send(56, 127)
   await expect(backing).toHaveValue('1')
   await expect(faders.last()).toHaveValue('0.7')
+})
+
+test('remembers independent dB values when songs and copied pads share a file', async ({
+  page
+}) => {
+  await page.goto('/')
+  await completeOnboarding(page)
+  await page.locator('a[href="#/music"]').click()
+  const edit = page.getByTestId('music-edit')
+  const songs = page.locator('.mp-songs button')
+  const backing = page.getByTestId('backing-select')
+  const padDb = page.getByTestId('pad-clip-db')
+  const songDb = page.getByTestId('backing-clip-db')
+  await edit.click()
+  await page
+    .getByTestId('backing-upload')
+    .setInputFiles({ name: 'shared.wav', mimeType: 'audio/wav', buffer: tone(440) })
+  await expect(songDb).toHaveValue('0.0')
+  const shared = await backing.inputValue()
+  await setClipDb(page, 'backing', -4.5)
+  await page.getByTestId('pad-0').click()
+  await page.locator('.mp-library button').filter({ hasText: 'shared.wav' }).click()
+  await setClipDb(page, 'pad', -8.1)
+  await page.locator('.mp-detail').getByText('Copy', { exact: true }).click()
+  await page.getByTestId('pad-1').click()
+  await page.locator('.mp-detail').getByText('Paste', { exact: true }).click()
+  await expect(padDb).toHaveValue('-8.1')
+  await setClipDb(page, 'pad', 1.2)
+  await page.getByTestId('music-add-song').click()
+  await backing.selectOption(shared)
+  await expect(songDb).toHaveValue('0.0')
+  await setClipDb(page, 'backing', -10.3)
+  await page.reload()
+  await edit.click()
+  await expect(songDb).toHaveValue('-4.5')
+  await page.getByTestId('pad-0').click()
+  await expect(padDb).toHaveValue('-8.1')
+  await page.getByTestId('pad-1').click()
+  await expect(padDb).toHaveValue('1.2')
+  await page.locator('.mp-clip .mp-trim button').click()
+  await expect(padDb).toHaveValue('0.0')
+  await songs.nth(1).click()
+  await expect(songDb).toHaveValue('-10.3')
+  await songDb.fill('99')
+  await songDb.press('Enter')
+  await expect(songDb).toHaveValue('-10.3')
+  await songDb.fill('-28')
+  await songDb.press('Escape')
+  await expect(songDb).toHaveValue('-10.3')
+  await backing.selectOption('')
+  await expect(songDb).toHaveCount(0)
+  await backing.selectOption(shared)
+  await expect(songDb).toHaveValue('0.0')
+  await songs.first().click()
+  await expect(songDb).toHaveValue('-4.5')
 })

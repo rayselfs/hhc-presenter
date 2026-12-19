@@ -30,3 +30,13 @@ Each pad stores its own gain. The eight track faders and the backing fader are s
 - Use locally owned files. Reassign missing media or restore it from Trash, then prepare again. Try a trimmed WAV if decoding fails. Backing files are limited to 128 MiB. Each pad is limited to 16 MiB and 90 seconds. Decoded pad cache is limited to 128 MiB. Up to eight active pads can play.
 - The control layout owns the engine, Web MIDI listener and music bar. The projection window does not host music. Settings store file IDs and mappings. The engine owns media URLs, gain nodes, decoded buffers and playback state. Clearing data stops playback before cleanup.
 - Browser and packaged Electron tests use synthetic WAVs and measure the mix before system output. Verify real hardware, output levels, wired latency, sustained playback and MIDI disconnects separately before live use.
+
+## Clip Gain
+
+In Edit, set **Clip Gain** under the selected backing file or above the selected pad waveform. Drag the slider or enter a value from −70 to +6 dB in 0.1 dB steps. Enter or leaving the field commits a valid value. Escape discards the edit. The reset button restores 0 dB. Positive gain can overload the mix. Start with low monitoring levels and check the main meter.
+
+Each song and pad stores its own value locally, even when sharing a file. Copying a pad copies its starting value. Replacing or clearing a backing file resets its trim for the next playback. Selecting a different song keeps the current audio unchanged. Existing setups start with 0 dB trim and retain the previous mixer levels and MIDI assignments.
+
+- Backing audio passes through Clip Gain, backing fader and main output.
+- Pad audio passes through Clip Gain, pad level, track fader and main output. Preview and scene launches use the same trim.
+- A manual trigger on a reserved track can cancel a pending scene, including a scheduled stop. If another track needs a new quantized loop, wait for the pending scene or cancel it before triggering the loop.

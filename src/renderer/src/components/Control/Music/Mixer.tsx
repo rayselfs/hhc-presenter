@@ -11,21 +11,27 @@ function Meter({ index }: { index: number }): React.JSX.Element {
   useEffect(() => {
     const el = ref.current
     if (!el || !service || !enabled) return
-    const samples = new Float32Array(1024)
+    let samples = new Float32Array(0)
+    let overUntil = 0
     const timer = setInterval(() => {
       const meter = service.meter(index)
       if (!meter) {
+        el.parentElement?.classList.remove('over')
         el.style.height = '0'
         return
       }
+      if (samples.length !== meter.fftSize) samples = new Float32Array(meter.fftSize)
       meter.getFloatTimeDomainData(samples)
       let peak = 0
       for (const s of samples) peak = Math.max(peak, Math.abs(s))
       el.style.height = Math.min(100, Math.max(0, 100 + 40 * Math.log10(peak))) + '%'
-      el.parentElement?.classList.toggle('over', peak >= 1)
+      const now = performance.now()
+      if (peak >= 1) overUntil = now + 1200
+      el.parentElement?.classList.toggle('over', now < overUntil)
     }, 80)
     return () => {
       clearInterval(timer)
+      el.parentElement?.classList.remove('over')
       el.style.height = '0'
     }
   }, [index, service, enabled])

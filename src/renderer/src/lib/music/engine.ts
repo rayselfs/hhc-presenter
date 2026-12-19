@@ -6,6 +6,7 @@ import {
   aligned,
   SectionSwitch
 } from './transport'
+import { clipAmplitude } from './clip-gain'
 import { loadAudio, inspectAudio, type AssetStamp, type SourceKind } from './assets'
 export type Pad = {
   channel?: number
@@ -16,12 +17,14 @@ export type Pad = {
   loop: boolean
   group: string
   gain: number
+  clipGainDb: number
 }
 type Song = {
   id: string
   audio: HTMLAudioElement
   node: MediaElementAudioSourceNode
   gain: GainNode
+  trim: GainNode
   release: () => void
 }
 type Mix = {
@@ -80,6 +83,7 @@ export class MusicEngine {
     (old, next) => {
       for (const v of old) if (this.active.get(v.pad.id) === v) this.finish(v, 0)
       for (const v of next) this.active.set(v.pad.id, v)
+      if (this.error === 'scenePending') this.error = undefined
       this.publish()
     }
   )
@@ -300,7 +304,9 @@ export class MusicEngine {
             }
           const gain = mix.ctx.createGain()
           const node = mix.ctx.createMediaElementSource(audio)
-          node.connect(gain)
+          const trim = mix.ctx.createGain()
+          node.connect(trim)
+          trim.connect(gain)
           gain.connect(mix.master)
           gain.gain.value = 0
           const free = cleanup
@@ -309,9 +315,11 @@ export class MusicEngine {
             audio,
             node,
             gain,
+            trim,
             release: () => {
               audio.onended = audio.onerror = audio.ontimeupdate = null
               node.disconnect()
+              trim.disconnect()
               gain.disconnect()
               free()
             }
@@ -405,7 +413,8 @@ export class MusicEngine {
     if (!source) return
     if (!mix.meters.has(index)) {
       const meter = mix.ctx.createAnalyser()
-      meter.fftSize = 1024
+      // Cover overlapping 80 ms meter reads at the current output rate.
+      meter.fftSize = Math.min(32768, 2 ** Math.ceil(Math.log2(mix.ctx.sampleRate * 0.1)))
       source.connect(meter)
       mix.meters.set(index, meter)
     }
@@ -422,6 +431,24 @@ export class MusicEngine {
     this.backingVolume = value
     if (this.song && !this.song.audio.paused && this.starting !== this.song)
       this.song.gain.gain.value = value
+  }
+  songClipGain(owner: string, itemId: string, db: number): void {
+    const target = this.starting?.id === itemId ? this.starting : this.song
+    const targetOwner = target === this.starting ? this.nextOwner : this.owner
+    if (target?.id !== itemId || targetOwner !== owner) return
+    this.adjustTrim(target.trim, db)
+  }
+  padClipGain(id: string, db: number): void {
+    this.switcher.settle()
+    for (const voice of [...this.active.values(), ...this.switcher.pending]) {
+      if (voice.pad.id !== id) continue
+      this.adjustTrim(voice.trim, db)
+      voice.pad = { ...voice.pad, clipGainDb: db }
+    }
+    this.publish()
+  }
+  private adjustTrim(trim: GainNode, db: number): void {
+    if (this.mix) trim.gain.setTargetAtTime(clipAmplitude(db), this.mix.ctx.currentTime, 0.005)
   }
   level(id: string, value: number): void {
     this.switcher.settle()
@@ -449,7 +476,7 @@ export class MusicEngine {
       this.starting = undefined
     }
   }
-  async playSong(id: string, owner = id): Promise<void> {
+  async playSong(id: string, owner = id, clipGainDb = 0): Promise<void> {
     if (this.transport.sections) return
     const next = this.songs.get(id)
     if (this.fadeTimer || !next || this.expired(id) || this.mix?.ctx.state !== 'running') {
@@ -459,6 +486,7 @@ export class MusicEngine {
     this.cancelStart()
     if (next === this.song && !next.audio.paused) {
       this.owner = owner
+      this.adjustTrim(next.trim, clipGainDb)
       this.publish()
       return
     }
@@ -466,6 +494,8 @@ export class MusicEngine {
     this.error = undefined
     this.nextOwner = owner
     this.starting = next
+    next.trim.gain.cancelScheduledValues(0)
+    next.trim.gain.value = clipAmplitude(clipGainDb)
     next.gain.gain.value = 0
     this.publish()
     try {
@@ -522,6 +552,7 @@ export class MusicEngine {
     this.publish()
   }
   cancelRow(): void {
+    if (this.error === 'scenePending') this.error = undefined
     this.switcher.cancel()
     if (!this.active.size) this.origin = undefined
     this.publish()
@@ -556,12 +587,16 @@ export class MusicEngine {
     this.switcher.cancel()
     if (!this.active.size) this.origin = undefined
     const at = gridTime(mix.ctx.currentTime, this.origin, bpm, quantum)
-    const old = [...this.active.values()].filter((v) => {
-      const track = v.pad.channel ?? 0
-      const action = empty[track] ?? 'default'
-      const stop = action === 'stop' || (action === 'default' && !keep)
-      return (!single && stop) || columns.has(track) || groups.has(v.pad.group)
-    })
+    // Reserve stop slots even when the track is silent at scheduling time.
+    if (!single) {
+      for (let i = 0; i < 8; i++) {
+        const action = empty[i] ?? 'default'
+        if (action === 'stop' || (action === 'default' && !keep)) columns.add(i)
+      }
+    }
+    const old = [...this.active.values()].filter(
+      (v) => columns.has(v.pad.channel ?? 0) || groups.has(v.pad.group)
+    )
     if (!old.length && !pads.length) {
       this.publish()
       return
@@ -572,7 +607,7 @@ export class MusicEngine {
     }
     const next = pads.map((p) => this.makeVoice(mix, p, this.buffers.get(p.itemId)!, 'scene'))
     try {
-      this.switcher.queue(at, old, next)
+      this.switcher.queue(at, old, next, columns)
       this.origin ??= at
       this.error = undefined
       this.publish()
@@ -585,10 +620,13 @@ export class MusicEngine {
     const gain = mix.ctx.createGain()
     node.buffer = buffer
     node.loop = pad.loop
-    node.connect(gain)
+    const trim = mix.ctx.createGain()
+    trim.gain.value = clipAmplitude(pad.clipGainDb)
+    node.connect(trim)
+    trim.connect(gain)
     gain.connect(this.strip(mix, pad.channel ?? 0))
     gain.gain.value = pad.gain
-    const v = { pad, gain, node, held: new Set([token]) }
+    const v = { pad, gain, trim, node, held: new Set([token]) }
     node.onended = () => {
       this.switcher.settle()
       this.drop(v)
@@ -617,19 +655,32 @@ export class MusicEngine {
       return
     }
     const old = this.active.get(pad.id)
+    this.error = undefined
     if (this.transport.sections) {
+      const conflict =
+        this.switcher.reserves(pad.channel ?? 0) ||
+        this.switcher.pending.some((v) => !!pad.group && pad.group === v.pad.group)
       if (pad.loop && token !== 'preview') {
-        if (this.switcher.pending.some((v) => v.pad.id === pad.id)) this.cancelRow()
-        else if (old && pad.mode === 'toggle') this.stop(pad.id)
-        else this.launch([pad], true)
+        const queued = this.switcher.pending.some((v) => v.pad.id === pad.id)
+        if (queued || (old && pad.mode === 'toggle')) {
+          if (conflict) {
+            this.error = 'sceneConflict'
+            this.cancelRow()
+          }
+          if (!queued) this.stop(pad.id)
+        } else if (this.switcher.scheduled && !conflict) {
+          // The clock supports one pending change. Preserve an unrelated scene.
+          this.fail('scenePending')
+        } else {
+          this.launch([pad], true)
+          if (conflict && !this.error) this.fail('sceneConflict')
+        }
         return
       }
-      if (
-        this.switcher.pending.some(
-          (v) => v.pad.channel === pad.channel || (pad.group && pad.group === v.pad.group)
-        )
-      )
+      if (conflict) {
+        this.error = 'sceneConflict'
         this.cancelRow()
+      }
       for (const other of this.active.values()) {
         if (other !== old && other.pad.channel === pad.channel) this.finish(other, 0)
       }
@@ -649,7 +700,6 @@ export class MusicEngine {
       this.fail('limit')
       return
     }
-    this.error = undefined
     if (old) this.finish(old, 0)
     for (const v of group) if (v !== old) this.finish(v, 0.25)
     const v = this.makeVoice(mix, pad, buffer, token)
@@ -676,6 +726,7 @@ export class MusicEngine {
     this.tails.delete(v)
     v.node.onended = null
     v.node.disconnect()
+    v.trim.disconnect()
     v.gain.disconnect()
     this.publish()
   }

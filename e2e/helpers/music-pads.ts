@@ -1,7 +1,7 @@
 import { expect, type Page } from '@playwright/test'
 import { completeOnboarding } from '../helpers'
 
-function tone(hz: number): Buffer {
+export function tone(hz: number): Buffer {
   const frames = 8000 * 12
   const out = Buffer.alloc(44 + frames * 2)
   out.write('RIFF', 0)
@@ -66,16 +66,17 @@ export async function verifyMusic(page: Page, withMidi = false): Promise<void> {
       }
     })
   })
-  const levels = (): Promise<boolean[]> =>
+  const spectrum = (): Promise<number[]> =>
     page.evaluate(() => {
       const meter: AnalyserNode = Reflect.get(window, 'musicMeter')
       if (!meter) return []
       const bins = new Float32Array(meter.frequencyBinCount)
       meter.getFloatFrequencyData(bins)
       return [440, 990].map(
-        (hz) => bins[Math.round((hz * meter.fftSize) / meter.context.sampleRate)] > -65
+        (hz) => bins[Math.round((hz * meter.fftSize) / meter.context.sampleRate)]
       )
     })
+  const levels = async (): Promise<boolean[]> => (await spectrum()).map((value) => value > -65)
   const upload = async (id: string, hz: number): Promise<void> => {
     await page
       .getByTestId(id)
@@ -110,6 +111,32 @@ export async function verifyMusic(page: Page, withMidi = false): Promise<void> {
   await expect.poll(levels).toEqual([true, false])
   await page.getByTestId('pad-0').click()
   await expect.poll(levels).toEqual([true, true])
+  // Wait for a full, stable FFT window before comparing levels in dB.
+  let reference = await spectrum()
+  await expect
+    .poll(
+      async () => {
+        const previous = reference
+        reference = await spectrum()
+        return Math.max(...reference.map((v, i) => Math.abs(v - previous[i])))
+      },
+      { intervals: [120] }
+    )
+    .toBeLessThan(0.1)
+  const checkDb = async (backing: number, pad: number): Promise<void> => {
+    await expect
+      .poll(async () => {
+        const [a, b] = await spectrum()
+        return Math.max(Math.abs(a - reference[0] - backing), Math.abs(b - reference[1] - pad))
+      })
+      .toBeLessThan(0.2)
+  }
+  await page.getByTestId('music-edit').click()
+  await setClipDb(page, 'backing', -6)
+  await checkDb(-6, 0)
+  await setClipDb(page, 'pad', 3)
+  await checkDb(-6, 3)
+  await page.getByTestId('music-live').click()
   if (withMidi) {
     for (const cc of [48, 56]) {
       await sendCC(page, cc, 0)
@@ -120,6 +147,8 @@ export async function verifyMusic(page: Page, withMidi = false): Promise<void> {
       await sendCC(page, cc, 110)
       await expect.poll(levels).toEqual([true, true])
     }
+    const faderDelta = 20 * Math.log10(110 / 127 / 0.8)
+    await checkDb(-6 + faderDelta, 3 + faderDelta)
     await expect(page.locator('.mp-strip input[type="range"]').last()).toHaveValue('0.7')
   }
   await page.getByTestId('backing-pause').click()
@@ -145,4 +174,15 @@ export async function verifyMusic(page: Page, withMidi = false): Promise<void> {
   await page.locator('a[href="#/music"]').click()
   await expect(page.getByTestId('pad-0')).toContainText('990')
   await expect(page.getByTestId('music-panic')).toHaveCount(0)
+  await page.getByTestId('music-edit').click()
+  await expect(page.getByTestId('backing-clip-db')).toHaveValue('-6.0')
+  await page.getByTestId('pad-0').click()
+  await expect(page.getByTestId('pad-clip-db')).toHaveValue('3.0')
+}
+
+export async function setClipDb(page: Page, kind: 'pad' | 'backing', db: number): Promise<void> {
+  const input = page.getByTestId(kind + '-clip-db')
+  await input.fill(String(db))
+  await input.press('Enter')
+  await expect(input).toHaveValue(db.toFixed(1))
 }

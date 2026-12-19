@@ -1553,7 +1553,7 @@
     "toggle": "Toggle",
     "loop": "Loop",
     "group": "Choke group (optional)",
-    "gain": "Pad gain",
+    "gain": "Pad volume",
     "remove": "Remove",
     "copy": "Copy",
     "paste": "Paste",
@@ -1590,6 +1590,11 @@
     "sceneName": "Scene",
     "previewBusy": "Preview uses the main output. Stop playback first.",
     "trackLearn": "Choose 1–8 to learn a track fader",
-    "apcMap": "Apply channel 1 faders? CC 48–55 control tracks 1–8 and CC 56 controls backing."
+    "apcMap": "Apply channel 1 faders? CC 48–55 control tracks 1–8 and CC 56 controls backing.",
+    "sceneConflict": "Manual trigger on a reserved track cancelled the pending scene.",
+    "clipReset": "Reset clip gain to 0 dB",
+    "clipGain": "Clip Gain",
+    "liveLevel": "Live level",
+    "scenePending": "A scene is pending. Wait for it or cancel before starting another track’s loop."
   }
 }

@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { z } from 'zod/mini'
 import { hhcPersistStorage, createPersistName } from '../lib/persist-storage'
+import { minClipDb, maxClipDb } from '../lib/music/clip-gain'
 import { mixerTargets, trackTargets } from '../lib/music/midi'
 import { defaultTransport } from '../lib/music/transport'
 import type { MusicSnapshot } from '../lib/music/engine'
@@ -9,12 +10,14 @@ import type { MusicSnapshot } from '../lib/music/engine'
 const id = z.string().check(z.minLength(1))
 const name = z.string().check(z.maxLength(100))
 const gain = z.number().check(z.gte(0), z.lte(1))
+const clipGainDb = z.catch(z.number().check(z.gte(minClipDb), z.lte(maxClipDb)), 0)
 const pad = z.object({
   id,
   label: name,
   itemId: id,
   mode: z.enum(['toggle', 'gate', 'trigger']),
   gain,
+  clipGainDb,
   group: name,
   loop: z.boolean(),
   channel: z.int().check(z.gte(0), z.lte(7)),
@@ -27,7 +30,13 @@ const bank = z.object({
   empty: z.array(z.enum(['default', 'keep', 'stop'])).check(z.length(64)),
   pads: z.array(z.nullable(pad)).check(z.length(64))
 })
-const song = z.object({ id, name, backing: z.string(), pages: z.array(bank).check(z.minLength(1)) })
+const song = z.object({
+  id,
+  name,
+  backing: z.string(),
+  clipGainDb,
+  pages: z.array(bank).check(z.minLength(1))
+})
 const board = z.object({ id, name, songs: z.array(song).check(z.minLength(1)) })
 const binding = z.object({
   key: id,
@@ -47,6 +56,7 @@ const config = z.object({
   channels: z.array(gain).check(z.length(8)),
   tracks: z.array(name).check(z.length(8))
 })
+const persistedMusic = z.object({ config })
 export type MusicConfig = z.infer<typeof config>
 export type MusicPageData = z.infer<typeof bank>
 export type MusicPad = z.infer<typeof pad>
@@ -63,6 +73,7 @@ export const newSong = (): MusicSong => ({
   id: crypto.randomUUID(),
   name: '',
   backing: '',
+  clipGainDb: 0,
   pages: [newBank()]
 })
 export const newBoard = (): MusicBoard => ({
@@ -103,10 +114,15 @@ export const useMusicStore = create<MusicStore>()(
     {
       name: createPersistName('music'),
       storage: hhcPersistStorage,
-      version: 0,
+      version: 1,
+      // Parsing inserts unity trim for pre-v1 songs and pads, retaining all faders.
+      migrate: (saved, version) => {
+        if (version !== 0) throw new Error('Unsupported music configuration')
+        return persistedMusic.parse(saved)
+      },
       partialize: ({ config }) => ({ config }),
       merge: (saved, current) => {
-        const result = z.object({ config }).safeParse(saved)
+        const result = persistedMusic.safeParse(saved)
         return result.success ? { ...current, ...result.data } : current
       }
     }

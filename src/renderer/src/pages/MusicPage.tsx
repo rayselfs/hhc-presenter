@@ -43,6 +43,7 @@ import TransportControls from '../components/Control/Music/TransportControls'
 import MidiPanel from '../components/Control/Music/MidiPanel'
 import SessionGrid from '../components/Control/Music/SessionGrid'
 import { colors } from '../components/Control/Music/colors'
+import { ClipGain } from '../components/Control/Music/ClipGain'
 import { Wave } from '../components/Control/Music/Mixer'
 import '../components/Control/Music/music.css'
 
@@ -116,6 +117,7 @@ export default function MusicPage(): React.JSX.Element | null {
     edit((c) => {
       c.boards[boardIndex].songs[songIndex].pages[pageIndex].pads[slot] = { ...pad, ...changes }
     })
+    if (changes.clipGainDb !== undefined) engine.padClipGain(pad.id, changes.clipGainDb)
     if (changes.gain !== undefined) engine.level(pad.id, changes.gain)
   }
   const setPad = async (value: MusicPad | null): Promise<void> => {
@@ -145,13 +147,17 @@ export default function MusicPage(): React.JSX.Element | null {
       color: selected,
       loop: false,
       group: '',
+      clipGainDb: 0,
       gain: 0.8
     })
   }
   const backing = (id: string): void =>
     edit((c) => {
       const target = c.boards[boardIndex]?.songs[songIndex]
-      if (target?.id === song.id) target.backing = id
+      if (target?.id === song.id && target.backing !== id) {
+        target.backing = id
+        target.clipGainDb = 0
+      }
     })
   const upload = async (file: File | undefined, isBacking: boolean): Promise<void> => {
     if (!file) return
@@ -300,7 +306,9 @@ export default function MusicPage(): React.JSX.Element | null {
             live.transport.sections || live.fading || (!playing && (!ready || !!live.starting))
           }
           onClick={() =>
-            playing ? engine.pauseSong() : void engine.playSong(song.backing, song.id)
+            playing
+              ? engine.pauseSong()
+              : void engine.playSong(song.backing, song.id, song.clipGainDb)
           }
         >
           {playing ? (
@@ -381,6 +389,7 @@ export default function MusicPage(): React.JSX.Element | null {
             {editing && (
               <button
                 aria-label={tr('add')}
+                data-testid="music-add-song"
                 onClick={() => {
                   edit((c) => c.boards[boardIndex].songs.push(newSong()))
                   selectPage(boardIndex, board.songs.length, 0)
@@ -440,8 +449,23 @@ export default function MusicPage(): React.JSX.Element | null {
               {names.get(song.backing) || (song.backing ? tr('missing') : tr('none'))}
             </div>
           )}
+          {editing && song.backing && (
+            <ClipGain
+              kind="backing"
+              key={song.id + song.backing}
+              db={song.clipGainDb}
+              onChange={(db) => {
+                engine.songClipGain(song.id, song.backing, db)
+                edit((c) => {
+                  const target = c.boards[boardIndex]?.songs[songIndex]
+                  if (target?.id === song.id) target.clipGainDb = db
+                })
+              }}
+            />
+          )}
           <div className="mp-line">
             <Volume2 size={15} />
+            {editing && <small>{tr('liveLevel')}</small>}
             <input
               type="range"
               min={0}
@@ -696,6 +720,7 @@ export default function MusicPage(): React.JSX.Element | null {
                 <span>
                   {tr(pad.mode)} {pad.loop ? ' ∞' : ''}
                 </span>
+                <Volume2 size={14} />
                 <input
                   aria-label={tr('gain')}
                   type="range"
@@ -740,6 +765,14 @@ export default function MusicPage(): React.JSX.Element | null {
               s
             </label>
           </div>
+          {editing && pad && (
+            <ClipGain
+              kind="pad"
+              key={pad.id}
+              db={pad.clipGainDb}
+              onChange={(clipGainDb) => editPad({ clipGainDb })}
+            />
+          )}
           {pad && live.ready.includes('pad:' + pad.itemId) ? (
             <Wave id={pad.itemId} color={colors[pad.color]} />
           ) : (

@@ -95,7 +95,16 @@ describe('local music', () => {
     expect(engine.snapshot().ready).toEqual(['pad:x'])
     expect(start).not.toHaveBeenCalled()
     engine.press(
-      { id: 'one', itemId: 'x', mode: 'gate', label: 'a', gain: 1, group: '', loop: true },
+      {
+        id: 'one',
+        itemId: 'x',
+        mode: 'gate',
+        label: 'a',
+        gain: 1,
+        clipGainDb: 0,
+        group: '',
+        loop: true
+      },
       'a'
     )
     expect(start).toHaveBeenCalledOnce()
@@ -132,7 +141,13 @@ it('keeps a cancelled backing track muted when play resolves late', async () => 
   const ctx = {
     state: 'running',
     createGain: () => {
-      const gain = { value: 1, cancelScheduledValues: vi.fn() }
+      const gain = {
+        value: 1,
+        cancelScheduledValues: vi.fn(),
+        setTargetAtTime(value: number) {
+          this.value = value
+        }
+      }
       gains.push(gain)
       return { connect: vi.fn(), disconnect: vi.fn(), gain }
     },
@@ -146,7 +161,9 @@ it('keeps a cancelled backing track muted when play resolves late', async () => 
   )
   await engine.enable()
   await engine.prepare('song', 'song')
-  const p = engine.playSong('song')
+  const p = engine.playSong('song', 'first', -6)
+  engine.songClipGain('first', 'song', -9)
+  expect(gains[2].value).toBeCloseTo(10 ** (-9 / 20))
   expect(start).toHaveBeenCalledOnce()
   engine.panic()
   engine.backing(1)
@@ -155,6 +172,14 @@ it('keeps a cancelled backing track muted when play resolves late', async () => 
   await p
   expect(gains[1].value).toBe(0)
   expect(engine.snapshot().song).toBeUndefined()
+  await engine.playSong('song', 'first', -6)
+  engine.songClipGain('second', 'song', -15)
+  engine.songClipGain('first', 'other', -20)
+  expect(gains[2].value).toBeCloseTo(10 ** (-6 / 20))
+  await engine.playSong('song', 'second', -15)
+  engine.backing(0.44)
+  expect(gains[1].value).toBe(0.44)
+  expect(gains[2].value).toBeCloseTo(10 ** (-15 / 20))
 })
 
 it('keeps the previous backing when a replacement rejects and cancels delayed playback on fade', async () => {
@@ -238,7 +263,12 @@ it('keeps staged and current gain in sync, stops a pending track and never leave
     createGain: () => ({
       connect: vi.fn(),
       disconnect: vi.fn(),
-      gain: { value: 0, cancelScheduledValues: vi.fn(), setValueAtTime: vi.fn() }
+      gain: {
+        value: 0,
+        cancelScheduledValues: vi.fn(),
+        setValueAtTime: vi.fn(),
+        setTargetAtTime: vi.fn()
+      }
     }),
     createBufferSource: () => {
       const source = { connect: vi.fn(), disconnect: vi.fn(), start: vi.fn(), stop: vi.fn() }
@@ -264,6 +294,7 @@ it('keeps staged and current gain in sync, stops a pending track and never leave
     label: 'A',
     group: '',
     gain: 1,
+    clipGainDb: 0,
     loop: true
   }
   const b = { ...a, id: 'b', channel: 2 }
@@ -276,9 +307,12 @@ it('keeps staged and current gain in sync, stops a pending track and never leave
   engine.launch([b])
   engine.release('key')
   expect(engine.snapshot().queued[0].id).toBe('b')
+  engine.padClipGain('a', -10)
+  engine.padClipGain('b', 3)
   engine.level('a', 0.3)
   engine.level('b', 0)
-  expect(engine.snapshot().queued[0].gain).toBe(0)
+  expect(engine.snapshot().queued[0]).toMatchObject({ gain: 0, clipGainDb: 3 })
+  expect(engine.snapshot().active[0].clipGainDb).toBe(-10)
   expect(engine.snapshot().active[0].gain).toBe(0.3)
   engine.cancelRow()
   expect(engine.snapshot().active[0].gain).toBe(0.3)
@@ -293,6 +327,31 @@ it('keeps staged and current gain in sync, stops a pending track and never leave
   ctx.currentTime += 2.01
   engine.cancelRow()
   expect(engine.snapshot().active).toHaveLength(0)
+  const oneShot = { ...a, id: 'hit', mode: 'trigger' as const, loop: false }
+  engine.press(oneShot, 'x')
+  engine.launch([], false, ['keep', 'stop'])
+  engine.press({ ...oneShot, id: 'hit2' }, 'y')
+  expect(engine.snapshot()).toMatchObject({ scheduled: false, error: 'sceneConflict' })
+  engine.stopChannel(1)
+  engine.launch([b], false, ['keep', 'stop'])
+  engine.press({ ...a, id: 'separate', channel: 3 }, 'other')
+  expect(engine.snapshot()).toMatchObject({ scheduled: true, error: 'scenePending' })
+  expect(engine.snapshot().queued[0].id).toBe('b')
+  engine.press({ ...oneShot, channel: 0 }, 'safe')
+  expect(engine.snapshot().scheduled).toBe(true)
+  engine.press(oneShot, 'conflict')
+  expect(engine.snapshot()).toMatchObject({ scheduled: false, error: 'sceneConflict' })
+  engine.panic()
+  engine.launch([a])
+  ctx.currentTime += 2.01
+  engine.launch([b], false, ['keep', 'stop'])
+  engine.press(a, 'toggle')
+  expect(engine.snapshot()).toMatchObject({ scheduled: false, error: 'sceneConflict', active: [] })
+  engine.press({ ...oneShot, mode: 'gate' }, 'first')
+  engine.launch([b], false, ['keep', 'stop'])
+  engine.press({ ...oneShot, mode: 'gate' }, 'second')
+  expect(engine.snapshot()).toMatchObject({ scheduled: false, error: 'sceneConflict' })
+  engine.panic()
   engine.launch([b, { ...a, itemId: 'missing' }])
   expect(engine.snapshot().queued).toHaveLength(0)
   for (let i = 0; i < 100; i++) {

@@ -1553,7 +1553,7 @@
     "toggle": "切換",
     "loop": "循環",
     "group": "互斥組（選填）",
-    "gain": "音效音量",
+    "gain": "Pad 音量",
     "remove": "移除",
     "copy": "複製",
     "paste": "貼上",
@@ -1590,6 +1590,11 @@
     "sceneName": "段落",
     "previewBusy": "試聽會送到主輸出，請先停止演出。",
     "trackLearn": "按 1–8 學習音軌推桿",
-    "apcMap": "套用第 1 通道推桿配置？CC 48–55 控制音軌 1–8，CC 56 控制伴奏。"
+    "apcMap": "套用第 1 通道推桿配置？CC 48–55 控制音軌 1–8，CC 56 控制伴奏。",
+    "sceneConflict": "手動觸發與待切換音軌衝突，已取消段落切換。",
+    "clipReset": "重設片段增益為 0 dB",
+    "clipGain": "片段增益",
+    "liveLevel": "現場音量",
+    "scenePending": "已有待切換段落。請等切換完成或取消後，再觸發其他軌的循環。"
   }
 }

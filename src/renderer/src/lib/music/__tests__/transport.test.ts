@@ -11,7 +11,8 @@ it('uses an absolute 4/4 grid with preparation margin', () => {
 })
 function clip(id: string): Clip {
   return {
-    pad: { id, gain: 1 },
+    pad: { id, gain: 1, clipGainDb: 0 },
+    trim: { disconnect: vi.fn() },
     node: { start: vi.fn(), stop: vi.fn(), disconnect: vi.fn() },
     gain: { disconnect: vi.fn(), gain: { setValueAtTime: vi.fn(), cancelScheduledValues: vi.fn() } }
   } as unknown as Clip

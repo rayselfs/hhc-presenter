@@ -38,6 +38,7 @@ it('learns without playing, confirms conflicts, handles releases and detaches on
         itemId: id,
         label: id,
         gain: 1,
+        clipGainDb: 0,
         color: 0,
         channel: 0,
         mode: 'gate',
@@ -104,6 +105,7 @@ it('routes nine APC mini CCs independently and preserves note and other port bin
       channel: 1,
       loop: true,
       gain: 1,
+      clipGainDb: 0,
       mode: 'toggle',
       group: ''
     }

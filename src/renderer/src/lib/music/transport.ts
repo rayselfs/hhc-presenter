@@ -1,6 +1,12 @@
 import type { Pad } from './engine'
 
-export type Clip = { pad: Pad; node: AudioBufferSourceNode; gain: GainNode; held: Set<string> }
+export type Clip = {
+  pad: Pad
+  node: AudioBufferSourceNode
+  gain: GainNode
+  trim: GainNode
+  held: Set<string>
+}
 export interface Transport {
   sections: boolean
   bpm: number
@@ -28,6 +34,7 @@ export function aligned(buffer: Pick<AudioBuffer, 'length' | 'sampleRate'>, bpm:
 }
 interface Change {
   at: number
+  columns: ReadonlySet<number>
   old: Clip[]
   next: Clip[]
 }
@@ -52,9 +59,12 @@ export class SectionSwitch {
       clip.pad = { ...clip.pad, gain: value }
     }
   }
-  queue(at: number, old: Clip[], next: Clip[]): void {
+  reserves(channel: number): boolean {
+    return this.change?.columns.has(channel) ?? false
+  }
+  queue(at: number, old: Clip[], next: Clip[], columns: ReadonlySet<number> = new Set()): void {
     if (this.change) throw new Error('pending')
-    this.change = { at, old, next }
+    this.change = { at, old, next, columns }
     try {
       if (this.clock() + 0.01 >= at) throw new Error('late')
       for (const clip of next) {
@@ -102,6 +112,7 @@ export class SectionSwitch {
     for (const clip of next) {
       clip.node.onended = null
       clip.node.disconnect()
+      clip.trim.disconnect()
       clip.gain.disconnect()
       try {
         clip.node.stop()
