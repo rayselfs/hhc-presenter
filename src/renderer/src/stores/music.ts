@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { persist } from 'zustand/middleware'
+import { persist, type PersistStorage } from 'zustand/middleware'
 import { z } from 'zod/mini'
 import { hhcPersistStorage, createPersistName } from '../lib/persist-storage'
 import { minClipDb, maxClipDb } from '../lib/music/clip-gain'
@@ -11,7 +11,12 @@ const id = z.string().check(z.minLength(1))
 const name = z.string().check(z.maxLength(100))
 const gain = z.number().check(z.gte(0), z.lte(1))
 const clipGainDb = z.catch(z.number().check(z.gte(minClipDb), z.lte(maxClipDb)), 0)
-const point = z.optional(z.number().check(z.gte(0), z.lte(90)))
+export const useMusicWarning = create(() => '' as string)
+const damaged = (): void => useMusicWarning.setState('damagedMusic')
+const point = z.catch(z.optional(z.number().check(z.gte(0), z.lte(90))), () => {
+  damaged()
+  return undefined
+})
 const pad = z.object({
   start: point,
   end: point,
@@ -106,6 +111,31 @@ export const initialMusic = (): MusicConfig => ({
   channels: Array(8).fill(0.8),
   tracks: Array(8).fill('')
 })
+// Guard every persist path, including MIDI faders and migration writes.
+// A damaged library remains intact on disk while recovered tracks can still play.
+let baseline: string
+const musicStorage: PersistStorage<unknown> = {
+  getItem(name) {
+    useMusicWarning.setState('')
+    const saved = hhcPersistStorage.getItem(name)
+    baseline = JSON.stringify(saved)
+    return saved
+  },
+  setItem(name, value) {
+    if (useMusicWarning.getState()) return
+    try {
+      if (JSON.stringify(hhcPersistStorage.getItem(name)) !== baseline) {
+        useMusicWarning.setState('staleMusic')
+        return
+      }
+      hhcPersistStorage.setItem(name, value)
+      baseline = JSON.stringify(value)
+    } catch {
+      damaged()
+    }
+  },
+  removeItem: hhcPersistStorage.removeItem
+}
 interface MusicStore {
   config: MusicConfig
   edit: (update: (draft: MusicConfig) => void) => void
@@ -129,7 +159,10 @@ export const useMusicStore = create<MusicStore>()(
     }),
     {
       name: createPersistName('music'),
-      storage: hhcPersistStorage,
+      storage: musicStorage,
+      onRehydrateStorage: () => (_, error) => {
+        if (error) damaged()
+      },
       version: 2,
       // Parsing inserts unity trim for pre-v1 songs and pads, retaining all faders.
       migrate: (saved, version) => {
@@ -138,7 +171,9 @@ export const useMusicStore = create<MusicStore>()(
       },
       partialize: ({ config }) => ({ config }),
       merge: (saved, current) => {
+        if (saved === undefined && baseline === 'null') return current
         const result = persistedMusic.safeParse(saved)
+        if (!result.success) damaged()
         return result.success ? { ...current, ...result.data } : current
       }
     }

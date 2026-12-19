@@ -325,3 +325,67 @@ it('automates both sides of a grouped switch while unrelated slots cut on the be
   expect(nodes[1].stop).toHaveBeenCalledWith()
   engine.panic()
 })
+
+it('ends only the preview when launching a real toggle, scene or backing', async () => {
+  const { engine, nodes } = await setup()
+  const preview = (): void => engine.press({ ...pad, mode: 'trigger', loop: false }, 'preview')
+  preview()
+  engine.press(pad, 'key')
+  expect(nodes[0].stop).toHaveBeenCalled()
+  engine.stopPreview()
+  expect(engine.snapshot().active).toEqual([pad])
+  engine.stop(pad.id)
+  preview()
+  await engine.prepare('song', 'song')
+  await engine.playSong('song')
+  expect(engine.snapshot().active).toEqual([])
+  engine.stopSong()
+  engine.configure({ sections: true })
+  preview()
+  engine.launch([other])
+  expect(engine.snapshot().active).toEqual([])
+  expect(engine.snapshot().queued).toEqual([other])
+})
+
+it('validates replacements offline without claiming output or filling the playback cache', async () => {
+  await setup()
+  const decode = vi
+    .fn()
+    .mockResolvedValue({ length: 96000, numberOfChannels: 1, sampleRate: 48000 })
+  vi.stubGlobal(
+    'OfflineAudioContext',
+    class {
+      sampleRate = 48000
+      decodeAudioData = decode
+    }
+  )
+  const makeContext = vi.fn()
+  const engine = new MusicEngine(
+    vi.fn(),
+    makeContext,
+    async () => new Blob(['audio']),
+    async (key) => ({ key, expires: Infinity })
+  )
+  const check = (): Promise<void> => engine.validatePad('a', new AbortController().signal)
+  const controller = new AbortController()
+  const revoke = vi.spyOn(URL, 'revokeObjectURL')
+  decode.mockImplementationOnce(async () => {
+    controller.abort()
+    return { length: 12, numberOfChannels: 1, sampleRate: 48000 }
+  })
+  await expect(engine.validatePad('a', controller.signal)).rejects.toMatchObject({
+    name: 'AbortError'
+  })
+  expect(revoke).toHaveBeenCalledOnce()
+  revoke.mockRestore()
+  await check()
+  expect(makeContext).not.toHaveBeenCalled()
+  expect(engine.snapshot().ready).toEqual([])
+  decode.mockRejectedValueOnce(new Error('decode'))
+  await expect(check()).rejects.toThrow('decode')
+  decode.mockResolvedValueOnce({ length: 48000 * 91, numberOfChannels: 1, sampleRate: 48000 })
+  await expect(check()).rejects.toThrow('size')
+  decode.mockResolvedValueOnce({ length: 48000 * 90, numberOfChannels: 8, sampleRate: 48000 })
+  await expect(check()).rejects.toThrow('size')
+  await check()
+})

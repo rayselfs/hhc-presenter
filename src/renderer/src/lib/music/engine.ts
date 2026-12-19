@@ -311,6 +311,83 @@ export class MusicEngine {
     this.disposed = true
     this.shutdown()
   }
+  private async openAudio(
+    id: string,
+    kind: SourceKind,
+    signal: AbortSignal
+  ): Promise<{
+    stamp: AssetStamp
+    audio: HTMLAudioElement
+    blob: Blob
+    cleanup: () => void
+  }> {
+    signal.throwIfAborted()
+    const stamp = await this.inspect(id)
+    signal.throwIfAborted()
+    const blob = await this.load(id, kind, signal)
+    signal.throwIfAborted()
+    const url = URL.createObjectURL(blob)
+    const audio = new Audio(url)
+    const cleanup = (): void => {
+      audio.pause()
+      audio.removeAttribute('src')
+      audio.load()
+      URL.revokeObjectURL(url)
+    }
+    try {
+      await metadata(audio, signal)
+      signal.throwIfAborted()
+      if (!Number.isFinite(audio.duration) || audio.duration <= 0) throw new Error('decode')
+      if (stamp.key !== (await this.inspect(id)).key) throw new Error('missing')
+      signal.throwIfAborted()
+      return { stamp, audio, blob, cleanup }
+    } catch (error) {
+      cleanup()
+      throw error
+    }
+  }
+  private async decodePad(
+    id: string,
+    { stamp, audio, blob }: Awaited<ReturnType<MusicEngine['openAudio']>>,
+    ctx: BaseAudioContext,
+    signal: AbortSignal
+  ): Promise<AudioBuffer> {
+    const used = [...this.buffers.values()].reduce((sum, b) => sum + bytes(b), 0)
+    if (audio.duration > 90 || used + audio.duration * ctx.sampleRate * 8 > maxBytes)
+      throw new Error('size')
+    const data = await blob.arrayBuffer()
+    signal.throwIfAborted()
+    const buffer = await ctx.decodeAudioData(data)
+    signal.throwIfAborted()
+    if (buffer.length / buffer.sampleRate > 90 || used + bytes(buffer) > maxBytes)
+      throw new Error('size')
+    if (stamp.key !== (await this.inspect(id)).key) throw new Error('missing')
+    signal.throwIfAborted()
+    return buffer
+  }
+  // Use the same bounded decode queue without activating the output or evicting live pads.
+  validatePad(id: string, signal: AbortSignal): Promise<void> {
+    const check = this.queue.then(async () => {
+      signal.throwIfAborted()
+      if (this.buffers.has(id)) {
+        if (this.stamps.get(id)?.key !== (await this.inspect(id)).key) throw new Error('missing')
+        return
+      }
+      const source = await this.openAudio(id, 'pad', signal)
+      try {
+        await this.decodePad(
+          id,
+          source,
+          this.mix?.ctx ?? new OfflineAudioContext(2, 1, 48000),
+          signal
+        )
+      } finally {
+        source.cleanup()
+      }
+    })
+    this.queue = check.catch(() => undefined)
+    return check
+  }
   prepare(id: string, kind: SourceKind): Promise<void> {
     const key = keyFor(id, kind)
     const mix = this.mix
@@ -331,23 +408,9 @@ export class MusicEngine {
     this.queue = this.queue.then(async () => {
       let cleanup: (() => void) | undefined
       try {
-        signal.throwIfAborted()
-        const stamp = await this.inspect(id)
-        signal.throwIfAborted()
-        const blob = await this.load(id, kind, signal)
-        signal.throwIfAborted()
-        const url = URL.createObjectURL(blob)
-        const audio = new Audio(url)
-        cleanup = () => {
-          audio.pause()
-          audio.removeAttribute('src')
-          audio.load()
-          URL.revokeObjectURL(url)
-        }
-        await metadata(audio, signal)
-        signal.throwIfAborted()
-        if (!Number.isFinite(audio.duration) || audio.duration <= 0) throw new Error('decode')
-        if (stamp.key !== (await this.inspect(id)).key) throw new Error('missing')
+        const source = await this.openAudio(id, kind, signal)
+        const { stamp, audio } = source
+        cleanup = source.cleanup
         signal.throwIfAborted()
         const previous = this.stamps.get(id)
         if (previous && previous.key !== stamp.key) {
@@ -400,15 +463,7 @@ export class MusicEngine {
           this.songs.set(id, song)
           cleanup = undefined
         } else {
-          const used = [...this.buffers.values()].reduce((sum, b) => sum + bytes(b), 0)
-          if (audio.duration > 90 || used + audio.duration * mix.ctx.sampleRate * 8 > maxBytes)
-            throw new Error('size')
-          const data = await blob.arrayBuffer()
-          signal.throwIfAborted()
-          const buffer = await mix.ctx.decodeAudioData(data)
-          signal.throwIfAborted()
-          if (used + bytes(buffer) > maxBytes) throw new Error('size')
-          if (stamp.key !== (await this.inspect(id)).key) throw new Error('missing')
+          const buffer = await this.decodePad(id, source, mix.ctx, signal)
           signal.throwIfAborted()
           this.buffers.set(id, buffer)
         }
@@ -551,6 +606,7 @@ export class MusicEngine {
       this.fail('prepare')
       return
     }
+    this.stopPreview()
     this.cancelStart()
     if (next === this.song && !next.audio.paused) {
       this.owner = owner
@@ -676,6 +732,7 @@ export class MusicEngine {
     const mix = this.mix
     const { sections, bpm, quantum, keep } = this.transport
     if ((!sections && !single) || !mix || mix.ctx.state !== 'running' || this.fadeTimer) return
+    this.stopPreview()
     const columns = new Set<number>()
     const groups = new Set<string>()
     for (const p of pads) {
@@ -822,6 +879,9 @@ export class MusicEngine {
     }
     return v
   }
+  stopPreview(): void {
+    for (const voice of this.active.values()) if (voice.held.has('preview')) this.finish(voice, 0)
+  }
   press(pad: Pad, token: string): void {
     this.switcher.settle()
     const mix = this.mix
@@ -847,6 +907,7 @@ export class MusicEngine {
       this.fail('badRegion')
       return
     }
+    if (token !== 'preview') this.stopPreview()
     const old = this.active.get(pad.id)
     this.error = undefined
     const conflict =

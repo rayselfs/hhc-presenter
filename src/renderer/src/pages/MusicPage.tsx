@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import {
@@ -26,6 +26,7 @@ import { useConfirm } from '../contexts/ConfirmDialogContext'
 import { useMusicEngine } from '../contexts/MusicEngineContext'
 import {
   useMusicRuntime,
+  useMusicWarning,
   useMusicSelection,
   useMidiState,
   useMusicStore,
@@ -84,10 +85,22 @@ export default function MusicPage(): React.JSX.Element | null {
   const navigate = useNavigate()
   const engine = useMusicEngine()
   const live = useMusicRuntime()
+  const warning = useMusicWarning()
   const { config, edit } = useMusicStore()
   const editing = useMidiState((s) => s.editing)
-  const changeMode = (editing: boolean): void =>
+  const assignments = useRef(new Map<string, AbortController>())
+  useEffect(() => {
+    const pending = assignments.current
+    return () => {
+      for (const controller of pending.values()) controller.abort()
+      pending.clear()
+      engine?.stopPreview()
+    }
+  }, [engine, editing])
+  const changeMode = (editing: boolean): void => {
+    if (!editing) engine?.stopPreview()
     useMidiState.setState({ editing, learning: undefined, conflict: undefined })
+  }
   const { boardIndex, songIndex, pageIndex, slot } = useMusicSelection()
   const [query, search] = useState('')
   const [message, say] = useState('')
@@ -121,7 +134,15 @@ export default function MusicPage(): React.JSX.Element | null {
     live.scheduled ||
     live.fading
   )
+  const padKey = page.id + ':' + slot
+  const beginAssignment = (key: string): AbortSignal => {
+    assignments.current.get(key)?.abort()
+    const next = new AbortController()
+    assignments.current.set(key, next)
+    return next.signal
+  }
   const editPad = (changes: Partial<MusicPad>): void => {
+    assignments.current.get(padKey)?.abort()
     if (!pad) return
     edit((c) => {
       c.boards[boardIndex].songs[songIndex].pages[pageIndex].pads[slot] = { ...pad, ...changes }
@@ -129,38 +150,71 @@ export default function MusicPage(): React.JSX.Element | null {
     if (changes.clipGainDb !== undefined) engine.padClipGain(pad.id, changes.clipGainDb)
     if (changes.gain !== undefined) engine.level(pad.id, changes.gain)
   }
-  const setPad = async (value: MusicPad | null): Promise<void> => {
+  const setPad = async (
+    value: MusicPad | null,
+    signal = beginAssignment(padKey)
+  ): Promise<void> => {
+    const current = (): boolean => {
+      const bank =
+        useMusicStore.getState().config.boards[boardIndex]?.songs[songIndex]?.pages[pageIndex]
+      return !signal.aborted && bank?.id === page.id && bank.pads[slot]?.id === pad?.id
+    }
+    if (!current()) return
+    if (pad && value) {
+      try {
+        await engine.validatePad(value.itemId, signal)
+      } catch (error) {
+        if (current())
+          say(
+            error instanceof Error && ['size', 'missing'].includes(error.message)
+              ? error.message
+              : 'decode'
+          )
+        return
+      }
+      if (!current()) return
+    }
     if (
       pad &&
-      [...engine.snapshot().active, ...engine.snapshot().queued].some((v) => v.id === pad.id)
+      (value ||
+        [...engine.snapshot().active, ...engine.snapshot().queued].some((v) => v.id === pad.id))
     ) {
-      if (!(await confirm({ description: tr('stopConfirm'), status: 'danger' }))) return
+      if (
+        !(await confirm({
+          description: tr(value ? 'replacePad' : 'stopConfirm'),
+          status: 'danger'
+        })) ||
+        !current()
+      )
+        return
       engine.stop(pad.id)
     }
+    say('')
     edit((c) => {
-      const target = c.boards[boardIndex]?.songs[songIndex]?.pages[pageIndex]
-      if (target?.id === page.id && target.pads[slot]?.id === pad?.id) target.pads[slot] = value
+      c.boards[boardIndex].songs[songIndex].pages[pageIndex].pads[slot] = value
     })
   }
-  const assign = (id: string, name: string): void => {
-    if (!id) {
-      setPad(null)
-      return
-    }
-    setPad({
-      id: crypto.randomUUID(),
-      itemId: id,
-      channel: selected,
-      label: name.replace(/\.[^.]+$/, '').slice(0, 100),
-      mode: 'trigger',
-      color: selected,
-      loop: false,
-      group: '',
-      clipGainDb: 0,
-      gain: 0.8
-    })
+  const assign = (id: string, name: string, signal = beginAssignment(padKey)): void => {
+    say('')
+    if (pad?.itemId === id) return
+    setPad(
+      {
+        id: crypto.randomUUID(),
+        itemId: id,
+        channel: selected,
+        label: name.replace(/\.[^.]+$/, '').slice(0, 100),
+        mode: 'trigger',
+        color: selected,
+        loop: false,
+        group: '',
+        clipGainDb: 0,
+        gain: 0.8
+      },
+      signal
+    )
   }
-  const backing = (id: string): void =>
+  const backing = (id: string): void => {
+    assignments.current.get(song.id)?.abort()
     edit((c) => {
       const target = c.boards[boardIndex]?.songs[songIndex]
       if (target?.id === song.id && target.backing !== id) {
@@ -168,8 +222,10 @@ export default function MusicPage(): React.JSX.Element | null {
         target.clipGainDb = 0
       }
     })
+  }
   const upload = async (file: File | undefined, isBacking: boolean): Promise<void> => {
     if (!file) return
+    const signal = beginAssignment(isBacking ? song.id : padKey)
     const capability = classifyFile(file)
     if (capability.kind !== 'audio') {
       say('decode')
@@ -198,11 +254,12 @@ export default function MusicPage(): React.JSX.Element | null {
       }
       if (!folder) throw new Error('missing')
       const id = await addFileItemToStore(file, folder.id, capability.mimeType)
-      if (isBacking) backing(id)
-      else assign(id, file.name)
+      if (signal.aborted) return
       say('')
+      if (isBacking) backing(id)
+      else assign(id, file.name, signal)
     } catch {
-      say('missing')
+      if (!signal.aborted) say('missing')
     }
   }
   const input = (isBacking: boolean): React.JSX.Element => (
@@ -464,6 +521,7 @@ export default function MusicPage(): React.JSX.Element | null {
               key={song.id + song.backing}
               db={song.clipGainDb}
               onChange={(db) => {
+                assignments.current.get(song.id)?.abort()
                 engine.songClipGain(song.id, song.backing, db)
                 edit((c) => {
                   const target = c.boards[boardIndex]?.songs[songIndex]
@@ -655,9 +713,9 @@ export default function MusicPage(): React.JSX.Element | null {
               )}
             </div>
           )}
-          {issue && (
+          {(issue || warning) && (
             <div role="alert" className="mp-warning">
-              {tr(issue)}
+              {warning && tr(warning)} {issue && tr(issue)}
             </div>
           )}
           <SessionGrid page={page} editing={editing} files={names} stripName={stripName} />
