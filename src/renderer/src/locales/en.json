@@ -1595,6 +1595,16 @@
     "clipReset": "Reset clip gain to 0 dB",
     "clipGain": "Clip Gain",
     "liveLevel": "Live level",
-    "scenePending": "A scene is pending. Wait for it or cancel before starting another track’s loop."
+    "scenePending": "A scene is pending. Wait for it or cancel before starting another track’s loop.",
+    "apcGrid": "APC mini 8×8 follows current page",
+    "apcLeds": "Original APC mini LED output",
+    "apcGuide": "Learned notes take priority. Red means unready, yellow ready, green playing, blinking green queued.",
+    "apcLost": "LED output lost. Select it again.",
+    "mute": "Mute",
+    "solo": "Solo",
+    "clearPeak": "Clear left and right overloads",
+    "meterOff": "Meter unavailable",
+    "next": "Next",
+    "stopping": "Stopping tracks"
   }
 }

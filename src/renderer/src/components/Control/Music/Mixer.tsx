@@ -5,41 +5,79 @@ import { useMusicRuntime, useMusicStore } from '@renderer/stores/music'
 
 import { colors } from './colors'
 function Meter({ index }: { index: number }): React.JSX.Element {
-  const ref = useRef<HTMLDivElement>(null)
-  const service = useMusicEngine()
+  const ref = useRef<HTMLButtonElement>(null)
+  const engine = useMusicEngine()
+  const { t } = useTranslation()
   const enabled = useMusicRuntime((s) => s.enabled)
   useEffect(() => {
     const el = ref.current
-    if (!el || !service || !enabled) return
-    let samples = new Float32Array(0)
-    let overUntil = 0
+    if (!el || !engine || !enabled) return
     const timer = setInterval(() => {
-      const meter = service.meter(index)
-      if (!meter) {
-        el.parentElement?.classList.remove('over')
-        el.style.height = '0'
-        return
+      const meter = engine.meter(index)
+      el.title = t('music.' + (!meter && index === 8 ? 'meterOff' : 'clearPeak'))
+      el.classList.toggle('missing', index === 8 && !meter)
+      for (let i = 0; i < 2; i++) {
+        const lane = el.children[i] as HTMLElement
+        lane.classList.toggle('over', meter?.clipped[i] ?? false)
+        const peak = meter?.level[i] ?? 0
+        lane.style.setProperty(
+          '--peak',
+          Math.min(100, Math.max(0, 100 + 40 * Math.log10(peak))) + '%'
+        )
       }
-      if (samples.length !== meter.fftSize) samples = new Float32Array(meter.fftSize)
-      meter.getFloatTimeDomainData(samples)
-      let peak = 0
-      for (const s of samples) peak = Math.max(peak, Math.abs(s))
-      el.style.height = Math.min(100, Math.max(0, 100 + 40 * Math.log10(peak))) + '%'
-      const now = performance.now()
-      if (peak >= 1) overUntil = now + 1200
-      el.parentElement?.classList.toggle('over', now < overUntil)
-    }, 80)
-    return () => {
-      clearInterval(timer)
-      el.parentElement?.classList.remove('over')
-      el.style.height = '0'
-    }
-  }, [index, service, enabled])
+    }, 65)
+    return () => clearInterval(timer)
+  }, [index, engine, enabled, t])
   return (
-    <div className="mp-meter">
-      <div ref={ref} />
-    </div>
+    <button
+      className="mp-meter"
+      aria-label={t('music.clearPeak') + ' ' + (index + 1)}
+      ref={ref}
+      onClick={() => engine?.meter(index)?.clipped.fill(false)}
+    >
+      <i />
+      <i />
+    </button>
   )
+}
+export function MixSwitches({ index, label }: { index: number; label: string }): React.JSX.Element {
+  const engine = useMusicEngine()
+  const { t } = useTranslation()
+  const { mute, solo } = useMusicRuntime()
+  return (
+    <span className="mp-switches">
+      {(['mute', 'solo'] as const).map((mode) => (
+        <button
+          key={mode}
+          aria-label={t('music.' + mode) + ' ' + label}
+          title={t('music.' + mode)}
+          aria-pressed={(mode === 'mute' ? mute : solo)?.includes(index) ?? false}
+          onClick={() => engine?.toggleMix(mode, index)}
+        >
+          {mode === 'mute' ? 'M' : 'S'}
+        </button>
+      ))}
+    </span>
+  )
+}
+export function TrackProgress({ index }: { index: number }): React.JSX.Element {
+  const ref = useRef<HTMLSpanElement>(null)
+  const engine = useMusicEngine()
+  useEffect(() => {
+    const el = ref.current
+    if (!el || !engine) return
+    const timer = setInterval(() => {
+      const v = engine.trackStatus(index)
+      el.style.setProperty('--played', v ? (100 * v.position) / v.length + '%' : '0%')
+      el.textContent = v
+        ? (v.loop
+            ? '↻ ' + Math.floor((v.position / v.length) * 100) + '%'
+            : Math.ceil(v.length - v.position) + 's') + (v.count > 1 ? ' +' + (v.count - 1) : '')
+        : ''
+    }, 100)
+    return () => clearInterval(timer)
+  }, [engine, index])
+  return <span ref={ref} className="mp-progress" />
 }
 export function Mixer({ index }: { index: number }): React.JSX.Element {
   const { t } = useTranslation()
@@ -70,6 +108,7 @@ export function Mixer({ index }: { index: number }): React.JSX.Element {
         />
         <Meter index={index} />
       </div>
+      {!main && <MixSwitches index={index} label={label} />}
       <strong style={{ background: main ? '#ffc95a' : colors[index] }}>
         {main ? t('music.main') : index + 1}
       </strong>

@@ -1595,6 +1595,16 @@
     "clipReset": "重置片段增益为 0 dB",
     "clipGain": "片段增益",
     "liveLevel": "现场音量",
-    "scenePending": "已有待切换段落。请等切换完成或取消后，再触发其他轨的循环。"
+    "scenePending": "已有待切换段落。请等切换完成或取消后，再触发其他轨的循环。",
+    "apcGrid": "APC mini 8×8 跟随当前页",
+    "apcLeds": "原版 APC mini 灯光输出",
+    "apcGuide": "手动 Note 优先。红色未就绪，黄色就绪，绿色播放，闪绿待播。",
+    "apcLost": "灯光输出中断，请重新选择。",
+    "mute": "静音",
+    "solo": "独奏",
+    "clearPeak": "清除左右声道过载警示",
+    "meterOff": "无法读取峰值",
+    "next": "待播",
+    "stopping": "待停音轨"
   }
 }

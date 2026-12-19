@@ -6,6 +6,7 @@ import {
   aligned,
   SectionSwitch
 } from './transport'
+import { StereoMeters, type Peaks } from './peaks'
 import { clipAmplitude } from './clip-gain'
 import { loadAudio, inspectAudio, type AssetStamp, type SourceKind } from './assets'
 export type Pad = {
@@ -31,10 +32,16 @@ type Mix = {
   ctx: AudioContext
   master: GainNode
   strips: Map<number, GainNode>
-  meters: Map<number, AnalyserNode>
+  meters: StereoMeters
 }
 export type MusicSnapshot = {
   transport: Transport
+  mute?: number[]
+  solo?: number[]
+  scene?: string
+  nextScene?: string
+  boundary?: string
+  stopping?: number[]
   scheduled: boolean
   queued: Pad[]
   enabled: boolean
@@ -78,11 +85,15 @@ function metadata(audio: HTMLAudioElement, signal: AbortSignal): Promise<void> {
 export class MusicEngine {
   private transport = { ...defaultTransport }
   private origin?: number
+  private scene?: string
+  private mute = new Set<number>()
+  private solo = new Set<number>()
   private switcher = new SectionSwitch(
     () => this.mix?.ctx.currentTime ?? 0,
-    (old, next) => {
+    (old, next, name) => {
       for (const v of old) if (this.active.get(v.pad.id) === v) this.finish(v, 0)
       for (const v of next) this.active.set(v.pad.id, v)
+      if (name) this.scene = this.active.size ? name : undefined
       if (this.error === 'scenePending') this.error = undefined
       this.publish()
     }
@@ -143,9 +154,17 @@ export class MusicEngine {
     const audio = this.song?.audio
     return {
       transport: this.transport,
+      mute: [...this.mute],
+      solo: [...this.solo],
+      scene: this.active.size ? this.scene : undefined,
+      nextScene: this.switcher.target?.name,
+      boundary: this.switcher.target && this.beatAt(this.switcher.target.at),
+      stopping: this.switcher.target?.old
+        .filter((old) => !this.switcher.pending.some((v) => v.pad.channel === old.pad.channel))
+        .map((v) => v.pad.channel ?? 0),
       scheduled: this.switcher.scheduled,
       queued: this.switcher.pending.map((v) => v.pad),
-      enabled: this.mix?.ctx.state === 'running',
+      enabled: !this.enabling && this.mix?.ctx.state === 'running',
       ready: [
         ...[...this.buffers.keys()].map((id) => keyFor(id, 'pad')),
         ...[...this.songs.keys()].map((id) => keyFor(id, 'song'))
@@ -164,6 +183,26 @@ export class MusicEngine {
         ? Math.max(0, Math.ceil(this.fadeEnd - (this.mix?.ctx.currentTime ?? 0)))
         : undefined,
       fading: !!this.fadeTimer
+    }
+  }
+  private beatAt(time: number): string {
+    const beat = Math.floor(((time - (this.origin ?? time)) * this.transport.bpm) / 60 + 1e-6)
+    return 1 + Math.floor(beat / 4) + '.' + (1 + (beat % 4))
+  }
+  trackStatus(
+    channel: number
+  ): { position: number; length: number; loop: boolean; count: number } | undefined {
+    this.switcher.settle()
+    const voices = [...this.active.values()].filter((v) => (v.pad.channel ?? 0) === channel)
+    const voice = voices.at(-1)
+    if (!voice || !this.mix) return
+    const { length, started, offset, pad } = voice
+    const elapsed = Math.max(0, this.mix.ctx.currentTime - started + offset)
+    return {
+      position: pad.loop ? elapsed % length : Math.min(length, elapsed),
+      length,
+      loop: pad.loop,
+      count: voices.length
     }
   }
   private publish = (): void => {
@@ -212,7 +251,11 @@ export class MusicEngine {
         const master = ctx.createGain()
         master.gain.value = this.volume
         master.connect(ctx.destination)
-        this.mix = { ctx, master, strips: new Map(), meters: new Map() }
+        const meters = new StereoMeters(ctx)
+        this.mix = { ctx, master, strips: new Map(), meters }
+        await meters.ready
+        if (this.mix?.ctx !== ctx) return
+        meters.attach(8, master)
         ctx.onstatechange = () => {
           if (ctx.state !== 'running') this.panic()
           else this.publish()
@@ -234,11 +277,14 @@ export class MusicEngine {
   shutdown(): void {
     this.transport = { ...defaultTransport }
     this.panic()
+    this.mute.clear()
+    this.solo.clear()
     for (const song of this.songs.values()) song.release()
     this.songs.clear()
     this.buffers.clear()
     this.stamps.clear()
     if (this.mix) {
+      this.mix.meters.close()
       this.mix.ctx.onstatechange = null
       void this.mix.ctx.close().catch(() => undefined)
       this.mix = undefined
@@ -393,32 +439,33 @@ export class MusicEngine {
     this.publish()
   }
   private levels: number[] = Array(8).fill(1)
+  isAudible(index: number): boolean {
+    return !this.mute.has(index) && (!this.solo.size || this.solo.has(index))
+  }
+  toggleMix(mode: 'mute' | 'solo', index: number): void {
+    const set = this[mode]
+    if (!set.delete(index)) set.add(index)
+    this.channels(this.levels)
+    this.backing(this.backingVolume)
+    this.publish()
+  }
   channels(values: number[]): void {
     this.levels = values
-    for (const [index, node] of this.mix?.strips ?? []) node.gain.value = values[index]
+    for (const [index, node] of this.mix?.strips ?? [])
+      node.gain.value = this.isAudible(index) ? values[index] : 0
   }
   private strip(mix: Mix, channel: number): GainNode {
     const existing = mix.strips.get(channel)
     if (existing) return existing
     const gain = mix.ctx.createGain()
-    gain.gain.value = this.levels[channel]
+    gain.gain.value = this.isAudible(channel) ? this.levels[channel] : 0
+    mix.meters.attach(channel, gain)
     gain.connect(mix.master)
     mix.strips.set(channel, gain)
     return gain
   }
-  meter(index: number): AnalyserNode | undefined {
-    const mix = this.mix
-    if (!mix) return
-    const source = index === 8 ? mix.master : mix.strips.get(index)
-    if (!source) return
-    if (!mix.meters.has(index)) {
-      const meter = mix.ctx.createAnalyser()
-      // Cover overlapping 80 ms meter reads at the current output rate.
-      meter.fftSize = Math.min(32768, 2 ** Math.ceil(Math.log2(mix.ctx.sampleRate * 0.1)))
-      source.connect(meter)
-      mix.meters.set(index, meter)
-    }
-    return mix.meters.get(index)
+  meter(index: number): Peaks | undefined {
+    return this.mix?.meters.read(index)
   }
   samples(itemId: string): Float32Array | undefined {
     return this.buffers.get(itemId)?.getChannelData(0)
@@ -430,7 +477,7 @@ export class MusicEngine {
   backing(value: number): void {
     this.backingVolume = value
     if (this.song && !this.song.audio.paused && this.starting !== this.song)
-      this.song.gain.gain.value = value
+      this.song.gain.gain.value = this.isAudible(8) ? value : 0
   }
   songClipGain(owner: string, itemId: string, db: number): void {
     const target = this.starting?.id === itemId ? this.starting : this.song
@@ -510,7 +557,7 @@ export class MusicEngine {
       this.owner = owner
       this.nextOwner = undefined
       this.song = next
-      next.gain.gain.value = this.backingVolume
+      next.gain.gain.value = this.isAudible(8) ? this.backingVolume : 0
     } catch {
       if (version === this.playVersion) {
         this.cancelStart()
@@ -547,6 +594,7 @@ export class MusicEngine {
     const next = { ...this.transport, ...settings }
     if (!Number.isFinite(next.bpm) || next.bpm < 40 || next.bpm > 240) return
     this.transport = next
+    this.scene = undefined
     this.origin = undefined
     this.error = undefined
     this.publish()
@@ -557,7 +605,12 @@ export class MusicEngine {
     if (!this.active.size) this.origin = undefined
     this.publish()
   }
-  launch(pads: Pad[], single = false, empty: ('default' | 'keep' | 'stop')[] = []): void {
+  launch(
+    pads: Pad[],
+    single = false,
+    empty: ('default' | 'keep' | 'stop')[] = [],
+    name?: string
+  ): void {
     this.switcher.settle()
     const mix = this.mix
     const { sections, bpm, quantum, keep } = this.transport
@@ -607,7 +660,7 @@ export class MusicEngine {
     }
     const next = pads.map((p) => this.makeVoice(mix, p, this.buffers.get(p.itemId)!, 'scene'))
     try {
-      this.switcher.queue(at, old, next, columns)
+      this.switcher.queue(at, old, next, columns, name)
       this.origin ??= at
       this.error = undefined
       this.publish()
@@ -626,7 +679,16 @@ export class MusicEngine {
     trim.connect(gain)
     gain.connect(this.strip(mix, pad.channel ?? 0))
     gain.gain.value = pad.gain
-    const v = { pad, gain, trim, node, held: new Set([token]) }
+    const v = {
+      pad,
+      gain,
+      trim,
+      node,
+      started: mix.ctx.currentTime,
+      offset: 0,
+      length: buffer.length / buffer.sampleRate,
+      held: new Set([token])
+    }
     node.onended = () => {
       this.switcher.settle()
       this.drop(v)
@@ -723,6 +785,7 @@ export class MusicEngine {
   }
   private drop(v: Voice): void {
     if (this.active.get(v.pad.id) === v) this.active.delete(v.pad.id)
+    if (!this.active.size) this.scene = undefined
     this.tails.delete(v)
     v.node.onended = null
     v.node.disconnect()
@@ -781,6 +844,7 @@ export class MusicEngine {
   }
   panic(): void {
     this.cancel()
+    this.scene = undefined
     clearTimeout(this.fadeTimer)
     this.fadeTimer = undefined
     this.stopSong()

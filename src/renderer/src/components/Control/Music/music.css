@@ -297,7 +297,7 @@
   display: grid;
   gap: 2px;
   grid-template-columns: repeat(8, minmax(0, 1fr)) minmax(82px, 1.08fr);
-  grid-template-rows: 26px repeat(8, minmax(26px, 1fr)) 23px clamp(105px, 19vh, 218px);
+  grid-template-rows: 26px repeat(8, minmax(26px, 1fr)) 23px clamp(136px, 20vh, 218px);
   background: var(--edge);
   overflow: auto;
 }
@@ -431,27 +431,58 @@
   border: 1px solid #151515;
   border-radius: 2px;
 }
-.mp-meter {
-  width: 12px;
+.music-workbench button.mp-meter {
+  display: flex;
+  gap: 1px;
+  align-items: stretch;
+  padding: 0;
+  width: 15px;
   background: #161a19;
-  position: relative;
 }
-.mp-meter div {
-  position: absolute;
-  bottom: 0;
-  width: 100%;
-  background: linear-gradient(0deg, #48c267, #bdff7b);
+.mp-meter i {
+  flex: 1;
+  background: linear-gradient(#bcf178, #43cd73) bottom / 100% var(--peak, 0%) no-repeat;
+  border-top: 4px solid #343a39;
 }
-.mp-meter:after {
-  position: absolute;
-  content: '';
-  inset: 0;
-  background:
-    linear-gradient(90deg, transparent 44%, #161a19 44% 56%, transparent 56%),
-    repeating-linear-gradient(0deg, #161a19a6 0 1px, transparent 1px 5px);
+.mp-meter i.over {
+  border-color: #ff5147;
 }
-.mp-meter.over div {
-  background: #ff887a;
+.mp-meter.missing {
+  outline: 1px dashed #e2ac55;
+}
+.mp-switches {
+  display: flex;
+  gap: 3px;
+}
+.music-workbench .mp-switches button {
+  padding: 1px 6px;
+  min-height: 20px;
+  font-weight: 650;
+}
+.mp-switches button[aria-pressed='true'] {
+  background: #ffc35e;
+  color: #181818;
+}
+.mp-switches button:last-child[aria-pressed='true'] {
+  background: #80c8ff;
+}
+.mp-scene-info {
+  display: flex;
+  gap: 16px;
+  background: var(--field);
+  padding: 4px 8px;
+  margin-bottom: 4px;
+}
+.mp-scene-info span,
+.mp-pending-stop {
+  color: var(--amber);
+}
+.mp-progress {
+  flex: 1;
+  height: 20px;
+  font-size: 10px;
+  white-space: nowrap;
+  background: linear-gradient(#72d289, #72d289) bottom left / var(--played, 0%) 2px no-repeat;
 }
 .mp-bottom {
   grid-template-columns: clamp(194px, 17vw, 262px) 215px minmax(0, 1fr);
@@ -561,9 +592,6 @@
 }
 .mp-midi .mp-line small {
   flex: 1;
-}
-.mp-meter.over {
-  box-shadow: inset 0 4px #ff776a;
 }
 .mp-trim {
   display: flex;

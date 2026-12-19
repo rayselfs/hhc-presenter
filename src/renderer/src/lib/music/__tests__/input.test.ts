@@ -1,10 +1,18 @@
 import { expect, it, vi, afterEach } from 'vitest'
-import { MidiInput } from '../midi-input'
+import { MidiInput, useApcGrid } from '../midi-input'
 import { MusicEngine } from '../engine'
-import { initialMusic, useMidiState, useMusicStore, useMusicRuntime } from '../../../stores/music'
+import {
+  initialMusic,
+  newBank,
+  useMusicSelection,
+  useMidiState,
+  useMusicStore,
+  useMusicRuntime
+} from '../../../stores/music'
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  useMusicSelection.setState(useMusicSelection.getInitialState(), true)
   useMidiState.setState(useMidiState.getInitialState(), true)
   useMusicRuntime.setState(useMusicRuntime.getInitialState(), true)
   useMusicStore.setState({ config: initialMusic() })
@@ -168,4 +176,116 @@ it('routes nine APC mini CCs independently and preserves note and other port bin
   send(55, 25)
   expect(config().channels[7]).toBe(25 / 127)
   midi.dispose()
+})
+
+it('maps APC mini notes on the current page, preserving manual notes and gate releases', async () => {
+  const engine = new MusicEngine(vi.fn())
+  vi.spyOn(engine, 'snapshot').mockReturnValue({ ...engine.snapshot(), enabled: true })
+  const press = vi.spyOn(engine, 'press').mockImplementation(() => {})
+  const release = vi.spyOn(engine, 'release')
+  const input = {
+    id: 'in',
+    state: 'connected',
+    onmidimessage: null as null | ((e: unknown) => void),
+    close: vi.fn(async () => {})
+  }
+  const [apc, other, mk2] = ['APC MINI MIDI 1', 'Synth', 'APC mini mk2'].map((name) => ({
+    id: name,
+    name,
+    state: 'connected',
+    send: vi.fn(),
+    close: vi.fn(async () => {})
+  }))
+  const access = {
+    inputs: new Map([[input.id, input]]),
+    outputs: new Map([other, apc, mk2].map((o) => [o.id, o])),
+    onstatechange: null as null | (() => void)
+  }
+  vi.stubGlobal('navigator', { requestMIDIAccess: async () => access })
+  const midi = new MidiInput(engine)
+  await midi.connect()
+  midi.select(input.id)
+  const send = (note: number, status = 144): void =>
+    input.onmidimessage?.({ target: input, data: new Uint8Array([status, note, 127]) })
+  const pad = {
+    id: 'A',
+    itemId: 'A',
+    label: 'A',
+    gain: 1,
+    clipGainDb: 0,
+    color: 0,
+    channel: 0,
+    mode: 'gate' as const,
+    loop: false,
+    group: ''
+  }
+  useMusicStore.getState().edit((c) => {
+    const pages = c.boards[0].songs[0].pages
+    pages[0].pads = pages[0].pads.map((_, i) => ({ ...pad, id: String(i) }))
+    pages.push(newBank())
+    pages[1].pads[0] = pad
+  })
+  send(56)
+  expect(press).not.toHaveBeenCalled()
+  useMidiState.setState({ editing: true })
+  midi.setGrid(true)
+  send(56)
+  expect(press).not.toHaveBeenCalled()
+  expect(apc.send).not.toHaveBeenCalled()
+  midi.selectOutput(other.id)
+  midi.selectOutput(mk2.id)
+  expect(useApcGrid.getState().outputs).toEqual([{ id: apc.id, name: apc.name }])
+  midi.selectOutput(apc.id)
+  expect(apc.send).toHaveBeenCalledTimes(64)
+  expect(apc.send).toHaveBeenCalledWith([144, 56, 3])
+  useMidiState.setState({ editing: false })
+  send(56, 145)
+  send(64)
+  expect(press).not.toHaveBeenCalled()
+  for (let i = 0; i < 64; i++) {
+    const note = (7 - Math.floor(i / 8)) * 8 + (i % 8)
+    send(note)
+    expect(press.mock.lastCall?.[0].id).toBe(String(i))
+    if (i !== 0) send(note, 128)
+  }
+  const token = press.mock.calls[0][1]
+  useMusicSelection.setState({ pageIndex: 1 })
+  send(56, 128)
+  expect(release).toHaveBeenLastCalledWith(token)
+  send(56)
+  expect(press.mock.lastCall?.[0].id).toBe('A')
+  expect(apc.send).toHaveBeenCalledWith([144, 0, 0])
+  useMusicRuntime.setState({ ready: ['pad:A'], enabled: true })
+  expect(apc.send).toHaveBeenLastCalledWith([144, 56, 5])
+  useMusicRuntime.setState({ queued: [pad] })
+  expect(apc.send).toHaveBeenLastCalledWith([144, 56, 2])
+  useMusicRuntime.setState({ queued: [], active: [pad] })
+  expect(apc.send).toHaveBeenLastCalledWith([144, 56, 1])
+  apc.send.mockClear()
+  useMusicRuntime.setState({ elapsed: 1 })
+  expect(apc.send).not.toHaveBeenCalled()
+  useMidiState.setState({ editing: true, learning: { type: 'note', target: '0' } })
+  send(56)
+  useMidiState.setState({ editing: false })
+  send(56)
+  expect(press.mock.lastCall?.[0].id).toBe('0')
+  expect(apc.send).toHaveBeenLastCalledWith([144, 56, 5])
+  access.outputs.delete(apc.id)
+  access.onstatechange?.()
+  expect(useApcGrid.getState().output).toBe('')
+  access.outputs.set(apc.id, apc)
+  access.onstatechange?.()
+  expect(useApcGrid.getState().output).toBe('')
+  useMidiState.setState({ editing: true })
+  apc.send.mockImplementationOnce(() => {
+    throw new Error('port closed')
+  })
+  midi.selectOutput(apc.id)
+  expect(useApcGrid.getState()).toMatchObject({ lost: true, output: '' })
+  midi.selectOutput(apc.id)
+  midi.dispose()
+  expect(apc.send).toHaveBeenLastCalledWith([144, 56, 0])
+  expect(useApcGrid.getState()).toMatchObject({ enabled: false, output: '' })
+  expect(other.send).not.toHaveBeenCalled()
+  expect(mk2.send).not.toHaveBeenCalled()
 })

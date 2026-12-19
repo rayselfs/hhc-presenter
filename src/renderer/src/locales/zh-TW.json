@@ -1595,6 +1595,16 @@
     "clipReset": "重設片段增益為 0 dB",
     "clipGain": "片段增益",
     "liveLevel": "現場音量",
-    "scenePending": "已有待切換段落。請等切換完成或取消後，再觸發其他軌的循環。"
+    "scenePending": "已有待切換段落。請等切換完成或取消後，再觸發其他軌的循環。",
+    "apcGrid": "APC mini 8×8 跟隨當前頁",
+    "apcLeds": "原版 APC mini 燈號輸出",
+    "apcGuide": "手動 Note 優先。紅色未就緒，黃色就緒，綠色播放，閃綠待播。",
+    "apcLost": "燈號輸出中斷，請重新選取。",
+    "mute": "靜音",
+    "solo": "獨奏",
+    "clearPeak": "清除左右聲道過載警示",
+    "meterOff": "無法讀取峰值",
+    "next": "待播",
+    "stopping": "待停音軌"
   }
 }

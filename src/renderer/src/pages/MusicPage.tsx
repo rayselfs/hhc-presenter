@@ -44,7 +44,7 @@ import MidiPanel from '../components/Control/Music/MidiPanel'
 import SessionGrid from '../components/Control/Music/SessionGrid'
 import { colors } from '../components/Control/Music/colors'
 import { ClipGain } from '../components/Control/Music/ClipGain'
-import { Wave } from '../components/Control/Music/Mixer'
+import { Wave, MixSwitches } from '../components/Control/Music/Mixer'
 import '../components/Control/Music/music.css'
 
 const clock = (s: number): string =>
@@ -465,7 +465,7 @@ export default function MusicPage(): React.JSX.Element | null {
           )}
           <div className="mp-line">
             <Volume2 size={15} />
-            {editing && <small>{tr('liveLevel')}</small>}
+            <MixSwitches index={8} label={tr('backing')} />
             <input
               type="range"
               min={0}
@@ -575,6 +575,21 @@ export default function MusicPage(): React.JSX.Element | null {
               </button>
             )}
           </div>
+          {live.transport.sections && (live.scene || live.scheduled) && (
+            <div className="mp-scene-info" role="status">
+              {live.scene && <b>▶ {live.scene}</b>}
+              {live.scheduled && (
+                <span>
+                  ◷ {tr('next')} {live.nextScene || live.queued[0]?.label} · {live.boundary}
+                </span>
+              )}
+              {!!live.stopping?.length && (
+                <span>
+                  {tr('stopping')} {live.stopping.map((i) => i + 1).join(', ')}
+                </span>
+              )}
+            </div>
+          )}
           {issue && (
             <div role="alert" className="mp-warning">
               {tr(issue)}

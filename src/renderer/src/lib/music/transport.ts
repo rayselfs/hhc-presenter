@@ -6,6 +6,9 @@ export type Clip = {
   gain: GainNode
   trim: GainNode
   held: Set<string>
+  started: number
+  offset: number
+  length: number
 }
 export interface Transport {
   sections: boolean
@@ -34,6 +37,7 @@ export function aligned(buffer: Pick<AudioBuffer, 'length' | 'sampleRate'>, bpm:
 }
 interface Change {
   at: number
+  name?: string
   columns: ReadonlySet<number>
   old: Clip[]
   next: Clip[]
@@ -43,8 +47,11 @@ export class SectionSwitch {
   private timer?: ReturnType<typeof setTimeout>
   constructor(
     private clock: () => number,
-    private activate: (old: Clip[], next: Clip[]) => void
+    private activate: (old: Clip[], next: Clip[], name?: string) => void
   ) {}
+  get target(): Readonly<Change> | undefined {
+    return this.change
+  }
   get scheduled(): boolean {
     return !!this.change
   }
@@ -62,13 +69,20 @@ export class SectionSwitch {
   reserves(channel: number): boolean {
     return this.change?.columns.has(channel) ?? false
   }
-  queue(at: number, old: Clip[], next: Clip[], columns: ReadonlySet<number> = new Set()): void {
+  queue(
+    at: number,
+    old: Clip[],
+    next: Clip[],
+    columns: ReadonlySet<number> = new Set(),
+    name?: string
+  ): void {
     if (this.change) throw new Error('pending')
-    this.change = { at, old, next, columns }
+    this.change = { at, old, next, columns, name }
     try {
       if (this.clock() + 0.01 >= at) throw new Error('late')
       for (const clip of next) {
         clip.gain.gain.value = 0
+        clip.started = at
         clip.node.start(at)
       }
       if (this.clock() + 0.01 >= at) throw new Error('late')
@@ -94,10 +108,11 @@ export class SectionSwitch {
   }
   settle(): void {
     if (!this.change || this.clock() < this.change.at) return
-    const { old, next } = this.change
+    const { old, next, name } = this.change
     clearTimeout(this.timer)
     this.change = undefined
-    this.activate(old, next)
+    if (name) this.activate(old, next, name)
+    else this.activate(old, next)
   }
   cancel(): void {
     this.settle()

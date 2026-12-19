@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useConfirm } from '@renderer/contexts/ConfirmDialogContext'
 import { apcMiniBindings, trackTargets } from '@renderer/lib/music/midi'
+import { useApcGrid } from '@renderer/lib/music/midi-input'
 import { useMidiInput } from '@renderer/contexts/MusicEngineContext'
 import { useMidiState, useMusicStore, type MusicPad } from '@renderer/stores/music'
 
@@ -18,6 +19,7 @@ export default function MidiPanel({
   const confirm = useConfirm()
   const [open, show] = useState(false)
   const state = useMidiState()
+  const grid = useApcGrid()
   const { config } = useMusicStore()
   const { device, conflict, learning } = state
   const mappings = config.bindings.filter((b) => b.device === device)
@@ -108,6 +110,39 @@ export default function MidiPanel({
           {device && (
             <>
               <small>{t('music.midiHelp')}</small>
+              {(editing || grid.enabled) && (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={grid.enabled}
+                    disabled={!editing}
+                    onChange={(e) => midi.setGrid(e.target.checked)}
+                  />
+                  {t('music.apcGrid')}
+                </label>
+              )}
+              {grid.enabled && (
+                <>
+                  <div className="mp-line">
+                    <small>{t('music.apcLeds')}</small>
+                    <select
+                      aria-label={t('music.apcLeds')}
+                      value={grid.output}
+                      disabled={!editing}
+                      onChange={(e) => midi.selectOutput(e.target.value)}
+                    >
+                      <option value="">{t('music.none')}</option>
+                      {grid.outputs.map((o) => (
+                        <option key={o.id} value={o.id}>
+                          {o.name} · {o.id}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <small>{t('music.apcGuide')}</small>
+                  {grid.lost && <div role="status">{t('music.apcLost')}</div>}
+                </>
+              )}
               {editing &&
                 (conflict ? (
                   <div className="mp-line">

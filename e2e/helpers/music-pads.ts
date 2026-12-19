@@ -111,6 +111,19 @@ export async function verifyMusic(page: Page, withMidi = false): Promise<void> {
   await expect.poll(levels).toEqual([true, false])
   await page.getByTestId('pad-0').click()
   await expect.poll(levels).toEqual([true, true])
+  await expect
+    .poll(() =>
+      page
+        .locator('.mp-meter')
+        .last()
+        .locator('i')
+        .evaluateAll(
+          (nodes) =>
+            nodes.filter((n) => parseFloat((n as HTMLElement).style.getPropertyValue('--peak')) > 0)
+              .length
+        )
+    )
+    .toBe(2)
   // Wait for a full, stable FFT window before comparing levels in dB.
   let reference = await spectrum()
   await expect
@@ -147,6 +160,15 @@ export async function verifyMusic(page: Page, withMidi = false): Promise<void> {
       await sendCC(page, cc, 110)
       await expect.poll(levels).toEqual([true, true])
     }
+    const strip = page.locator('.mp-strip').first()
+    const switches = strip.locator('.mp-switches button')
+    await switches.first().click()
+    await expect.poll(levels).toEqual([true, false])
+    await switches.first().click()
+    await switches.last().click()
+    await expect.poll(levels).toEqual([false, true])
+    await switches.last().click()
+    await expect.poll(levels).toEqual([true, true])
     const faderDelta = 20 * Math.log10(110 / 127 / 0.8)
     await checkDb(-6 + faderDelta, 3 + faderDelta)
     await expect(page.locator('.mp-strip input[type="range"]').last()).toHaveValue('0.7')

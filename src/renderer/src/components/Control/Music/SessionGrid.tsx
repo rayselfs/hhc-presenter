@@ -1,4 +1,4 @@
-import { AudioLines, Square, Play } from 'lucide-react'
+import { Square, Play } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useMusicEngine } from '@renderer/contexts/MusicEngineContext'
 import {
@@ -9,7 +9,7 @@ import {
   type MusicPad
 } from '@renderer/stores/music'
 import { colors } from './colors'
-import { Mixer } from './Mixer'
+import { Mixer, TrackProgress } from './Mixer'
 import PadButton from './PadButton'
 
 const tracks = Array.from({ length: 8 }, (_, i) => i)
@@ -88,7 +88,8 @@ export default function SessionGrid({
                   engine.launch(
                     page.pads.slice(row * 8, row * 8 + 8).filter((p): p is MusicPad => !!p),
                     false,
-                    page.empty.slice(row * 8, row * 8 + 8)
+                    page.empty.slice(row * 8, row * 8 + 8),
+                    page.rows[row] || tr('sceneName') + ' ' + (row + 1)
                   )
                 } else select(row * 8 + selected)
               }}
@@ -112,7 +113,11 @@ export default function SessionGrid({
           onClick={() => engine.stopChannel(i)}
         >
           <Square size={9} fill="currentColor" />
-          {live.active.some((v) => v.channel === i) && <AudioLines size={13} />}
+          {live.stopping?.includes(i) ? (
+            <span className="mp-pending-stop">◷ ■</span>
+          ) : (
+            <TrackProgress index={i} />
+          )}
         </button>
       ))}
       <button className="mp-trackstop" onClick={() => engine.stopChannel()}>
