@@ -13,6 +13,8 @@ function clip(id: string): Clip {
   return {
     pad: { id, gain: 1, clipGainDb: 0 },
     trim: { disconnect: vi.fn() },
+    fader: { disconnect: vi.fn() },
+    attack: { disconnect: vi.fn() },
     base: 0,
     offset: 0,
     length: 2,
@@ -85,4 +87,23 @@ it('leaves exactly one cancellable timer when a follow action queues the next sc
   } finally {
     vi.useRealTimers()
   }
+})
+
+it('keeps the previous switch armed if its boundary passes while staging a replacement', () => {
+  let now = 0
+  const activate = vi.fn()
+  const change = new SectionSwitch(() => now, activate)
+  const a = clip('a'),
+    b = clip('b'),
+    c = clip('c')
+  change.queue(1, [a], [b])
+  vi.mocked(c.node.start).mockImplementation(() => {
+    now = 1.1
+  })
+  expect(() => change.queue(2, [a], [c])).toThrow('late')
+  expect(c.node.stop).toHaveBeenCalledOnce()
+  expect(a.gain.gain.cancelScheduledValues).not.toHaveBeenCalled()
+  expect(b.node.stop).not.toHaveBeenCalled()
+  change.settle()
+  expect(activate).toHaveBeenCalledWith([a], [b])
 })

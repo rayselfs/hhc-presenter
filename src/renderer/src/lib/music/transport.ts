@@ -1,8 +1,13 @@
 import type { Pad } from './engine'
 
+export const crossfadeSeconds = 0.25
+
 export type Clip = {
+  fadeEnd?: number
   pad: Pad
   node: AudioBufferSourceNode
+  fader: GainNode
+  attack: GainNode
   gain: GainNode
   trim: GainNode
   held: Set<string>
@@ -11,6 +16,11 @@ export type Clip = {
   offset: number
   length: number
 }
+export function fadeIn(clip: Clip, at: number): void {
+  clip.attack.gain.setValueAtTime(0, at)
+  clip.attack.gain.linearRampToValueAtTime(1, at + crossfadeSeconds)
+}
+
 // Region positions are stored in seconds, independently of the decoded sample rate.
 export function region(pad: Pad, buffer: AudioBuffer): { start: number; length: number } {
   const duration = buffer.length / buffer.sampleRate
@@ -65,6 +75,7 @@ interface Change {
   at: number
   name?: string
   follow?: (at: number) => void
+  protectedIds?: ReadonlySet<string>
   columns: ReadonlySet<number>
   old: Clip[]
   next: Clip[]
@@ -85,14 +96,6 @@ export class SectionSwitch {
   get pending(): Clip[] {
     return this.change?.next ?? []
   }
-  level(id: string, value: number): void {
-    if (!this.change) return
-    for (const clip of this.change.next) {
-      if (clip.pad.id !== id) continue
-      clip.gain.gain.setValueAtTime(value, this.change.at)
-      clip.pad = { ...clip.pad, gain: value }
-    }
-  }
   reserves(channel: number): boolean {
     return this.change?.columns.has(channel) ?? false
   }
@@ -102,27 +105,39 @@ export class SectionSwitch {
     next: Clip[],
     columns: ReadonlySet<number> = new Set(),
     name?: string,
-    follow?: (at: number) => void
+    follow?: (at: number) => void,
+    protectedIds?: ReadonlySet<string>
   ): void {
-    if (this.change) throw new Error('pending')
-    const pending = { at, old, next, columns, name, follow }
-    this.change = pending
+    const pending = { at, old, next, columns, name, follow, protectedIds }
+    // Keep the previous switch armed until every new source has started muted.
+    const deadline = Math.min(at, this.change?.at ?? Infinity)
     try {
-      if (this.clock() + 0.01 >= at) throw new Error('late')
+      if (this.clock() + 0.01 >= deadline) throw new Error('late')
       for (const clip of next) {
         clip.gain.gain.value = 0
         begin(clip, at)
       }
-      if (this.clock() + 0.01 >= at) throw new Error('late')
-      for (const clip of next) clip.gain.gain.setValueAtTime(clip.pad.gain, at)
-      // Silence on the audio clock. Only dispose the outgoing nodes after the boundary.
-      for (const clip of old) clip.gain.gain.setValueAtTime(0, at)
-      this.settle()
-      if (this.change === pending) this.schedule()
+      if (this.clock() + 0.01 >= deadline) throw new Error('late')
     } catch (error) {
-      this.rollback()
+      this.discard(next)
       throw error
     }
+    this.rollback()
+    this.change = pending
+    // Attack automation must survive cancellation of a later exit on the same voice.
+    for (const clip of next) {
+      clip.gain.gain.setValueAtTime(1, at)
+      if (clip.pad.group && old.some((v) => v.pad.group === clip.pad.group)) fadeIn(clip, at)
+    }
+    for (const clip of old) {
+      if (clip.pad.group && next.some((v) => v.pad.group === clip.pad.group)) {
+        clip.fadeEnd = at + crossfadeSeconds
+        clip.gain.gain.setValueAtTime(1, at)
+        clip.gain.gain.linearRampToValueAtTime(0, clip.fadeEnd)
+      } else clip.gain.gain.setValueAtTime(0, at)
+    }
+    this.settle()
+    if (this.change === pending) this.schedule()
   }
   private schedule(): void {
     const pending = this.change
@@ -153,11 +168,19 @@ export class SectionSwitch {
     const { old, next, at } = this.change
     this.change = undefined
     clearTimeout(this.timer)
-    for (const clip of old) clip.gain.gain.cancelScheduledValues(at)
+    for (const clip of old) {
+      clip.fadeEnd = undefined
+      clip.gain.gain.cancelScheduledValues(at)
+    }
+    this.discard(next)
+  }
+  private discard(next: Clip[]): void {
     for (const clip of next) {
       clip.node.onended = null
       clip.node.disconnect()
       clip.trim.disconnect()
+      clip.fader.disconnect()
+      clip.attack.disconnect()
       clip.gain.disconnect()
       try {
         clip.node.stop()
