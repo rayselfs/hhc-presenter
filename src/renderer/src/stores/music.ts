@@ -19,7 +19,13 @@ const pad = z.object({
   channel: z.int().check(z.gte(0), z.lte(7)),
   color: z.int().check(z.gte(0), z.lte(7))
 })
-const bank = z.object({ id, name, pads: z.array(z.nullable(pad)).check(z.length(64)) })
+const bank = z.object({
+  id,
+  name,
+  rows: z.array(name).check(z.length(8)),
+  empty: z.array(z.enum(['default', 'keep', 'stop'])).check(z.length(64)),
+  pads: z.array(z.nullable(pad)).check(z.length(64))
+})
 const song = z.object({ id, name, backing: z.string(), pages: z.array(bank).check(z.minLength(1)) })
 const board = z.object({ id, name, songs: z.array(song).check(z.minLength(1)) })
 const binding = z.object({
@@ -48,6 +54,8 @@ export type MusicBoard = z.infer<typeof board>
 export const newBank = (): MusicPageData => ({
   id: crypto.randomUUID(),
   name: '',
+  rows: Array(8).fill(''),
+  empty: Array(64).fill('default'),
   pads: Array(64).fill(null)
 })
 export const newSong = (): MusicSong => ({
@@ -106,6 +114,7 @@ export const useMusicStore = create<MusicStore>()(
 
 export const useMusicRuntime = create<MusicSnapshot>(() => ({
   transport: defaultTransport,
+  scheduled: false,
   queued: [],
   enabled: false,
   ready: [],
@@ -135,4 +144,11 @@ export const useMidiState = create<MidiState>(() => ({
   device: '',
   status: '',
   editing: false
+}))
+
+export const useMusicSelection = create(() => ({
+  boardIndex: 0,
+  songIndex: 0,
+  pageIndex: 0,
+  slot: 0
 }))

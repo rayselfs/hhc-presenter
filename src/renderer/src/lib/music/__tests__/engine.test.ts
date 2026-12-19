@@ -282,6 +282,17 @@ it('keeps staged and current gain in sync, stops a pending track and never leave
   expect(engine.snapshot().active[0].gain).toBe(0.3)
   engine.cancelRow()
   expect(engine.snapshot().active[0].gain).toBe(0.3)
+  engine.press({ ...a, loop: false, mode: 'trigger' }, 'preview')
+  expect(engine.snapshot().active[0].loop).toBe(true)
+  engine.launch([], false, ['keep', 'stop'])
+  expect(engine.snapshot().scheduled).toBe(true)
+  engine.cancelRow()
+  expect(engine.snapshot().scheduled).toBe(false)
+  expect(engine.snapshot().active).toHaveLength(1)
+  engine.launch([], false, ['keep', 'stop'])
+  ctx.currentTime += 2.01
+  engine.cancelRow()
+  expect(engine.snapshot().active).toHaveLength(0)
   engine.launch([b, { ...a, itemId: 'missing' }])
   expect(engine.snapshot().queued).toHaveLength(0)
   for (let i = 0; i < 100; i++) {

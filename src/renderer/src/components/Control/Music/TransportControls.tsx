@@ -6,9 +6,9 @@ import type { Transport } from '@renderer/lib/music/transport'
 export default function TransportControls(): React.JSX.Element | null {
   const { t } = useTranslation()
   const engine = useMusicEngine()
-  const { transport, active, song, queued, fading, pending } = useMusicRuntime()
+  const { transport, active, song, scheduled, fading, pending } = useMusicRuntime()
   if (!engine) return null
-  const locked = !!(active.length || song || queued.length || fading || pending.length)
+  const locked = !!(active.length || song || scheduled || fading || pending.length)
   const { sections, bpm, quantum, keep } = transport
   return (
     <>
@@ -56,7 +56,7 @@ export default function TransportControls(): React.JSX.Element | null {
           <button disabled={locked} onClick={() => engine.configure({ keep: !keep })}>
             {t(keep ? 'music.keep' : 'music.silence')}
           </button>
-          {queued.length > 0 && (
+          {scheduled && (
             <button data-testid="cancel-scene" onClick={() => engine.cancelRow()}>
               {t('music.cancelRow')}
             </button>

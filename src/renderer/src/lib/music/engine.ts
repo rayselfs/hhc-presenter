@@ -32,6 +32,7 @@ type Mix = {
 }
 export type MusicSnapshot = {
   transport: Transport
+  scheduled: boolean
   queued: Pad[]
   enabled: boolean
   ready: string[]
@@ -45,6 +46,7 @@ export type MusicSnapshot = {
   elapsed: number
   duration: number
   fading: boolean
+  remaining?: number
   error?: string
 }
 const keyFor = (id: string, kind: SourceKind): string => kind + ':' + id
@@ -95,6 +97,7 @@ export class MusicEngine {
   private nextOwner?: string
   private errors: Record<string, string> = {}
   private error?: string
+  private fadeEnd = 0
   private fadeTimer?: ReturnType<typeof setTimeout>
   private volume = 0.7
   private backingVolume = 0.8
@@ -120,6 +123,7 @@ export class MusicEngine {
     return true
   }
   tick(): void {
+    if (this.fadeTimer) this.publish()
     for (const id of this.stamps.keys()) this.expired(id)
   }
 
@@ -135,6 +139,7 @@ export class MusicEngine {
     const audio = this.song?.audio
     return {
       transport: this.transport,
+      scheduled: this.switcher.scheduled,
       queued: this.switcher.pending.map((v) => v.pad),
       enabled: this.mix?.ctx.state === 'running',
       ready: [
@@ -151,6 +156,9 @@ export class MusicEngine {
       paused: audio?.paused ?? true,
       elapsed: audio?.currentTime ?? 0,
       duration: audio?.duration || 0,
+      remaining: this.fadeTimer
+        ? Math.max(0, Math.ceil(this.fadeEnd - (this.mix?.ctx.currentTime ?? 0)))
+        : undefined,
       fading: !!this.fadeTimer
     }
   }
@@ -408,7 +416,7 @@ export class MusicEngine {
   }
   master(value: number): void {
     this.volume = value
-    if (this.mix) this.mix.master.gain.value = value
+    if (this.mix && !this.fadeTimer) this.mix.master.gain.value = value
   }
   backing(value: number): void {
     this.backingVolume = value
@@ -421,7 +429,7 @@ export class MusicEngine {
     this.switcher.level(id, value)
     for (const v of this.active.values()) {
       if (v.pad.id !== id) continue
-      if (!this.switcher.pending.length) v.gain.gain.cancelScheduledValues(0)
+      if (!this.switcher.scheduled) v.gain.gain.cancelScheduledValues(0)
       v.gain.gain.setValueAtTime(value, now)
       v.pad = { ...v.pad, gain: value }
     }
@@ -504,13 +512,7 @@ export class MusicEngine {
     this.publish()
   }
   configure(settings: Partial<Transport>): void {
-    if (
-      this.song ||
-      this.starting ||
-      this.fadeTimer ||
-      this.switcher.pending.length ||
-      this.active.size
-    )
+    if (this.song || this.starting || this.fadeTimer || this.switcher.scheduled || this.active.size)
       return
     const next = { ...this.transport, ...settings }
     if (!Number.isFinite(next.bpm) || next.bpm < 40 || next.bpm > 240) return
@@ -524,11 +526,11 @@ export class MusicEngine {
     if (!this.active.size) this.origin = undefined
     this.publish()
   }
-  launch(pads: Pad[], single = false): void {
+  launch(pads: Pad[], single = false, empty: ('default' | 'keep' | 'stop')[] = []): void {
     this.switcher.settle()
     const mix = this.mix
     const { sections, bpm, quantum, keep } = this.transport
-    if (!sections || !mix || mix.ctx.state !== 'running' || this.fadeTimer || !pads.length) return
+    if (!sections || !mix || mix.ctx.state !== 'running' || this.fadeTimer) return
     const columns = new Set<number>()
     const groups = new Set<string>()
     for (const p of pads) {
@@ -554,9 +556,16 @@ export class MusicEngine {
     this.switcher.cancel()
     if (!this.active.size) this.origin = undefined
     const at = gridTime(mix.ctx.currentTime, this.origin, bpm, quantum)
-    const old = [...this.active.values()].filter(
-      (v) => (!single && !keep) || columns.has(v.pad.channel ?? 0) || groups.has(v.pad.group)
-    )
+    const old = [...this.active.values()].filter((v) => {
+      const track = v.pad.channel ?? 0
+      const action = empty[track] ?? 'default'
+      const stop = action === 'stop' || (action === 'default' && !keep)
+      return (!single && stop) || columns.has(track) || groups.has(v.pad.group)
+    })
+    if (!old.length && !pads.length) {
+      this.publish()
+      return
+    }
     if (this.active.size - old.length + pads.length > 8) {
       this.fail('limit')
       return
@@ -600,10 +609,18 @@ export class MusicEngine {
       this.fail('prepare')
       return
     }
+    if (
+      token === 'preview' &&
+      (this.song || this.starting || this.active.size || this.switcher.scheduled)
+    ) {
+      this.fail('previewBusy')
+      return
+    }
     const old = this.active.get(pad.id)
     if (this.transport.sections) {
       if (pad.loop && token !== 'preview') {
-        if (old && pad.mode === 'toggle') this.stop(pad.id)
+        if (this.switcher.pending.some((v) => v.pad.id === pad.id)) this.cancelRow()
+        else if (old && pad.mode === 'toggle') this.stop(pad.id)
         else this.launch([pad], true)
         return
       }
@@ -707,6 +724,7 @@ export class MusicEngine {
     const { ctx, master } = this.mix
     master.gain.setValueAtTime(this.volume, ctx.currentTime)
     master.gain.linearRampToValueAtTime(0, ctx.currentTime + seconds)
+    this.fadeEnd = ctx.currentTime + seconds
     this.fadeTimer = setTimeout(() => this.panic(), seconds * 1000)
     this.publish()
   }

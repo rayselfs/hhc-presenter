@@ -38,6 +38,9 @@ export class SectionSwitch {
     private clock: () => number,
     private activate: (old: Clip[], next: Clip[]) => void
   ) {}
+  get scheduled(): boolean {
+    return !!this.change
+  }
   get pending(): Clip[] {
     return this.change?.next ?? []
   }

@@ -547,3 +547,9 @@
 .mp-top:has(button.mp-on[aria-pressed='true']) .mp-time {
   display: none;
 }
+.mp-scene-name {
+  width: 100%;
+}
+.mp-scene b {
+  min-width: 0;
+}

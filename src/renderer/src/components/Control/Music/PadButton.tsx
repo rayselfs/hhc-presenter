@@ -10,6 +10,7 @@ export default function PadButton({
   selected,
   edit,
   select,
+  keep,
   missing
 }: {
   pad: MusicPad | null
@@ -17,6 +18,7 @@ export default function PadButton({
   selected: boolean
   edit: boolean
   select: () => void
+  keep: boolean
   missing: boolean
 }): React.JSX.Element {
   const engine = useMusicEngine()
@@ -102,6 +104,8 @@ export default function PadButton({
           <AlertTriangle size={13} />
         ) : pad ? (
           <Play size={12} fill="currentColor" />
+        ) : keep ? (
+          '→'
         ) : (
           <Square size={7} fill="currentColor" />
         )}

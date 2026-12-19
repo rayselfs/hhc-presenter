@@ -26,6 +26,7 @@ import { useConfirm } from '../contexts/ConfirmDialogContext'
 import { useMusicEngine } from '../contexts/MusicEngineContext'
 import {
   useMusicRuntime,
+  useMusicSelection,
   useMidiState,
   useMusicStore,
   newBank,
@@ -40,12 +41,11 @@ import { classifyFile } from '../lib/media-capabilities'
 import type { FileItemRecord } from '@shared/types/folder'
 import TransportControls from '../components/Control/Music/TransportControls'
 import MidiPanel from '../components/Control/Music/MidiPanel'
-import PadButton from '../components/Control/Music/PadButton'
+import SessionGrid from '../components/Control/Music/SessionGrid'
 import { colors } from '../components/Control/Music/colors'
-import { Mixer, Wave } from '../components/Control/Music/Mixer'
+import { Wave } from '../components/Control/Music/Mixer'
 import '../components/Control/Music/music.css'
 
-const tracks = Array.from({ length: 8 }, (_, i) => i)
 const clock = (s: number): string =>
   Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0')
 
@@ -86,10 +86,7 @@ export default function MusicPage(): React.JSX.Element | null {
   const editing = useMidiState((s) => s.editing)
   const changeMode = (editing: boolean): void =>
     useMidiState.setState({ editing, learning: undefined, conflict: undefined })
-  const [boardIndex, selectBoard] = useState(0),
-    [songIndex, selectSong] = useState(0),
-    [pageIndex, selectBank] = useState(0),
-    [slot, select] = useState(0)
+  const { boardIndex, songIndex, pageIndex, slot } = useMusicSelection()
   const [query, search] = useState('')
   const [message, say] = useState('')
   const [copied, copy] = useState<MusicPad | null>(null)
@@ -107,6 +104,13 @@ export default function MusicPage(): React.JSX.Element | null {
   const playing =
     !!live.song && live.owner === song.id && live.song === song.backing && !live.paused
   const busy = live.pending.length > 0
+  const previewBusy = !!(
+    live.song ||
+    live.starting ||
+    live.active.length ||
+    live.scheduled ||
+    live.fading
+  )
   const editPad = (changes: Partial<MusicPad>): void => {
     if (!pad) return
     edit((c) => {
@@ -206,14 +210,11 @@ export default function MusicPage(): React.JSX.Element | null {
     say('')
     const ids = new Set(page.pads.flatMap((p) => (p ? [p.itemId] : [])))
     engine.trim(ids)
-    if (song.backing) void engine.prepare(song.backing, 'song')
+    if (song.backing && !live.transport.sections) void engine.prepare(song.backing, 'song')
     for (const id of ids) void engine.prepare(id, 'pad')
   }
   const selectPage = (b: number, s: number, p: number): void => {
-    selectBoard(b)
-    selectSong(s)
-    selectBank(p)
-    select(0)
+    useMusicSelection.setState({ boardIndex: b, songIndex: s, pageIndex: p, slot: 0 })
     say('')
   }
   const removeButton = (
@@ -248,7 +249,7 @@ export default function MusicPage(): React.JSX.Element | null {
     )
   }
   const elements = [
-    song.backing ? 'song:' + song.backing : '',
+    song.backing && !live.transport.sections ? 'song:' + song.backing : '',
     ...page.pads.flatMap((p) => (p ? ['pad:' + p.itemId] : []))
   ].filter(Boolean)
   const issue = message || live.error || elements.map((k) => live.errors[k]).find(Boolean)
@@ -259,7 +260,7 @@ export default function MusicPage(): React.JSX.Element | null {
         <button
           key={String(flag)}
           data-testid={flag ? 'music-edit' : 'music-live'}
-          disabled={live.queued.length > 0}
+          disabled={live.scheduled}
           aria-pressed={flag === editing}
           onClick={() => changeMode(flag)}
         >
@@ -295,7 +296,9 @@ export default function MusicPage(): React.JSX.Element | null {
           data-testid={playing ? 'backing-pause' : 'backing-play'}
           aria-label={tr(playing ? 'pause' : 'play')}
           className={playing ? 'mp-on' : ''}
-          disabled={live.transport.sections || !ready || busy || live.fading}
+          disabled={
+            live.transport.sections || live.fading || (!playing && (!ready || !!live.starting))
+          }
           onClick={() =>
             playing ? engine.pauseSong() : void engine.playSong(song.backing, song.id)
           }
@@ -315,7 +318,7 @@ export default function MusicPage(): React.JSX.Element | null {
         </button>
         <span className="mp-spacer" />
         <button onClick={() => engine.fade(config.fade)} disabled={!live.enabled || live.fading}>
-          {tr('fade')} {config.fade}s
+          {tr('fade')} {live.remaining ?? config.fade}s
         </button>
         <button
           className="mp-danger"
@@ -553,69 +556,7 @@ export default function MusicPage(): React.JSX.Element | null {
               {tr(issue)}
             </div>
           )}
-          <div className="mp-matrix">
-            {tracks.map((i) => (
-              <div key={i} className="mp-track" style={{ background: colors[i] }}>
-                {i + 1} {stripName(i)}
-              </div>
-            ))}
-            <div className="mp-track main">{tr('main')}</div>
-            {tracks.map((row) => (
-              <div key={row} className="mp-row">
-                {tracks.map((i) => {
-                  const n = row * 8 + i,
-                    p = page.pads[n]
-                  return (
-                    <PadButton
-                      key={n}
-                      slot={n}
-                      pad={p}
-                      edit={editing}
-                      select={() => select(n)}
-                      missing={!!p && !names.has(p.itemId)}
-                      selected={slot === n}
-                    />
-                  )
-                })}
-                <button
-                  className="mp-scene"
-                  data-testid={'scene-' + row}
-                  aria-label={
-                    tr(live.transport.sections && !editing ? 'launch' : 'row') + ' ' + (row + 1)
-                  }
-                  onClick={() => {
-                    if (live.transport.sections && !editing) {
-                      engine.launch(
-                        page.pads.slice(row * 8, row * 8 + 8).filter((p): p is MusicPad => !!p)
-                      )
-                    } else select(row * 8 + selected)
-                  }}
-                >
-                  {live.transport.sections && !editing && <Play size={12} fill="currentColor" />}
-                  <span>{String(row + 1).padStart(2, '0')}</span>
-                  <small>{page.pads.slice(row * 8, row * 8 + 8).filter(Boolean).length} / 8</small>
-                </button>
-              </div>
-            ))}
-            {tracks.map((i) => (
-              <button
-                className="mp-trackstop"
-                aria-label={tr('stop') + ' ' + stripName(i)}
-                key={i}
-                onClick={() => engine.stopChannel(i)}
-              >
-                <Square size={9} fill="currentColor" />
-                {live.active.some((v) => v.channel === i) && <AudioLines size={13} />}
-              </button>
-            ))}
-            <button className="mp-trackstop" onClick={() => engine.stopChannel()}>
-              <Square size={9} fill="currentColor" />
-              Pad
-            </button>
-            {[...tracks, 8].map((i) => (
-              <Mixer key={i} index={i} />
-            ))}
-          </div>
+          <SessionGrid page={page} editing={editing} files={names} stripName={stripName} />
         </div>
       </div>
       <section className="mp-bottom">
@@ -664,7 +605,25 @@ export default function MusicPage(): React.JSX.Element | null {
           )}
         </div>
         <div className="mp-options">
-          {editing && pad ? (
+          {editing && !pad && live.transport.sections ? (
+            <>
+              <label>{tr('emptyCell')}</label>
+              <select
+                aria-label={tr('emptyCell')}
+                value={page.empty[slot]}
+                onChange={(e) =>
+                  edit((c) => {
+                    c.boards[boardIndex].songs[songIndex].pages[pageIndex].empty[slot] = e.target
+                      .value as (typeof page.empty)[number]
+                  })
+                }
+              >
+                <option value="default">{tr('follow')}</option>
+                <option value="keep">{tr('keep')}</option>
+                <option value="stop">{tr('silence')}</option>
+              </select>
+            </>
+          ) : editing && pad ? (
             <>
               <input
                 maxLength={100}
@@ -748,11 +707,11 @@ export default function MusicPage(): React.JSX.Element | null {
                 />
                 {editing && (
                   <button
-                    disabled={!live.ready.includes('pad:' + pad.itemId)}
+                    disabled={previewBusy || !live.ready.includes('pad:' + pad.itemId)}
                     onClick={() =>
                       engine.press({ ...pad, loop: false, mode: 'trigger' }, 'preview')
                     }
-                    title={tr('preview')}
+                    title={tr(previewBusy ? 'previewBusy' : 'preview')}
                   >
                     <Headphones size={13} />
                     {tr('preview')}

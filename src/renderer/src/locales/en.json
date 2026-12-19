@@ -1584,6 +1584,10 @@
     "launch": "Launch scene",
     "cancelRow": "Cancel launch",
     "late": "Missed the launch. Try again.",
-    "unaligned": "Use whole-bar toggle loops. Remove gates and duplicate groups from this row."
+    "unaligned": "Use whole-bar toggle loops. Remove gates and duplicate groups from this row.",
+    "emptyCell": "Empty slot action",
+    "follow": "Use global setting",
+    "sceneName": "Scene",
+    "previewBusy": "Preview uses the main output. Stop playback first."
   }
 }
