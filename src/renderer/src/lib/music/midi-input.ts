@@ -1,6 +1,13 @@
-import { useMidiState, useMusicStore, allPads, type Binding } from '../../stores/music'
+import {
+  useMidiState,
+  useMusicRuntime,
+  useMusicStore,
+  allPads,
+  setMixerGain,
+  type Binding
+} from '../../stores/music'
 import type { MusicEngine } from './engine'
-import { parseInput, Pickup } from './midi'
+import { parseInput, Pickup, apcMiniBindings, trackTargets } from './midi'
 
 const update = useMidiState.setState
 export class MidiInput {
@@ -21,9 +28,16 @@ export class MidiInput {
     try {
       const access = await navigator.requestMIDIAccess({ sysex: false })
       if (version !== this.version) return
-      this.unsubscribe = useMidiState.subscribe((s) => {
+      const unsubscribeMode = useMidiState.subscribe((s) => {
         if (s.learning || s.editing || s.conflict) this.pickup.clear()
       })
+      const unsubscribeAudio = useMusicRuntime.subscribe((state) => {
+        if (!state.enabled) this.pickup.clear()
+      })
+      this.unsubscribe = () => {
+        unsubscribeMode()
+        unsubscribeAudio()
+      }
       this.access = access
       access.onstatechange = this.refresh
       this.refresh()
@@ -61,10 +75,21 @@ export class MidiInput {
     this.access = undefined
     update({ inputs: [], status: '' })
   }
+  applyApcMini(device: string): void {
+    if (!useMidiState.getState().editing || this.input?.id !== device) return
+    const bindings = apcMiniBindings(device)
+    const keys = new Set(bindings.map((b) => b.key))
+    this.pickup.clear()
+    useMusicStore.getState().edit((c) => {
+      c.bindings = [...c.bindings.filter((b) => !keys.has(b.key)), ...bindings]
+    })
+    update({ learning: undefined, conflict: undefined })
+  }
   bind(binding: Binding): void {
     this.unbind(binding.key, binding)
   }
   unbind(key: string, replacement?: Binding): void {
+    if (!useMidiState.getState().editing) return
     this.engine.release('midi:' + key)
     this.pickup.delete(key)
     useMusicStore.getState().edit((c) => {
@@ -86,29 +111,40 @@ export class MidiInput {
     const { learning, conflict, editing } = useMidiState.getState()
     const { config, edit } = useMusicStore.getState()
     const mapping = config.bindings.find((x) => x.key === key)
-    if (learning) {
+    if (editing && learning) {
       if (type !== learning.type) return
       const next = { key, device, channel, type, number, target: learning.target }
       if (mapping && mapping.target !== next.target) update({ learning: undefined, conflict: next })
       else this.bind(next)
       return
     }
-    if (!mapping || conflict || editing || !this.engine.snapshot().enabled) return
-    const pad = allPads(config).find((p) => p.id === mapping.target)
+    if (!mapping || conflict || editing) return
+    if (!this.engine.snapshot().enabled) {
+      this.pickup.clear()
+      return
+    }
+    const { target } = mapping
+    const index = trackTargets.indexOf(target)
+    const mixerGain =
+      target === 'master' || target === 'backing' ? config[target] : config.channels[index]
+    const pad = mixerGain === undefined ? allPads(config).find((p) => p.id === target) : undefined
     if (type === 'note') {
       if (pad) this.engine.press(pad, token)
       return
     }
+    const current = pad?.gain ?? mixerGain
+    if (current === undefined) return
     const pickup = this.pickup.get(key) ?? new Pickup()
     this.pickup.set(key, pickup)
-    if (!pickup.accept(value, pad?.gain ?? config.master)) return
-    if (pad) this.engine.level(pad.id, value)
+    if (!pickup.accept(value, current) || value === current) return
+    if (!pad) {
+      setMixerGain(target, value)
+      return
+    }
+    this.engine.level(pad.id, value)
     edit((c) => {
-      if (mapping.target === 'master') c.master = value
-      else {
-        const target = allPads(c).find((p) => p.id === mapping.target)
-        if (target) target.gain = value
-      }
+      const currentPad = allPads(c).find((p) => p.id === target)
+      if (currentPad) currentPad.gain = value
     })
   }
 }

@@ -36,3 +36,20 @@ export class Pickup {
     return true
   }
 }
+
+export const trackTargets = Array.from({ length: 8 }, (_, index) => 'track:' + index)
+export const mixerTargets = [...trackTargets, 'backing', 'master']
+
+export function apcMiniBindings(device: string): Binding[] {
+  return [...trackTargets, 'backing'].map((target, index) => {
+    const number = 48 + index
+    return {
+      key: JSON.stringify([device, 1, 'cc', number]),
+      device,
+      channel: 1,
+      type: 'cc',
+      number,
+      target
+    }
+  })
+}

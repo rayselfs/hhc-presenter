@@ -21,7 +21,29 @@ function tone(hz: number): Buffer {
   return out
 }
 
-export async function verifyMusic(page: Page): Promise<void> {
+export async function simulateMidi(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const input = {
+      id: 'simulated',
+      name: 'APC mini',
+      state: 'connected',
+      onmidimessage: null as null | ((event: unknown) => void),
+      close: async (): Promise<void> => {}
+    }
+    Object.defineProperty(navigator, 'requestMIDIAccess', {
+      value: async () => ({ inputs: new Map([[input.id, input]]) })
+    })
+    Reflect.set(window, 'sendCC', (cc: number, value: number) =>
+      input.onmidimessage?.({ target: input, data: new Uint8Array([176, cc, value]) })
+    )
+  })
+}
+
+export async function sendCC(page: Page, number: number, value: number): Promise<void> {
+  await page.evaluate(([cc, v]) => Reflect.get(window, 'sendCC')(cc, v), [number, value])
+}
+
+export async function verifyMusic(page: Page, withMidi = false): Promise<void> {
   await completeOnboarding(page)
   await page.locator('a[href="#/music"]').click({ timeout: 6000 })
   await page.evaluate(() => {
@@ -70,12 +92,36 @@ export async function verifyMusic(page: Page): Promise<void> {
   await expect(page.getByTestId('pad-0')).toContainText('990')
   await page.getByTestId('pad-mode').selectOption('toggle')
   await page.getByTestId('pad-loop').check()
+  if (withMidi) {
+    await simulateMidi(page)
+    const click = (name: string): Promise<void> =>
+      page.getByRole('button', { name, exact: true }).click()
+    await click('MIDI')
+    await page.locator('.mp-midi button').first().click()
+    await page.locator('.mp-midi select').selectOption('simulated')
+    await click('AKAI APC mini')
+    await page.getByRole('alertdialog').getByRole('button').last().click()
+    await expect(page.locator('.mp-midi')).toContainText('CC 56')
+    await click('MIDI')
+  }
   await page.getByTestId('music-live').click()
   await page.getByTestId('music-prepare').click()
   await page.getByTestId('backing-play').click()
   await expect.poll(levels).toEqual([true, false])
   await page.getByTestId('pad-0').click()
   await expect.poll(levels).toEqual([true, true])
+  if (withMidi) {
+    for (const cc of [48, 56]) {
+      await sendCC(page, cc, 0)
+      await expect.poll(levels).toEqual([true, true])
+      await sendCC(page, cc, 127)
+      await sendCC(page, cc, 0)
+      await expect.poll(levels).toEqual(cc === 48 ? [true, false] : [false, true])
+      await sendCC(page, cc, 110)
+      await expect.poll(levels).toEqual([true, true])
+    }
+    await expect(page.locator('.mp-strip input[type="range"]').last()).toHaveValue('0.7')
+  }
   await page.getByTestId('backing-pause').click()
   await expect.poll(levels).toEqual([false, true])
   await page.getByTestId('backing-play').click()

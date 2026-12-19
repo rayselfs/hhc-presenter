@@ -1,10 +1,12 @@
 import { expect, it, vi, afterEach } from 'vitest'
 import { MidiInput } from '../midi-input'
 import { MusicEngine } from '../engine'
-import { initialMusic, useMidiState, useMusicStore } from '../../../stores/music'
+import { initialMusic, useMidiState, useMusicStore, useMusicRuntime } from '../../../stores/music'
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  useMidiState.setState(useMidiState.getInitialState(), true)
+  useMusicRuntime.setState(useMusicRuntime.getInitialState(), true)
   useMusicStore.setState({ config: initialMusic() })
 })
 it('learns without playing, confirms conflicts, handles releases and detaches on unplug', async () => {
@@ -46,9 +48,10 @@ it('learns without playing, confirms conflicts, handles releases and detaches on
   midi.select('device')
   const send = (v: number): void =>
     input.onmidimessage?.({ target: input, data: new Uint8Array([144, 60, v]) })
-  useMidiState.setState({ learning: { target: 'one', type: 'note' } })
+  useMidiState.setState({ editing: true, learning: { target: 'one', type: 'note' } })
   send(90)
   expect(press).not.toHaveBeenCalled()
+  useMidiState.setState({ editing: false })
   send(90)
   expect(press).toHaveBeenCalledOnce()
   useMidiState.setState({ editing: true })
@@ -57,7 +60,7 @@ it('learns without playing, confirms conflicts, handles releases and detaches on
   send(0)
   useMidiState.setState({ editing: false })
   expect(release).toHaveBeenLastCalledWith(press.mock.calls[0][1])
-  useMidiState.setState({ learning: { target: 'two', type: 'note' } })
+  useMidiState.setState({ editing: true, learning: { target: 'two', type: 'note' } })
   send(90)
   expect(useMidiState.getState().conflict?.target).toEqual('two')
   expect(useMusicStore.getState().config.bindings[0].target).toBe('one')
@@ -69,5 +72,98 @@ it('learns without playing, confirms conflicts, handles releases and detaches on
   expect(stop).toHaveBeenCalledWith('midi:')
   expect(input.onmidimessage).toBeNull()
   expect(useMidiState.getState().device).toBe('')
+  midi.dispose()
+})
+
+it('routes nine APC mini CCs independently and preserves note and other port bindings', async () => {
+  const engine = new MusicEngine(vi.fn())
+  vi.spyOn(engine, 'snapshot').mockReturnValue({ ...engine.snapshot(), enabled: true })
+  const input = {
+    id: 'APC',
+    state: 'connected',
+    onmidimessage: null as null | ((e: unknown) => void),
+    close: vi.fn(async () => {})
+  }
+  const access = {
+    inputs: new Map([[input.id, input]]),
+    onstatechange: null as null | (() => void)
+  }
+  vi.stubGlobal('navigator', { requestMIDIAccess: async () => access })
+  const midi = new MidiInput(engine)
+  await midi.connect()
+  midi.select(input.id)
+  const config = (): ReturnType<typeof initialMusic> => useMusicStore.getState().config
+  const send = (cc: number, v: number, ch = 0): void =>
+    input.onmidimessage?.({ target: input, data: new Uint8Array([176 + ch, cc, v]) })
+  useMusicStore.getState().edit((c) => {
+    c.boards[0].songs[0].pages[0].pads[0] = {
+      id: 'pad',
+      label: 'a',
+      itemId: 'x',
+      color: 1,
+      channel: 1,
+      loop: true,
+      gain: 1,
+      mode: 'toggle',
+      group: ''
+    }
+  })
+  useMidiState.setState({ editing: true, learning: { type: 'note', target: 'pad' } })
+  input.onmidimessage?.({ target: input, data: new Uint8Array([144, 48, 80]) })
+  midi.bind({ device: 'other', number: 48, channel: 1, key: 'other', type: 'cc', target: 'master' })
+  useMidiState.setState({ editing: true })
+  midi.applyApcMini('wrong')
+  expect(config().bindings).toHaveLength(2)
+  midi.applyApcMini('APC')
+  midi.applyApcMini('APC')
+  expect(config().bindings).toHaveLength(11)
+  send(48, 102)
+  send(48, 0)
+  expect(config().channels[0]).toBe(0.8)
+  useMidiState.setState({ editing: false })
+  for (let cc = 48; cc <= 56; cc++) send(cc, 0)
+  expect(config().channels).toEqual(Array(8).fill(0.8))
+  expect(config().backing).toBe(0.8)
+  for (let cc = 48; cc <= 56; cc++) {
+    send(cc, 110)
+    send(cc, cc - 47)
+  }
+  expect(config().channels).toEqual(Array.from({ length: 8 }, (_, i) => (i + 1) / 127))
+  expect(config().backing).toBe(9 / 127)
+  expect(config().master).toBe(0.7)
+  expect(config().bindings.some((b) => b.device === 'other')).toBe(true)
+  expect(config().bindings.some((b) => b.type === 'note')).toBe(true)
+  useMidiState.setState({ editing: true, learning: { type: 'cc', target: 'backing' } })
+  send(14, 0, 2)
+  useMidiState.setState({ editing: false })
+  send(14, 127, 2)
+  expect(config().backing).toBe(9 / 127)
+  send(14, 0, 2)
+  expect(config().backing).toBe(0)
+  useMidiState.setState({ editing: true, learning: { type: 'cc', target: 'track:7' } })
+  send(14, 1, 2)
+  expect(useMidiState.getState().conflict?.target).toBe('track:7')
+  midi.bind(useMidiState.getState().conflict!)
+  useMidiState.setState({ editing: false })
+  send(14, 127, 2)
+  expect(config().channels[7]).toBe(8 / 127)
+  send(14, 0, 2)
+  expect(config().channels[7]).toBe(0)
+  const existing = config().bindings
+  midi.unbind(existing[0].key)
+  useMidiState.setState({ learning: { type: 'cc', target: 'master' } })
+  send(80, 127)
+  expect(config().bindings).toEqual(existing)
+  useMidiState.setState({ learning: undefined })
+  useMusicRuntime.setState({ enabled: true })
+  send(55, 0)
+  send(55, 50)
+  expect(config().channels[7]).toBe(50 / 127)
+  useMusicRuntime.setState({ enabled: false })
+  useMusicRuntime.setState({ enabled: true })
+  send(55, 127)
+  expect(config().channels[7]).toBe(50 / 127)
+  send(55, 25)
+  expect(config().channels[7]).toBe(25 / 127)
   midi.dispose()
 })

@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { z } from 'zod/mini'
 import { hhcPersistStorage, createPersistName } from '../lib/persist-storage'
+import { mixerTargets, trackTargets } from '../lib/music/midi'
 import { defaultTransport } from '../lib/music/transport'
 import type { MusicSnapshot } from '../lib/music/engine'
 
@@ -93,7 +94,7 @@ export const useMusicStore = create<MusicStore>()(
           if (draft.bindings.length) {
             const ids = new Set(allPads(draft).map((p) => p.id))
             draft.bindings = draft.bindings.filter(
-              (b) => b.target === 'master' || ids.has(b.target)
+              (b) => (b.type === 'cc' && mixerTargets.includes(b.target)) || ids.has(b.target)
             )
           }
           return { config: draft }
@@ -152,3 +153,16 @@ export const useMusicSelection = create(() => ({
   pageIndex: 0,
   slot: 0
 }))
+
+// A moving fader should not clone the entire board library for each CC message.
+export function setMixerGain(target: string, value: number): void {
+  useMusicStore.setState(({ config }) => {
+    if (target === 'master' || target === 'backing')
+      return { config: { ...config, [target]: value } }
+    const index = trackTargets.indexOf(target)
+    if (index < 0) return { config }
+    const channels = config.channels.slice()
+    channels[index] = value
+    return { config: { ...config, channels } }
+  })
+}

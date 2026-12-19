@@ -1,10 +1,10 @@
 import { test, expect } from '@playwright/test'
 import { completeOnboarding } from './helpers'
-import { verifyMusic } from './helpers/music-pads'
+import { verifyMusic, simulateMidi, sendCC } from './helpers/music-pads'
 
 test('mixes local backing and pad across pages without automatic replay', async ({ page }) => {
   await page.goto('/')
-  await verifyMusic(page)
+  await verifyMusic(page, true)
 })
 
 test('keeps panic in view on a narrow workbench', async ({ page }) => {
@@ -14,4 +14,62 @@ test('keeps panic in view on a narrow workbench', async ({ page }) => {
   await page.locator('a[href="#/music"]').click()
   await page.locator('.music-workbench').evaluate((el) => el.scrollTo(900, 900))
   await expect(page.getByTestId('music-stop')).toBeInViewport({ ratio: 1 })
+})
+
+test('confirms APC mini faders and keeps the backing independent of the main output', async ({
+  page
+}) => {
+  const send = (cc: number, v: number): Promise<void> => sendCC(page, cc, v)
+  await page.goto('/')
+  await completeOnboarding(page)
+  await page.locator('a[href="#/music"]').click()
+  await page.getByTestId('music-enable').click()
+  await page.getByTestId('music-edit').click()
+  const button = (name: string): ReturnType<typeof page.getByRole> =>
+    page.getByRole('button', { name, exact: true })
+  await simulateMidi(page)
+  await button('MIDI').click()
+  await button('Connect MIDI').click()
+  await page.getByRole('combobox', { name: 'MIDI' }).selectOption('simulated')
+  await button('CC · Main').click()
+  await send(56, 120)
+  const dialog = page.getByRole('alertdialog')
+  await button('AKAI APC mini').click()
+  await expect(dialog).toContainText('Main → Backing')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(page.locator('.mp-midi')).toContainText('CC 56 → Main')
+  await button('AKAI APC mini').click()
+  await dialog.getByRole('button', { name: 'Confirm' }).click()
+  await expect(page.locator('.mp-midi')).toContainText('CC 56 → Backing')
+  await page.getByTestId('music-live').click()
+  await expect(button('CC · Main')).toHaveCount(0)
+  await expect(button('AKAI APC mini')).toHaveCount(0)
+  const faders = page.locator('.mp-strip input[type="range"]')
+  const backing = page.locator('.mp-browser input[type="range"]')
+  for (let i = 0; i < 9; i++) {
+    const fader = i === 8 ? backing : faders.nth(i)
+    await send(48 + i, 5)
+    await expect(fader).toHaveValue('0.8')
+    await send(48 + i, 127)
+    await expect(fader).toHaveValue('1')
+    await send(48 + i, 0)
+    await expect(fader).toHaveValue('0')
+  }
+  await expect(faders.last()).toHaveValue('0.7')
+  await page.reload()
+  await page.getByTestId('music-stop').waitFor()
+  await expect(backing).toHaveValue('0')
+  await expect(faders.first()).toHaveValue('0')
+  await expect(faders.last()).toHaveValue('0.7')
+  await simulateMidi(page)
+  await page.getByTestId('music-enable').click()
+  await button('MIDI').click()
+  await button('Connect MIDI').click()
+  await page.getByRole('combobox', { name: 'MIDI' }).selectOption('simulated')
+  await send(56, 127)
+  await expect(backing).toHaveValue('0')
+  await send(56, 0)
+  await send(56, 127)
+  await expect(backing).toHaveValue('1')
+  await expect(faders.last()).toHaveValue('0.7')
 })

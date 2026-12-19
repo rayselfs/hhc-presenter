@@ -1570,7 +1570,7 @@
     "connect": "Connect MIDI",
     "noMidi": "MIDI unavailable. Use the mouse or check permissions.",
     "noDevice": "No input connected. Use the mouse.",
-    "midiHelp": "Select a pad in Edit to map notes or volume. Play in Live. Move faders past the current value to take control.",
+    "midiHelp": "In Edit, choose a target and press a pad or move a fader. Return to Live and cross the current level to take control.",
     "learn": "Waiting for",
     "overwrite": "Replace mapping for",
     "sections": "Scenes",
@@ -1588,6 +1588,8 @@
     "emptyCell": "Empty slot action",
     "follow": "Use global setting",
     "sceneName": "Scene",
-    "previewBusy": "Preview uses the main output. Stop playback first."
+    "previewBusy": "Preview uses the main output. Stop playback first.",
+    "trackLearn": "Choose 1–8 to learn a track fader",
+    "apcMap": "Apply channel 1 faders? CC 48–55 control tracks 1–8 and CC 56 controls backing."
   }
 }

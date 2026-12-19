@@ -18,7 +18,11 @@ Use trimmed, tempo-matched whole-bar loops in Toggle mode. Gate pads and duplica
 
 ## MIDI input
 
-Connect MIDI explicitly, select an input and choose a pad in Edit. Learn a note, a pad volume CC or the main volume CC. Confirm before replacing a mapping. Return to Live to play. Move a fader through its current value to take control. Re-select a disconnected device. Use on-screen buttons when MIDI is unavailable.
+1. In Edit, connect MIDI and select an input. Select a pad to learn its Note or volume CC. You can also learn an absolute CC for tracks 1–8, backing or main output. Confirm before replacing a mapping.
+2. For the original **AKAI APC mini**, choose the preset and review any replacements. It maps channel 1 CC 48–55 to tracks 1–8 and CC 56 to backing. The rightmost physical fader controls only backing. Main output remains independent. Note assignments and other ports are preserved. If your device sends different numbers, learn each fader manually.
+3. Return to Live to play. Move a fader through its current value to take control, including after reconnecting or recovering audio. Live mode locks assignments. Re-select a disconnected device. Use on-screen controls when MIDI is unavailable.
+
+Each pad stores its own gain. The eight track faders and the backing fader are shared across songs. Check levels when changing songs.
 
 ## Limits and recovery
 
