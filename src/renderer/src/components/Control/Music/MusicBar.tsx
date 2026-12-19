@@ -36,7 +36,7 @@ export default function MusicBar(): React.JSX.Element | null {
   const openMusic = (): void => {
     void safe(() => {
       if (failed) useMusicSelection.setState(failed)
-      return navigate('/music')
+      return navigate('/music', { state: { fromPresenter: true } })
     })
   }
   const boardIndex = config.boards.findIndex((b) => b.songs.some((song) => song.id === live.owner))
@@ -55,7 +55,7 @@ export default function MusicBar(): React.JSX.Element | null {
         <div role="alert" className="min-w-0 w-full">
           <button
             className="block max-w-full truncate text-danger underline"
-            onClick={() => void safe(() => navigate('/music'))}
+            onClick={() => void safe(() => navigate('/music', { state: { fromPresenter: true } }))}
           >
             {t('music.lostInput', { device: lostInput })}
           </button>

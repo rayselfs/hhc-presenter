@@ -1,10 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import {
-  Timer,
-  BookOpen,
-  Film,
+  ArrowLeft,
   Play,
   Pause,
   Square,
@@ -84,6 +82,11 @@ export default function MusicPage(): React.JSX.Element | null {
   const tr = (key: string): string => t('music.' + key, { defaultValue: key })
   const confirm = useConfirm()
   const navigate = useNavigate()
+  const { state } = useLocation()
+  const goBack = (): void => {
+    if (state?.fromPresenter) void navigate(-1)
+    else void navigate('/timer', { replace: true })
+  }
   const engine = useMusicEngine()
   const live = useMusicRuntime()
   const warning = useMusicWarning()
@@ -393,19 +396,14 @@ export default function MusicPage(): React.JSX.Element | null {
   return (
     <div className="music-workbench" data-editing={editing}>
       <div className="mp-top">
-        <button title={tr('back')} aria-label={tr('back')} onClick={() => navigate('/timer')}>
-          <Timer size={17} />
+        <button type="button" data-testid="music-back" onClick={goBack}>
+          <ArrowLeft size={16} aria-hidden="true" />
+          {tr('back')}
         </button>
         <strong>
           <AudioLines size={18} />
           {tr('title')}
         </strong>
-        <Link to="/bible" title={t('nav.bible')}>
-          <BookOpen size={16} />
-        </Link>
-        <Link to="/media" title={t('nav.media')}>
-          <Film size={16} />
-        </Link>
         {modeButtons}
         <TransportControls />
         <MidiPanel pad={pad} editing={editing} />

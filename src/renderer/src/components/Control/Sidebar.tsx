@@ -107,7 +107,9 @@ export default function Sidebar(): React.JSX.Element {
   const activeSubItem = mediaItems.find((item) => location.pathname === item.to)
   const MediaGroupIcon = activeSubItem ? activeSubItem.icon : Film
   const navigateSafely = (path: string): void => {
-    void runPresentationSafeAction(() => navigate(path))
+    void runPresentationSafeAction(() =>
+      path === '/music' ? navigate(path, { state: { fromPresenter: true } }) : navigate(path)
+    )
   }
   const handleLinkClick = (event: React.MouseEvent, path: string): void => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)

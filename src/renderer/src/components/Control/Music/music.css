@@ -128,14 +128,6 @@
   border-radius: 4px;
   min-width: 0;
 }
-.mp-top a {
-  color: inherit;
-  padding: 5px;
-  display: flex;
-}
-.mp-top a:hover {
-  background: var(--rim);
-}
 .mp-top {
   position: sticky;
   top: 0;
