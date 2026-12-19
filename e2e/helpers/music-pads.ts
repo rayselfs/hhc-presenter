@@ -44,11 +44,16 @@ export async function simulateMidi(page: Page): Promise<void> {
     Reflect.set(window, 'keyDown', (note: number, value: number) =>
       input.onmidimessage?.({ target: input, data: new Uint8Array([144, note, value]) })
     )
-    Object.defineProperty(navigator, 'requestMIDIAccess', {
-      value: async () => ({
-        inputs: new Map([[input.id, input]]),
-        outputs: new Map([[output.id, output]])
-      })
+    const access = {
+      inputs: new Map([[input.id, input]]),
+      outputs: new Map([[output.id, output]]),
+      onstatechange: null as null | (() => void)
+    }
+    Object.defineProperty(navigator, 'requestMIDIAccess', { value: async () => access })
+    Reflect.set(window, 'disconnectMidi', () => {
+      access.inputs.set('other', { ...input, id: 'other', name: 'Other', onmidimessage: null })
+      input.state = 'disconnected'
+      access.onstatechange?.()
     })
     Reflect.set(window, 'sendCC', (cc: number, value: number) =>
       input.onmidimessage?.({ target: input, data: new Uint8Array([176, cc, value]) })
@@ -60,9 +65,10 @@ export async function sendCC(page: Page, number: number, value: number): Promise
   await page.evaluate(([cc, v]) => Reflect.get(window, 'sendCC')(cc, v), [number, value])
 }
 
-export async function verifyMusic(page: Page, withMidi = false): Promise<void> {
-  await completeOnboarding(page)
-  await page.locator('a[href="#/music"]').click({ timeout: 6000 })
+export async function monitorMix(page: Page): Promise<{
+  levels: () => Promise<boolean[]>
+  spectrum: () => Promise<number[]>
+}> {
   await page.evaluate(() => {
     const connect = AudioNode.prototype.connect
     AudioNode.prototype.connect = new Proxy(connect, {
@@ -94,6 +100,13 @@ export async function verifyMusic(page: Page, withMidi = false): Promise<void> {
       )
     })
   const levels = async (): Promise<boolean[]> => (await spectrum()).map((value) => value > -65)
+  return { levels, spectrum }
+}
+
+export async function verifyMusic(page: Page, withMidi = false): Promise<void> {
+  await completeOnboarding(page)
+  await page.locator('a[href="#/music"]').click({ timeout: 6000 })
+  const { levels, spectrum } = await monitorMix(page)
   const upload = async (id: string, hz: number): Promise<void> => {
     await page
       .getByTestId(id)
