@@ -58,9 +58,10 @@ function documentFixture(): Record<string, unknown> {
         schemaVersion: '1',
         templateVersion: 'v1',
         printedBodyPageCount: 2,
+        topicBlockIds: ['block-0-0'],
         pages: pages.map((_, i) => ({ id: 'paper-' + i, width: 420, height: 600 })),
         layoutManifest: {
-          rendererVersion: 'v1',
+          rendererVersion: 'v13',
           pages: pages.map((paragraphs, p) => ({
             pageId: 'paper-' + p,
             slots: paragraphs.map((text, i) => ({
@@ -156,7 +157,7 @@ async function installBrowserApi(context: BrowserContext, hasPermission: boolean
             { ...items[0], onlineRevision: null, canonicalMetadata: { title: 'PDF only' } }
           ],
           offset: 0,
-          limit: 20,
+          limit: 100,
           total: 3
         }
       }
@@ -256,6 +257,108 @@ test('keeps the live bulletin on the same page while opening and returning from 
   await page.getByTestId('music-panic').click()
 })
 
+test('weekly archive closes a newly opened projection when the document is rejected', async ({
+  context,
+  page
+}) => {
+  await installBrowserApi(context, true)
+  let rejectDocument!: () => void
+  const pending = new Promise<void>((resolve) => {
+    rejectDocument = resolve
+  })
+  await context.route('**/online/access?*', async (route) => {
+    await pending
+    await route.fulfill({ status: 200, json: { data: documentFixture(), error: null } })
+  })
+  await page.goto('/')
+  await completeOnboarding(page)
+  await page.locator('a[href="#/bulletins"]').click()
+  const ready = context.waitForEvent('page')
+  await page.getByRole('button', { name: /1800-Testimony/ }).dblclick()
+  const projection = await ready
+  const earlier = page.getByRole('button', { name: /1799-Earlier message/ })
+  try {
+    await expect(earlier).toBeDisabled()
+  } finally {
+    rejectDocument()
+  }
+  await expect(page.getByRole('alert')).toBeVisible()
+  await expect.poll(() => projection.isClosed()).toBe(true)
+  await expect(earlier).toBeEnabled()
+})
+
+test('weekly archive preserves an existing timer projection on document rejection', async ({
+  context,
+  page
+}) => {
+  await installBrowserApi(context, true)
+  await context.route('**/online/access?*', (route) => route.fulfill({ status: 503 }))
+  await page.goto('/')
+  await completeOnboarding(page)
+  await page.locator('a[href="#/timer"]').click()
+  const ready = context.waitForEvent('page')
+  await page.getByRole('button', { name: /Start projection|開始投影/ }).click()
+  const projection = await ready
+  await expect(page.getByRole('button', { name: /Stop projection|停止投影/ })).toBeVisible()
+  await page.locator('a[href="#/bulletins"]').click()
+  await page.getByRole('button', { name: /1800-Testimony/ }).dblclick()
+  await expect(page.getByRole('alert')).toBeVisible()
+  await expect(page.getByRole('button', { name: /Stop projection|停止投影/ })).toBeVisible()
+  expect(projection.isClosed()).toBe(false)
+})
+
+test('weekly archive opens the latest issue while earlier pages are pending', async ({
+  context,
+  page
+}) => {
+  await installBrowserApi(context, true)
+  let resume!: () => void
+  const pending = new Promise<void>((resolve) => {
+    resume = resolve
+  })
+  await context.route('**/api/member/bulletins/online?*', async (route) => {
+    const params = new URL(route.request().url()).searchParams
+    expect(params.get('limit')).toBe('100')
+    const offset = Number(params.get('offset'))
+    expect([0, 100]).toContain(offset)
+    const row = offset === 0 ? issue : older
+    if (offset) await pending
+    await route.fulfill({
+      json: {
+        data: {
+          offset,
+          limit: 100,
+          total: 101,
+          items: [
+            {
+              ...row,
+              contentLocale: row.locale,
+              onlineRevision: row.revision,
+              canonicalMetadata: { title: row.title }
+            }
+          ]
+        }
+      }
+    })
+  })
+  await page.goto('/')
+  await completeOnboarding(page)
+  await page.locator('a[href="#/bulletins"]').click()
+  try {
+    const latest = page.getByRole('button', { name: /1800-Testimony/ })
+    await expect(latest).toBeVisible()
+    const ready = context.waitForEvent('page')
+    await latest.dblclick()
+    const projection = await ready
+    await expect(projection.getByText('Cover reading', { exact: true })).toBeVisible()
+  } finally {
+    resume()
+  }
+  await page.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(page.getByRole('button', { name: /1799-Earlier message/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /1800-Testimony/ })).toHaveCount(1)
+})
+
 test('weekly archive searches authorized online issues and follows paper pages, highlights and scroll', async ({
   page,
   context
@@ -301,7 +404,7 @@ test('Electron bulletin presenter synchronizes preview and projection and retain
             permissionAvailability: { status: 'available' }
           },
           'weekly:editions': [{ series: 'general', locale: 'zh-Hant' }],
-          'weekly:list': { items: fixture.issues, total: 2, offset: 0, limit: 20 },
+          'weekly:list': { items: fixture.issues, total: 2, offset: 0, limit: 100 },
           'weekly:open': fixture.document
         }
         for (const [channel, response] of Object.entries(handlers)) {

@@ -169,10 +169,11 @@ export function createWeeklyClient(
       const query = edition(selected)
       requireValue(integer(offset) <= 1000000)
       query.set('offset', String(offset))
-      query.set('limit', '20')
+      const limit = 100
+      query.set('limit', String(limit))
       const envelope = await request('/api/member/bulletins/online?' + query, { signal })
       const data = object(envelope.data)
-      requireValue(data.offset === offset && data.limit === 20)
+      requireValue(data.offset === offset && data.limit === limit)
       const items = array(data.items)
         .map(object)
         .filter((row) => row.onlineRevision !== null)
@@ -189,7 +190,7 @@ export function createWeeklyClient(
             title: string(object(row.canonicalMetadata).title)
           }
         })
-      return { items, offset, limit: 20, total: integer(data.total) }
+      return { items, offset, limit, total: integer(data.total) }
     },
     async open(
       issue: WeeklyIssue,
@@ -295,7 +296,7 @@ export function parseWeeklyDocument(
   const content = object(doc.content)
   const manifest = object(content.layoutManifest)
   requireValue(
-    content.schemaVersion === '1' && /^v(?:[1-9]|10|11)$/.test(string(manifest.rendererVersion))
+    content.schemaVersion === '1' && /^v(?:[1-9]|1[0-3])$/.test(string(manifest.rendererVersion))
   )
   const metadata = object(doc.canonicalMetadata)
   const snapshot = content.templateSnapshot ? object(content.templateSnapshot) : {}
