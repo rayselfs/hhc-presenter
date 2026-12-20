@@ -1,7 +1,8 @@
+import { toast } from '@heroui/react/toast'
 import React, { useCallback } from 'react'
 import { useBibleFolderStore } from '@renderer/stores/folder'
 import { useBibleStore } from '@renderer/stores/bible'
-import { useBibleSettingsStore } from '@renderer/stores/bible-settings'
+import { selectSavedBibleVersion } from '@renderer/lib/bible-saved-version'
 import { formatVerseReferenceShort } from '@renderer/lib/bible-utils'
 import { getBibleProjectionSettingsPayload } from '@renderer/lib/bible-projection-settings'
 import { startBibleProjection } from '@renderer/lib/projection-actions'
@@ -52,19 +53,13 @@ export function CustomFolderTab({
 
   const handleVerseDoubleClick = useCallback(
     (item: VerseItemRecord) => {
-      const { content, versions } = useBibleStore.getState()
-      const { selectedVersionId, setSelectedVersionId } = useBibleSettingsStore.getState()
-
-      const targetVersionId =
-        item.versionId && versions.some((v) => v.id === item.versionId)
-          ? item.versionId
-          : selectedVersionId
-      if (targetVersionId !== selectedVersionId) {
-        setSelectedVersionId(targetVersionId)
+      const targetVersionId = selectSavedBibleVersion(item.versionId)
+      if (targetVersionId === undefined) {
+        toast.warning(t('toast.bibleVersionUnavailable'))
+        return
       }
-
       navigateTo({ bookNumber: item.bookNumber, chapter: item.chapter, verse: item.verse })
-      const books = content?.get(targetVersionId)
+      const books = useBibleStore.getState().content?.get(targetVersionId)
       const book = books?.find((b) => b.number === item.bookNumber)
       const chapter = book?.chapters.find((c) => c.number === item.chapter)
       if (!chapter) return
@@ -83,7 +78,7 @@ export function CustomFolderTab({
       void startBibleProjection(payloads, { startProjection })
       onProjected?.({ bookNumber: item.bookNumber, chapter: item.chapter, verse: item.verse })
     },
-    [navigateTo, startProjection, onProjected]
+    [navigateTo, startProjection, onProjected, t]
   )
 
   const getItemReference = useCallback(

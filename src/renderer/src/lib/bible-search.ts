@@ -244,7 +244,11 @@ async function doInitialize(
   }
 }
 
-async function buildBackgroundCache(version: BibleVersion, books: BibleBook[]): Promise<void> {
+export async function buildBackgroundCache(
+  version: BibleVersion,
+  books: BibleBook[]
+): Promise<void> {
+  await initPromise
   const existing = await loadFlexSearchCache(version.id, version.updatedAt)
   if (existing) {
     buildVerseLookup(version.id, books)
@@ -264,9 +268,11 @@ export async function switchVersionIndex(
   version: BibleVersion,
   books: BibleBook[]
 ): Promise<void> {
-  if (activeVersionId === versionId) return
-
   const gen = ++switchGeneration
+  await initPromise
+  if (gen !== switchGeneration || activeVersionId === versionId) return
+  // The worker may already be replacing the old index when a new selection arrives.
+  activeVersionId = null
   const { setIndexReady } = useBibleSearchStore.getState()
   setIndexReady(false)
 

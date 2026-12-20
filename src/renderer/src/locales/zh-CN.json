@@ -1226,6 +1226,7 @@
     "projectionOpenFailed": "开启投影窗口失败",
     "projectionCloseFailed": "关闭投影窗口失败",
     "settingsReset": "设置已重置为默认值",
+    "bibleVersionUnavailable": "指定的译本尚未就绪，请待译本加载后再试。",
     "bibleIndexFailed": "加载此版本的搜索索引失败",
     "updateAvailable": "有可用的更新 {{version}}",
     "updateCheckFailed": "检查更新失败",

@@ -1,7 +1,8 @@
+import { toast } from '@heroui/react/toast'
 import { useEffect, useMemo, useRef } from 'react'
 import { useBibleHistoryStore } from '@renderer/stores/bible-history'
 import { useBibleStore } from '@renderer/stores/bible'
-import { useBibleSettingsStore } from '@renderer/stores/bible-settings'
+import { selectSavedBibleVersion } from '@renderer/lib/bible-saved-version'
 import { formatVerseReferenceShort } from '@renderer/lib/bible-utils'
 import type { VerseItem } from '@shared/types/folder'
 import { ScrollShadow } from '@heroui/react/scroll-shadow'
@@ -44,14 +45,10 @@ export function HistoryTab(): React.JSX.Element | null {
   }, [items])
 
   const handleNavigate = (item: VerseItem): void => {
-    const { selectedVersionId, setSelectedVersionId } = useBibleSettingsStore.getState()
-    const { versions } = useBibleStore.getState()
-    const targetVersionId =
-      item.versionId && versions.some((v) => v.id === item.versionId)
-        ? item.versionId
-        : selectedVersionId
-    if (targetVersionId !== selectedVersionId) {
-      setSelectedVersionId(targetVersionId)
+    const targetVersionId = selectSavedBibleVersion(item.versionId)
+    if (targetVersionId === undefined) {
+      toast.warning(t('toast.bibleVersionUnavailable'))
+      return
     }
     navigateTo({
       bookNumber: item.bookNumber,

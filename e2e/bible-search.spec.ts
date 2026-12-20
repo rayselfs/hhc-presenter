@@ -15,6 +15,7 @@ test('three cold Bible indexes stay isolated through version switching and reloa
   context
 }) => {
   const errors: string[] = []
+  const downloads: number[] = []
   page.on('pageerror', (error) => errors.push(error.message))
   await context.route('**/api/account/v1/session', (route) =>
     route.fulfill({ json: { authenticated: false } })
@@ -22,6 +23,7 @@ test('three cold Bible indexes stay isolated through version switching and reloa
   await context.route('**/api/bible/v2/versions', (route) => route.fulfill({ json: versions }))
   await context.route('**/api/bible/v1/content/*', (route) => {
     const id = Number(new URL(route.request().url()).pathname.split('/').at(-1))
+    downloads.push(id)
     const events = [
       { type: 'start' },
       {
@@ -79,19 +81,38 @@ test('three cold Bible indexes stay isolated through version switching and reloa
       page.getByRole('button').filter({ hasText: `${words[version - 1]}充滿生命` })
     ).toBeVisible()
   }
-  await page.reload()
-  await page.getByTestId('bible-search-bar').getByRole('button').click()
-  await page.locator('[data-bible-search]').fill(words[0])
-  await page.locator('[data-bible-search]').press('Enter')
-  await page
-    .getByRole('button')
-    .filter({ hasText: `${words[0]}充滿生命` })
-    .click()
-  const popup = context.waitForEvent('page')
-  await page.locator('[data-verse-number="1"]').click()
-  const projection = await popup
-  await expect(projection.getByText(`${words[0]}充滿生命`, { exact: true })).toBeVisible()
-  await page.keyboard.press('ArrowDown')
-  await expect(projection.getByText(`${words[0]}直到永遠`, { exact: true })).toBeVisible()
+  // A cold catalogue must not delay local search or projection.
+  expect(downloads.sort()).toEqual([1, 2, 3])
+  downloads.length = 0
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let waiting = false
+  await context.route('**/api/bible/v2/versions', async (route) => {
+    waiting = true
+    await gate
+    await route.fulfill({ json: versions })
+  })
+  try {
+    await page.reload()
+    await page.getByTestId('bible-search-bar').getByRole('button').click()
+    await page.locator('[data-bible-search]').fill(words[0])
+    await page.locator('[data-bible-search]').press('Enter')
+    await page
+      .getByRole('button')
+      .filter({ hasText: `${words[0]}充滿生命` })
+      .click()
+    const popup = context.waitForEvent('page')
+    await page.locator('[data-verse-number="1"]').click()
+    const projection = await popup
+    await expect(projection.getByText(`${words[0]}充滿生命`, { exact: true })).toBeVisible()
+    await page.keyboard.press('ArrowDown')
+    await expect(projection.getByText(`${words[0]}直到永遠`, { exact: true })).toBeVisible()
+    expect(waiting).toBe(true)
+    expect(downloads).toEqual([])
+  } finally {
+    release()
+  }
   expect(errors).toEqual([])
 })

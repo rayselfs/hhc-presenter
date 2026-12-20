@@ -1,8 +1,11 @@
+import { toast } from '@heroui/react/toast'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import type { FolderRecord, VerseItemRecord } from '@shared/types/folder'
 import { CustomFolderTab } from '../CustomFolderTab'
 import { ShortcutScopeProvider } from '@renderer/contexts/ShortcutScopeContext'
+
+vi.mock('@heroui/react/toast', () => ({ toast: { warning: vi.fn() } }))
 
 const mockNavigateTo = vi.fn()
 const mockAddFolder = vi.fn()
@@ -325,6 +328,14 @@ describe('CustomFolderTab', () => {
       expect(screen.getByRole('dialog')).toBeInTheDocument()
     })
     expect(screen.getByText('Create New Folder')).toBeInTheDocument()
+  })
+
+  it('keeps the current passage when the requested translation is not ready', () => {
+    itemsResult = [{ ...mockVerseItem, versionId: 2 }]
+    render(<CustomFolderTab />)
+    fireEvent.doubleClick(screen.getByText('創世記 1:1').closest('[role="option"]')!)
+    expect(mockNavigateTo).not.toHaveBeenCalled()
+    expect(toast.warning).toHaveBeenCalledWith('toast.bibleVersionUnavailable')
   })
 
   it('clicking folder navigates into it', () => {
