@@ -16,7 +16,10 @@ const issue: WeeklyIssue = {
 const receiptId = '00000000-0000-4000-8000-000000000003'
 const requestId = '00000000-0000-4000-8000-000000000004'
 const auth = { getAccessToken: async () => 'old', refreshAfterUnauthorized: async () => 'new' }
-function fixture(): { document: Record<string, unknown>; access: Record<string, unknown> } {
+function fixture(rendererVersion = 'v11'): {
+  document: Record<string, unknown>
+  access: Record<string, unknown>
+} {
   const validated = Date.now()
   const identity = {
     documentId: issue.documentId,
@@ -41,7 +44,7 @@ function fixture(): { document: Record<string, unknown>; access: Record<string, 
         schemaVersion: '1',
         pages: [{ id: 'cover' }, { id: 'p2' }],
         layoutManifest: {
-          rendererVersion: 'v11',
+          rendererVersion,
           pages: [
             {
               pageId: 'cover',
@@ -117,6 +120,22 @@ describe('weekly reader contract', () => {
       ['封底', '內容3。']
     ])
   })
+  it.each(['v1', 'v11', 'v12', 'v13'])('reads printed fragments from %s', (version) => {
+    const data = fixture(version)
+    const result = parseWeeklyDocument(data, issue, 'subject')
+    expect(result.pages.map((page) => page.blocks.at(-1)?.fragments[0].text)).toEqual([
+      '𩸽光',
+      '照'
+    ])
+    expect(() => parseWeeklyDocument(data, issue, 'other')).toThrow()
+    const expired = Date.now() - 1000
+    data.access.validatedAt = new Date(expired - 604800000).toISOString()
+    data.access.offlineValidUntil = new Date(expired).toISOString()
+    expect(() => parseWeeklyDocument(data, issue, 'subject')).toThrow()
+  })
+  it.each(['v0', 'v14', 'v013', 'v13-beta'])('rejects unknown renderer %s', (version) => {
+    expect(() => parseWeeklyDocument(fixture(version), issue, 'subject')).toThrow()
+  })
   it('uses exact edition entitlements', async () => {
     const fetcher = vi.fn(async () =>
       Response.json({
@@ -141,13 +160,13 @@ describe('weekly reader contract', () => {
     }
     const fetcher = async (): Promise<Response> =>
       Response.json({
-        data: { items: [row, { ...row, onlineRevision: null }], total: 27, offset: 0, limit: 20 }
+        data: { items: [row, { ...row, onlineRevision: null }], total: 27, offset: 0, limit: 100 }
       })
     const client = createWeeklyClient('https://example.test', auth, fetcher)
     await expect(client.list(issue, 0)).resolves.toEqual({
       total: 27,
       offset: 0,
-      limit: 20,
+      limit: 100,
       items: [issue]
     })
   })

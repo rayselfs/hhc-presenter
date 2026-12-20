@@ -49,12 +49,19 @@ function Archive({
   authRef.current = auth
   const navigate = useNavigate()
   const { mode } = useParams()
-  const { ensureProjectionOpen, getProjectionIntentRevision } = useProjection()
+  const {
+    ensureProjectionOpen,
+    getProjectionIntentRevision,
+    isProjectionOpen,
+    getProjectionSnapshot,
+    closeProjection
+  } = useProjection()
   const [issues, setIssues] = useState<WeeklyIssue[]>([])
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState('')
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<'list' | 'open' | 'updated' | null>(null)
+  const [listFailed, setListFailed] = useState(false)
+  const [error, setError] = useState<'open' | 'updated' | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [opening, setOpening] = useState<string | null>(null)
   const [current, setCurrent] = useState<{ issue: WeeklyIssue; document: WeeklyDocument } | null>(
@@ -67,31 +74,34 @@ function Archive({
     const controller = new AbortController()
     async function load(): Promise<void> {
       setLoading(true)
+      setListFailed(false)
       setError((previous) => (previous === 'updated' ? previous : null))
+      setIssues([])
       try {
-        const all: WeeklyIssue[] = []
-        for (const edition of editions) {
-          let offset = 0
-          do {
-            const page = await listWeeklyIssues(edition, offset, authRef.current, controller.signal)
-            controller.signal.throwIfAborted()
-            all.push(...page.items)
-            if (page.limit <= 0 || page.offset !== offset) throw new Error('Invalid archive page')
-            offset += page.limit
-            if (offset >= page.total) break
-          } while (!controller.signal.aborted)
-        }
-        setIssues(
-          Array.from(new Map(all.map((issue) => [issueKey(issue), issue])).values()).sort(
-            (a, b) =>
-              b.issueDate.localeCompare(a.issueDate) || (b.issueNumber ?? 0) - (a.issueNumber ?? 0)
+        const all = new Map<string, WeeklyIssue>()
+        // Show the newest page of each edition before fetching older issues.
+        const queue = editions.map((edition) => ({ edition, offset: 0 }))
+        while (queue.length) {
+          const { edition, offset } = queue.shift()!
+          const page = await listWeeklyIssues(edition, offset, authRef.current, controller.signal)
+          controller.signal.throwIfAborted()
+          if (page.limit <= 0 || page.offset !== offset) throw new Error('Invalid archive page')
+          for (const issue of page.items) all.set(issueKey(issue), issue)
+          setIssues(
+            Array.from(all.values()).sort(
+              (a, b) =>
+                b.issueDate.localeCompare(a.issueDate) ||
+                (b.issueNumber ?? 0) - (a.issueNumber ?? 0)
+            )
           )
-        )
+          const next = offset + page.limit
+          if (next < page.total) queue.push({ edition, offset: next })
+        }
       } catch (cause) {
         if (!controller.signal.aborted) {
           const status = errorStatus(cause)
           if (status === 401 || status === 403) invalidateWeeklyAccess()
-          else setError('list')
+          else setListFailed(true)
         }
       } finally {
         if (!controller.signal.aborted) setLoading(false)
@@ -107,6 +117,7 @@ function Archive({
   }, [mode])
 
   async function open(issue: WeeklyIssue): Promise<void> {
+    if (opening) return
     const key = issueKey(issue)
     pending.current?.abort()
     const controller = new AbortController()
@@ -117,9 +128,10 @@ function Archive({
     setSelected(key)
     setError(null)
     const intent = getProjectionIntentRevision()
+    const windowReady = ensureProjectionOpen()
     try {
       const [windowResult, document] = await Promise.all([
-        ensureProjectionOpen(),
+        windowReady,
         openWeeklyIssue(issue, authRef.current, id, controller.signal)
       ])
       controller.signal.throwIfAborted()
@@ -138,6 +150,18 @@ function Archive({
           setError('updated')
           setAttempt((value) => value + 1)
         } else setError('open')
+      }
+      // Only dismiss the empty window opened for this request, never another live projection.
+      if (!isProjectionOpen) {
+        const result = await windowReady.catch(() => null)
+        if (
+          result?.ok &&
+          pending.current === controller &&
+          getProjectionIntentRevision() === intent &&
+          !getProjectionSnapshot()
+        ) {
+          await closeProjection().catch(() => undefined)
+        }
       }
     } finally {
       if (!controller.signal.aborted) setOpening(null)
@@ -176,24 +200,34 @@ function Archive({
       </div>
       {loading && <p role="status">{t('bulletins.loading')}</p>}
       {error === 'updated' && <p role="status">{t('bulletins.updated')}</p>}
-      {(error === 'list' || error === 'open') && (
+      {listFailed && (
         <div role="alert" className="flex items-center gap-3">
-          {t(error === 'list' ? 'bulletins.listError' : 'bulletins.openError')}
+          {t('bulletins.listError')}
+          <button
+            disabled={opening !== null}
+            className="underline"
+            onClick={() => setAttempt((value) => value + 1)}
+          >
+            {t('bulletins.retry')}
+          </button>
+        </div>
+      )}
+      {error === 'open' && (
+        <div role="alert" className="flex items-center gap-3">
+          {t('bulletins.openError')}
           <button
             className="underline"
+            disabled={opening !== null}
             onClick={() => {
-              if (error === 'list') setAttempt((value) => value + 1)
-              else {
-                const issue = issues.find((item) => issueKey(item) === selected)
-                if (issue) void open(issue)
-              }
+              const issue = issues.find((item) => issueKey(item) === selected)
+              if (issue) void open(issue)
             }}
           >
             {t('bulletins.retry')}
           </button>
         </div>
       )}
-      {!loading && !error && !visible.length && (
+      {!loading && !listFailed && !error && !visible.length && (
         <p role="status">{t(search ? 'bulletins.noMatches' : 'bulletins.empty')}</p>
       )}
       {opening && <p role="status">{t('bulletins.opening')}</p>}
@@ -204,6 +238,7 @@ function Archive({
             <li key={key}>
               <button
                 type="button"
+                disabled={opening !== null}
                 aria-pressed={key === selected}
                 className="flex w-full items-center gap-4 rounded-lg px-3 py-3 text-start hover:bg-surface aria-pressed:bg-accent/10 focus-visible:outline-accent"
                 onClick={() => setSelected(key)}
