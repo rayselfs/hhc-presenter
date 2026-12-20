@@ -1,3 +1,4 @@
+import { tone } from './helpers/music-pads'
 import { _electron, expect, test, type BrowserContext, type Page } from '@playwright/test'
 import { createHash } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -213,6 +214,47 @@ async function verifyReader(page: Page, waitForProjection: () => Promise<Page>):
   await page.getByRole('button', { name: /Next page|下一頁|下一页/ }).click()
   await expect(nextProjection.locator('mark').first()).toHaveText(marked)
 }
+
+test('keeps the live bulletin on the same page while opening and returning from music', async ({
+  page,
+  context
+}) => {
+  await installBrowserApi(context, true)
+  await page.goto('/')
+  await completeOnboarding(page)
+  await page.locator('a[href="#/music"]').click()
+  await page.getByTestId('music-enable').click()
+  await page.getByTestId('music-edit').click()
+  await page.getByTestId('pad-0').click()
+  await page.getByTestId('pad-upload').setInputFiles({
+    name: '990.wav',
+    mimeType: 'audio/wav',
+    buffer: tone(990)
+  })
+  await expect(page.getByTestId('pad-0')).toContainText('990')
+  await page.getByTestId('pad-mode').selectOption('toggle')
+  await page.getByTestId('pad-loop').check()
+  await page.getByTestId('music-live').click()
+  await page.getByTestId('music-prepare').click()
+  await page.getByTestId('pad-0').click()
+  await page.getByTestId('music-back').click()
+  await page.locator('a[href="#/bulletins"]').click()
+  const ready = context.waitForEvent('page')
+  await page.getByRole('button', { name: /1800-Testimony/ }).dblclick()
+  const projection = await ready
+  await expect(projection.getByText('Cover reading', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: /Next page|下一頁|下一页/ }).click()
+  const passage = '[data-bulletin-sentence="p1-s0"]'
+  await expect(projection.locator(passage)).toBeVisible()
+  await page.getByTestId('music-panic').locator('..').getByRole('button').first().click()
+  await expect(page.locator('.music-workbench')).toBeVisible()
+  await page.keyboard.press('ArrowRight')
+  await expect(projection.locator(passage)).toBeVisible()
+  await page.getByTestId('music-back').click()
+  await expect(page.locator(passage)).toBeVisible()
+  await expect(projection.locator(passage)).toBeVisible()
+  await page.getByTestId('music-panic').click()
+})
 
 test('weekly archive searches authorized online issues and follows paper pages, highlights and scroll', async ({
   page,

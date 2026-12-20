@@ -1,6 +1,6 @@
 {
   "name": "hhc-presenter",
-  "version": "2.10.0",
+  "version": "3.0.0",
   "description": "A projection system designed for church services.",
   "license": "GPL-3.0-or-later",
   "main": "./out/main/index.js",
@@ -110,7 +110,7 @@
     "rollup-plugin-visualizer": "^7.0.1",
     "serwist": "9.5.13",
     "typescript": "^5.9.3",
-    "vite": "^7.3.7",
+    "vite": "^7.3.8",
     "vitest": "^4.1.2"
   },
   "overrides": {
@@ -133,6 +133,7 @@
     "tar@^7": "8.1.7",
     "temp": {
       "rimraf": "file:build/packaging/temp-cleanup"
-    }
+    },
+    "semver@^7": "7.8.6"
   }
 }

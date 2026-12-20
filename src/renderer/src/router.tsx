@@ -8,6 +8,7 @@ import WelcomePage from '@renderer/pages/WelcomePage'
 
 const CameraWorkspacePage = lazy(() => import('@renderer/pages/CameraWorkspacePage'))
 const BulletinsPage = lazy(() => import('@renderer/pages/BulletinsPage'))
+const MusicPage = lazy(() => import('@renderer/pages/MusicPage'))
 const TimerPage = lazy(() => import('@renderer/pages/TimerPage'))
 const BiblePage = lazy(() => import('@renderer/pages/BiblePage'))
 const FilesPage = lazy(() => import('@renderer/pages/FilesPage'))
@@ -56,6 +57,15 @@ const controlRoutes = [
         element: (
           <Suspense fallback={null}>
             <CameraWorkspacePage />
+          </Suspense>
+        ),
+        ErrorBoundary: RouteError
+      },
+      {
+        path: 'music',
+        element: (
+          <Suspense fallback={null}>
+            <MusicPage />
           </Suspense>
         ),
         ErrorBoundary: RouteError

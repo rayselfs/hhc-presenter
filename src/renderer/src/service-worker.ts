@@ -26,6 +26,7 @@ new Serwist({
     },
     {
       matcher: ({ url }) =>
+        url.pathname === '/favicon.ico' ||
         url.pathname.endsWith('.woff2') ||
         /\/assets\/pdf(?:\.|-)/.test(url.pathname) ||
         /\/assets\/aiden0z-pptx-renderer/.test(url.pathname) ||

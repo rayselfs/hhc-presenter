@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next'
 import { useLocation, Link, useNavigate } from 'react-router-dom'
 import {
   Timer,
+  AudioLines,
   BookOpen,
   ChevronDown,
   ChevronRight,
@@ -108,6 +109,7 @@ export default function Sidebar(): React.JSX.Element {
   const topItems: NavItem[] = [
     { to: '/timer', icon: Timer, label: t('nav.timer') },
     { to: '/bible', icon: BookOpen, label: t('nav.bible') },
+    { to: '/music', icon: AudioLines, label: t('music.title') },
     { to: '/camera', icon: Camera, label: t('camera.title') }
   ]
 
@@ -116,7 +118,9 @@ export default function Sidebar(): React.JSX.Element {
   const activeSubItem = mediaItems.find((item) => location.pathname === item.to)
   const MediaGroupIcon = activeSubItem ? activeSubItem.icon : Film
   const navigateSafely = (path: string): void => {
-    void runPresentationSafeAction(() => navigate(path))
+    void runPresentationSafeAction(() =>
+      path === '/music' ? navigate(path, { state: { fromPresenter: true } }) : navigate(path)
+    )
   }
   const handleLinkClick = (event: React.MouseEvent, path: string): void => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)

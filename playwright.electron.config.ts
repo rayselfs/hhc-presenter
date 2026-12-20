@@ -3,6 +3,7 @@ import { defineConfig } from '@playwright/test'
 export default defineConfig({
   testDir: './e2e',
   testMatch: [
+    'electron-music-pads.spec.ts',
     'electron-packaged.spec.ts',
     'electron-auth-recovery.spec.ts',
     'electron-ui-follow-up.spec.ts',

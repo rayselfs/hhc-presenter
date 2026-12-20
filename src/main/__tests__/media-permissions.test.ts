@@ -48,3 +48,38 @@ it('restricts capture to main contents while retaining existing audio capture', 
   })
   expect(result).toEqual([true, true, false, false])
 })
+
+it('only grants basic MIDI to the control frame in both permission handlers', async () => {
+  const { registerMediaPermissions } = await import('../media-permissions')
+  const main = { getURL: () => 'file:///app/index.html#/music' } as Electron.WebContents
+  const other = {} as Electron.WebContents
+  const session = {
+    setPermissionCheckHandler(handler) {
+      for (const [contents, frame, permission, expected] of cases) {
+        expect(
+          handler!(contents, permission, 'file://', {
+            requestingUrl: main.getURL(),
+            isMainFrame: frame
+          })
+        ).toBe(expected)
+      }
+    },
+    setPermissionRequestHandler(handler) {
+      for (const [contents, frame, permission, expected] of cases) {
+        const decisions: boolean[] = []
+        handler!(contents, permission, (value) => decisions.push(value), {
+          requestingUrl: main.getURL(),
+          isMainFrame: frame
+        })
+        expect(decisions).toEqual([expected])
+      }
+    }
+  } as Electron.Session
+  const cases = [
+    [other, true, 'midi', false],
+    [main, false, 'midi', false],
+    [main, true, 'midiSysex', false],
+    [main, true, 'midi', true]
+  ] as const
+  registerMediaPermissions(session, () => main)
+})

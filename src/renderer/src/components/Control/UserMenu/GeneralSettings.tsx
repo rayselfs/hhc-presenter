@@ -1,3 +1,4 @@
+import { useMusicEngine, useMidiInput } from '@renderer/contexts/MusicEngineContext'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Switch } from '@heroui/react/switch'
@@ -36,6 +37,8 @@ export default function GeneralSettings({
   const setProjectionDisplayId = useSettingsStore((s) => s.setProjectionDisplayId)
   const resetSettings = useSettingsStore((s) => s.resetSettings)
   const resetToDefaults = useSettingsStore((s) => s.resetToDefaults)
+  const music = useMusicEngine()
+  const midi = useMidiInput()
   const confirm = useConfirm()
   const { signOut } = useHhcAuth()
   const [displays, setDisplays] = useState<DisplayInfo[]>([])
@@ -85,6 +88,8 @@ export default function GeneralSettings({
       cancelLabel: t('common.cancel')
     })
     if (!confirmed) return
+    midi?.dispose()
+    music?.shutdown()
     onClearingAllDataChange?.(true)
     try {
       if (isElectron()) await window.api.app.clearUserData()

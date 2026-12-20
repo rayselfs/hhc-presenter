@@ -54,6 +54,7 @@ export default function BulletinPresentation({
     (ranges: BulletinHighlight[]) => useBulletinHighlightsStore.getState().add(edition, ranges),
     [edition]
   )
+  const reader = useRef<HTMLDivElement>(null)
   const scroll = useRef<{ pageId: string; position: BulletinPosition } | null>(null)
   const view = useRef<BulletinProjectionView | null>(null)
 
@@ -109,6 +110,7 @@ export default function BulletinPresentation({
   useEffect(() => {
     function onKey(event: KeyboardEvent): void {
       if (
+        reader.current?.closest('[inert]') ||
         event.defaultPrevented ||
         event.isComposing ||
         event.altKey ||
@@ -156,7 +158,7 @@ export default function BulletinPresentation({
   )
 
   return (
-    <div className="flex h-full flex-col gap-2 bg-background p-3 text-foreground">
+    <div ref={reader} className="flex h-full flex-col gap-2 bg-background p-3 text-foreground">
       <header className="flex flex-wrap items-center gap-2">
         <button type="button" className={control} onClick={onExit} aria-label={t('common.close')}>
           <X size={20} />

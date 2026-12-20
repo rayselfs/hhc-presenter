@@ -152,6 +152,7 @@ export default defineConfig(({ mode }) => {
           rollupFormat: 'iife',
           globPatterns: ['**/*.{js,css,html,ico,png,svg,webmanifest}'],
           globIgnores: [
+            '**/favicon.ico',
             '**/lyrics-runtime/**',
             '**/assets/pdf-*.js',
             '**/assets/pdf.worker-*.js',
@@ -179,6 +180,8 @@ export default defineConfig(({ mode }) => {
       },
       build: {
         minify: 'esbuild',
+        // Keep small font subsets in the same on-demand cache as the larger WOFF2 files.
+        assetsInlineLimit: (path) => (path.endsWith('.woff2') ? false : undefined),
         rollupOptions: {
           output: {
             manualChunks: rendererManualChunk

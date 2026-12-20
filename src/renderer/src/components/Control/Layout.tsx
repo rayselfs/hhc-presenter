@@ -1,6 +1,8 @@
+import { MusicEngineProvider } from '@renderer/contexts/MusicEngineContext'
+import MusicBar from './Music/MusicBar'
 import { CameraSessionProvider } from '@renderer/contexts/CameraSessionContext'
 import { Outlet, useLocation } from 'react-router-dom'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import AppInitializationScreen from '@renderer/components/Control/AppInitializationScreen'
 import Sidebar from '@renderer/components/Control/Sidebar'
 import Header from '@renderer/components/Control/Header/Header'
@@ -15,7 +17,7 @@ import { ProjectionProvider } from '@renderer/contexts/ProjectionContext'
 import { TimerEngineProvider } from '@renderer/contexts/TimerEngineContext'
 import { ContextMenuProvider } from '@renderer/contexts/ContextMenuContext'
 import { ConfirmDialogProvider } from '@renderer/contexts/ConfirmDialogContext'
-import { ShortcutScopeProvider } from '@renderer/contexts/ShortcutScopeContext'
+import { ShortcutScope, ShortcutScopeProvider } from '@renderer/contexts/ShortcutScopeContext'
 import LanRemoteBridge from '@renderer/contexts/LanRemoteBridge'
 import { AppInitContext } from '@renderer/contexts/AppInitContext'
 import { initializeApp } from '@renderer/lib/app-init'
@@ -25,6 +27,8 @@ import { useRefreshWeeklyAccess } from '@renderer/stores/weekly-access'
 import { useAutoUpdateCheck } from '@renderer/hooks/useAutoUpdateCheck'
 import { useHhcAuth } from '@renderer/contexts/HhcAuthContext'
 import { createMeetingWindowsApi } from '@renderer/lib/meeting-windows-api'
+
+const MusicPage = lazy(() => import('@renderer/pages/MusicPage'))
 
 export default function Layout(): React.JSX.Element {
   const [initialized, setInitialized] = useState(false)
@@ -65,9 +69,13 @@ export default function Layout(): React.JSX.Element {
   )
   const location = useLocation()
   const isPresentationWorkspace = location.pathname.startsWith('/presentations')
+  const music = location.pathname === '/music'
   const isMediaWorkspace = location.pathname === '/media'
   const isBulletinWorkspace = location.pathname === '/bulletins/present'
-  const fullWorkspace = isMediaWorkspace || isBulletinWorkspace
+  // Preserve live presenters and their access checks while the operator adjusts music.
+  const musicOverlay =
+    (isMediaWorkspace || isBulletinWorkspace) && location.state?.musicOverlay === true
+  const fullWorkspace = isMediaWorkspace || isBulletinWorkspace || music
   useRefreshWeeklyAccess()
   useAutoUpdateCheck()
 
@@ -110,40 +118,52 @@ export default function Layout(): React.JSX.Element {
       <ShortcutScopeProvider>
         <TimerEngineProvider>
           <ProjectionProvider>
-            <CameraSessionProvider>
-              <ContextMenuProvider>
-                <ConfirmDialogProvider>
-                  <div className="flex h-screen overflow-hidden bg-background text-foreground">
-                    {!fullWorkspace && <Sidebar />}
-                    <div className="flex flex-1 flex-col min-h-0">
-                      {isPresentationWorkspace ? (
-                        <PresentationWorkspaceHeader />
-                      ) : fullWorkspace ? null : (
-                        <Header />
+            <MusicEngineProvider>
+              <CameraSessionProvider>
+                <ContextMenuProvider>
+                  <ConfirmDialogProvider>
+                    <div className="flex h-screen overflow-hidden bg-background text-foreground">
+                      {!fullWorkspace && <Sidebar />}
+                      <div inert={musicOverlay} className="flex flex-1 flex-col min-h-0 min-w-0">
+                        <MusicBar />
+                        {isPresentationWorkspace ? (
+                          <PresentationWorkspaceHeader />
+                        ) : fullWorkspace ? null : (
+                          <Header />
+                        )}
+                        <main
+                          className={
+                            isPresentationWorkspace || fullWorkspace
+                              ? 'flex-1 overflow-hidden'
+                              : 'flex-1 overflow-y-auto py-4 px-3'
+                          }
+                        >
+                          <Outlet />
+                        </main>
+                      </div>
+                      {musicOverlay && (
+                        <div className="absolute inset-0 z-10">
+                          <ShortcutScope name="music">
+                            <Suspense fallback={null}>
+                              <MusicPage />
+                            </Suspense>
+                          </ShortcutScope>
+                        </div>
                       )}
-                      <main
-                        className={
-                          isPresentationWorkspace || fullWorkspace
-                            ? 'flex-1 overflow-hidden'
-                            : 'flex-1 overflow-y-auto py-4 px-3'
-                        }
-                      >
-                        <Outlet />
-                      </main>
+                      {!fullWorkspace && <FloatingTimer />}
                     </div>
-                    {!fullWorkspace && <FloatingTimer />}
-                  </div>
-                  <ConfirmDialog />
+                    <ConfirmDialog />
 
-                  <PresentationNavigationGuard />
+                    <PresentationNavigationGuard />
 
-                  <TimerProjectionBridge />
-                  <MediaProjectionBridge onHhcAccessRevoked={handleHhcProjectionAccessRevoked} />
-                  <LanRemoteBridge />
-                  <ProjectionRecoveryNotice />
-                </ConfirmDialogProvider>
-              </ContextMenuProvider>
-            </CameraSessionProvider>
+                    <TimerProjectionBridge />
+                    <MediaProjectionBridge onHhcAccessRevoked={handleHhcProjectionAccessRevoked} />
+                    <LanRemoteBridge />
+                    <ProjectionRecoveryNotice />
+                  </ConfirmDialogProvider>
+                </ContextMenuProvider>
+              </CameraSessionProvider>
+            </MusicEngineProvider>
           </ProjectionProvider>
         </TimerEngineProvider>
       </ShortcutScopeProvider>
