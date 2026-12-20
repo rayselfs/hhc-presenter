@@ -153,18 +153,15 @@ function Archive({
       }
       // Only dismiss the empty window opened for this request, never another live projection.
       if (!isProjectionOpen) {
-        await windowReady
-          .then((result) => {
-            if (
-              result.ok &&
-              pending.current === controller &&
-              getProjectionIntentRevision() === intent &&
-              !getProjectionSnapshot()
-            ) {
-              return closeProjection()
-            }
-          })
-          .catch(() => undefined)
+        const result = await windowReady.catch(() => null)
+        if (
+          result?.ok &&
+          pending.current === controller &&
+          getProjectionIntentRevision() === intent &&
+          !getProjectionSnapshot()
+        ) {
+          await closeProjection().catch(() => undefined)
+        }
       }
     } finally {
       if (!controller.signal.aborted) setOpening(null)
