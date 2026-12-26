@@ -1158,6 +1158,109 @@ describe('FileProjection copied media identity', () => {
     expect(pdf.getPage).toHaveBeenCalledWith(50)
   })
 
+  function showPhoto(id: string, revision: number, sourceExpiresAt?: number): React.JSX.Element {
+    return (
+      <FileProjection
+        initialItemId={id}
+        initialBlobId={id}
+        initialMimeType="image/jpeg"
+        fileName={id}
+        initialContentRevision={revision}
+        sourceExpiresAt={sourceExpiresAt}
+      />
+    )
+  }
+
+  it('keeps the local photo until its replacement decodes and ignores a skipped photo', async () => {
+    const first = { url: 'blob:first', revoke: vi.fn() }
+    const second = { url: 'blob:second', revoke: vi.fn() }
+    const third = { url: 'blob:third', revoke: vi.fn() }
+    mockGetFileSource
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce(second)
+      .mockResolvedValueOnce(third)
+    const { findByAltText, getByRole, rerender, unmount } = render(showPhoto('first', 1))
+    const visible = await findByAltText('first')
+    fireEvent.load(visible)
+    const skipped = Promise.withResolvers<void>()
+    const next = Promise.withResolvers<void>()
+    const decode = vi.fn().mockReturnValueOnce(skipped.promise).mockReturnValueOnce(next.promise)
+    const mockImage = vi.spyOn(globalThis, 'Image').mockImplementation(function () {
+      return Object.assign(document.createElement('img'), { decode })
+    })
+    try {
+      rerender(showPhoto('second', 2))
+      await waitFor(() => expect(decode).toHaveBeenCalledOnce())
+      expect(getByRole('img')).toBe(visible)
+      expect(visible).toHaveAttribute('alt', 'first')
+      rerender(showPhoto('third', 3))
+      await waitFor(() => expect(decode).toHaveBeenCalledTimes(2))
+      await act(async () => skipped.resolve())
+      expect(second.revoke).toHaveBeenCalledOnce()
+      expect(getByRole('img')).toBe(visible)
+      expect(visible).toHaveAttribute('alt', 'first')
+      expect(first.revoke).not.toHaveBeenCalled()
+      expect(mockProjectionSend).toHaveBeenCalledOnce()
+      await act(async () => next.resolve())
+      expect(getByRole('img')).toHaveAttribute('src', third.url)
+      expect(getByRole('img')).toHaveAttribute('alt', 'third')
+      expect(first.revoke).toHaveBeenCalledOnce()
+      fireEvent.load(getByRole('img'))
+      expect(mockProjectionSend).toHaveBeenLastCalledWith(
+        'file:render-status',
+        expect.objectContaining({ itemId: 'third', status: 'ready' })
+      )
+      unmount()
+      expect(third.revoke).toHaveBeenCalledOnce()
+    } finally {
+      mockImage.mockRestore()
+    }
+  })
+
+  it('keeps the last successful photo on decode failure and accepts returning to it', async () => {
+    const { findByAltText, getByRole, rerender } = render(showPhoto('first', 1))
+    const visible = await findByAltText('first')
+    fireEvent.load(visible)
+    const decode = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('bad photo'))
+      .mockResolvedValueOnce(undefined)
+    const mockImage = vi.spyOn(globalThis, 'Image').mockImplementation(function () {
+      return Object.assign(document.createElement('img'), { decode })
+    })
+    try {
+      rerender(showPhoto('bad', 2))
+      await waitFor(() =>
+        expect(mockProjectionSend).toHaveBeenLastCalledWith(
+          'file:render-status',
+          expect.objectContaining({ itemId: 'bad', status: 'failed', reason: 'decode-failed' })
+        )
+      )
+      expect(getByRole('img')).toBe(visible)
+      rerender(showPhoto('first', 3))
+      await waitFor(() => expect(getByRole('img')).not.toBe(visible))
+      fireEvent.load(getByRole('img'))
+      expect(mockProjectionSend).toHaveBeenLastCalledWith(
+        'file:render-status',
+        expect.objectContaining({ itemId: 'first', contentRevision: 3, status: 'ready' })
+      )
+    } finally {
+      mockImage.mockRestore()
+    }
+  })
+
+  it.each(['limited', 'next'])(
+    'drops a time-limited photo before loading %s without its deadline',
+    async (id) => {
+      const { findByAltText, rerender } = render(showPhoto('limited', 1, Date.now() + 60000))
+      const visible = await findByAltText('limited')
+      fireEvent.load(visible)
+      rerender(showPhoto(id, 2))
+      expect(visible).not.toBeInTheDocument()
+      await findByAltText(id)
+    }
+  )
+
   it('keeps a decoded image through source renewal and rejects late completion after replacement', async () => {
     const props = { initialItemId: 'image', initialBlobId: 'blob', initialMimeType: 'image/png' }
     const { container, rerender } = render(
@@ -1165,10 +1268,10 @@ describe('FileProjection copied media identity', () => {
     )
     await waitFor(() => expect(container.querySelector('img')).not.toBeNull())
     fireEvent.load(container.querySelector('img')!)
-    const preloads: HTMLImageElement[] = []
+    const preloads: Array<() => void> = []
     const mockImage = vi.spyOn(globalThis, 'Image').mockImplementation(function () {
       const image = document.createElement('img')
-      preloads.push(image)
+      image.decode = () => new Promise<void>((resolve) => preloads.push(resolve))
       return image
     })
     try {
@@ -1181,8 +1284,9 @@ describe('FileProjection copied media identity', () => {
       )
       await waitFor(() => expect(preloads).toHaveLength(1))
       expect(container.querySelector('img')).toHaveAttribute('src', 'https://source/old')
-      await act(async () => fireEvent.load(preloads[0]))
+      await act(async () => preloads[0]())
       expect(container.querySelector('img')).toHaveAttribute('src', 'https://source/new')
+      fireEvent.load(container.querySelector('img')!)
       rerender(
         <FileProjection
           {...props}
@@ -1200,7 +1304,7 @@ describe('FileProjection copied media identity', () => {
           initialContentRevision={4}
         />
       )
-      await act(async () => fireEvent.load(preloads[1]))
+      await act(async () => preloads[1]())
       await waitFor(() =>
         expect(container.querySelector('img')).toHaveAttribute('src', 'https://source/different')
       )

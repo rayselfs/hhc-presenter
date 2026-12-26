@@ -2,10 +2,12 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from '@heroui/react/toast'
 import { useTranslation } from 'react-i18next'
 import { ChevronLeft, ChevronRight, AlignJustify, Maximize2 } from 'lucide-react'
-import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from 'pdfjs-dist'
+import type { PDFDocumentLoadingTask, PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist'
 import type { FileItemRecord } from '@shared/types/folder'
 import { getFileSource, openFileExplorerDB } from '@renderer/lib/file-explorer-db'
 import { getBlobId } from '@renderer/lib/blob-identity'
+import { loadPdfjsLib } from '@renderer/lib/pdfjs-loader'
+import { getPdfViewport, measurePdfPages } from '@renderer/lib/pdf-render'
 import { useMediaProjectionStore } from '@renderer/stores/media-projection'
 import { usePresenterCommands } from '@renderer/contexts/PresenterCommandContext'
 import { usePreviewCacheContext } from '@renderer/contexts/PreviewCacheContext'
@@ -15,7 +17,17 @@ interface PdfPreviewProps {
   item: FileItemRecord
 }
 
-import { loadPdfjsLib } from '@renderer/lib/pdfjs-loader'
+function sizeScrollPage(
+  canvas: HTMLCanvasElement,
+  { width, height }: { width: number; height: number }
+): void {
+  Object.assign(canvas.style, {
+    width: '100%',
+    maxWidth: `${width}px`,
+    height: 'auto',
+    aspectRatio: `${width} / ${height}`
+  })
+}
 
 function renderPage(
   pdf: PDFDocumentProxy,
@@ -25,13 +37,16 @@ function renderPage(
 ): () => void {
   let cancelled = false
   let task: RenderTask | undefined
+  let renderedPage: PDFPageProxy | undefined
   void pdf
     .getPage(pageNum)
     .then(async (page) => {
       if (cancelled) return
-      const viewport = page.getViewport({ scale: 1.5 })
-      canvas.width = viewport.width
-      canvas.height = viewport.height
+      renderedPage = page
+      const viewport = getPdfViewport(page, 1.5)
+      canvas.width = Math.ceil(viewport.width)
+      canvas.height = Math.ceil(viewport.height)
+      if (canvas.dataset.pageIndex !== undefined) sizeScrollPage(canvas, canvas)
       const context = canvas.getContext('2d')
       if (!context) return
       task = page.render({ canvasContext: context, viewport, canvas })
@@ -44,11 +59,13 @@ function renderPage(
   return () => {
     cancelled = true
     task?.cancel()
+    renderedPage?.cleanup()
   }
 }
 
 export default function PdfPreview({ item }: PdfPreviewProps): React.JSX.Element {
   const { t } = useTranslation()
+  const loadFailedMessage = t('fileExplorer.blobLoadFailed')
   const { sendCommand } = usePresenterCommands()
   const { pdfPageThumbs } = usePreviewCacheContext()
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null)
@@ -139,7 +156,7 @@ export default function PdfPreview({ item }: PdfPreviewProps): React.JSX.Element
           if (!cancelled) {
             setError(true)
             setLoading(false)
-            toast.warning(t('fileExplorer.blobLoadFailed'))
+            toast.warning(loadFailedMessage)
           }
           return
         }
@@ -176,7 +193,7 @@ export default function PdfPreview({ item }: PdfPreviewProps): React.JSX.Element
         if (!cancelled) {
           setError(true)
           setLoading(false)
-          toast.warning(t('fileExplorer.blobLoadFailed'))
+          toast.warning(loadFailedMessage)
         }
       }
     }
@@ -189,7 +206,7 @@ export default function PdfPreview({ item }: PdfPreviewProps): React.JSX.Element
       if (doc) void doc.loadingTask.destroy()
       setPdfDoc(null)
     }
-  }, [blobId, item.id, item.mimeType, remoteSourceUrl, retryToken, setPdfState, t])
+  }, [blobId, item.id, item.mimeType, loadFailedMessage, remoteSourceUrl, retryToken, setPdfState])
 
   useEffect(() => {
     if (!pdfDoc || pdfViewMode !== 'slide') return
@@ -198,64 +215,63 @@ export default function PdfPreview({ item }: PdfPreviewProps): React.JSX.Element
     return renderPage(pdfDoc, currentPage, canvas, () => setError(true))
   }, [pdfDoc, currentPage, pdfViewMode])
 
-  const renderedPagesRef = useRef<Set<number>>(new Set())
-
   useEffect(() => {
     if (!pdfDoc || pdfViewMode !== 'scroll') return
 
-    renderedPagesRef.current = new Set()
-
-    const cancellations: Array<() => void> = []
+    let cancelled = false
+    const cancellations = new Map<number, () => void>()
     const firstCanvas = scrollCanvasRefs.current[0]
     if (firstCanvas) {
-      renderedPagesRef.current.add(0)
-      cancellations.push(renderPage(pdfDoc, 1, firstCanvas, () => setError(true)))
+      cancellations.set(
+        0,
+        renderPage(pdfDoc, 1, firstCanvas, () => setError(true))
+      )
     }
 
     const observer = new IntersectionObserver(
       (entries) => {
+        if (cancelled) return
         for (const entry of entries) {
-          if (entry.isIntersecting) {
-            const canvas = entry.target as HTMLCanvasElement
-            const pageIndex = Number(canvas.dataset.pageIndex)
-            if (!renderedPagesRef.current.has(pageIndex)) {
-              renderedPagesRef.current.add(pageIndex)
-              cancellations.push(renderPage(pdfDoc, pageIndex + 1, canvas, () => setError(true)))
-            }
-            observer.unobserve(canvas)
+          const canvas = entry.target as HTMLCanvasElement
+          const index = Number(canvas.dataset.pageIndex)
+          const cancel = cancellations.get(index)
+          if (entry.isIntersecting && !cancel) {
+            cancellations.set(
+              index,
+              renderPage(pdfDoc, index + 1, canvas, () => setError(true))
+            )
+          } else if (!entry.isIntersecting && cancel) {
+            cancel()
+            cancellations.delete(index)
+            // Keep the CSS geometry while releasing the offscreen pixel buffer.
+            if (canvas.style.aspectRatio) canvas.width = canvas.height = 0
           }
         }
       },
-      { rootMargin: '200px' }
+      { root: scrollContainerRef.current, rootMargin: '200px' }
     )
 
     scrollCanvasRefs.current.forEach((canvas) => {
       if (canvas) observer.observe(canvas)
     })
 
-    let cancelled = false
     const saved = useMediaProjectionStore.getState().typeStates.pdf
     const scroll = saved?.itemId === item.id ? (saved.scrollPage ?? 0) : 0
     const targetIndex = Math.min(pageCount - 1, Math.floor(scroll))
     // Restore geometry before scrolling: unrendered canvases still have the browser's default size.
     if (scroll > 0) {
-      void Promise.all(
-        Array.from({ length: targetIndex + 1 }, async (_, index) => {
-          const page = await pdfDoc.getPage(index + 1)
-          if (cancelled) return
-          const canvas = scrollCanvasRefs.current[index]
-          if (!canvas) return
-          const viewport = page.getViewport({ scale: 1.5 })
-          Object.assign(canvas.style, {
-            width: '100%',
-            maxWidth: `${viewport.width}px`,
-            height: 'auto',
-            aspectRatio: `${viewport.width} / ${viewport.height}`
-          })
-        })
+      void measurePdfPages(
+        targetIndex + 1,
+        (number) => pdfDoc.getPage(number),
+        1.5,
+        () => !cancelled
       )
-        .then(() => {
-          if (cancelled) return
+        .then((sizes) => {
+          if (cancelled || !sizes) return
+          sizes.forEach((size, index) => {
+            const canvas = scrollCanvasRefs.current[index]
+            if (canvas) sizeScrollPage(canvas, size)
+          })
           const target = scrollCanvasRefs.current[targetIndex]
           if (target && scrollContainerRef.current) {
             scrollContainerRef.current.scrollTop =
@@ -290,24 +306,24 @@ export default function PdfPreview({ item }: PdfPreviewProps): React.JSX.Element
       rafRef.current = null
       const el = scrollContainerRef.current
       const canvases = scrollCanvasRefs.current
-      if (!el || !canvases.length) return
+      if (!el || !pageCount) return
       const containerTop = el.getBoundingClientRect().top
-      for (let i = 0; i < canvases.length; i++) {
-        const canvas = canvases[i]
-        if (!canvas) continue
-        const rect = canvas.getBoundingClientRect()
-        if (rect.bottom > containerTop && rect.height > 0) {
-          const fraction = Math.max(0, containerTop - rect.top) / rect.height
-          setPdfState({ scrollPage: i + fraction })
-          sendCommand({ action: 'pdfScroll', itemId: item.id, value: i + fraction })
-          return
-        }
+      let first = 0
+      let last = pageCount - 1
+      while (first < last) {
+        const middle = Math.floor((first + last) / 2)
+        const canvas = canvases[middle]
+        if (!canvas) return
+        if (canvas.getBoundingClientRect().bottom <= containerTop) first = middle + 1
+        else last = middle
       }
-      const scrollPage = Math.max(0, canvases.length - 1)
+      const rect = canvases[first]?.getBoundingClientRect()
+      if (!rect?.height) return
+      const scrollPage = first + Math.max(0, containerTop - rect.top) / rect.height
       setPdfState({ scrollPage })
       sendCommand({ action: 'pdfScroll', itemId: item.id, value: scrollPage })
     })
-  }, [item.id, sendCommand, setPdfState])
+  }, [item.id, pageCount, sendCommand, setPdfState])
 
   useEffect(() => {
     return () => {
@@ -319,7 +335,7 @@ export default function PdfPreview({ item }: PdfPreviewProps): React.JSX.Element
     if (thumbsCollapsed) return
     const el = thumbButtonRefs.current[currentPage - 1]
     if (el) el.scrollIntoView({ block: 'start', behavior: 'smooth' })
-  }, [currentPage, thumbsCollapsed])
+  }, [currentPage, thumbsCollapsed, thumbs.length])
 
   if (loading) {
     return (
@@ -354,7 +370,7 @@ export default function PdfPreview({ item }: PdfPreviewProps): React.JSX.Element
                 scrollCanvasRefs.current[i] = el
               }}
               data-page-index={i}
-              style={{ maxWidth: '100%' }}
+              style={{ maxWidth: '100%', flexShrink: 0 }}
             />
           ))}
         </div>
@@ -422,7 +438,13 @@ export default function PdfPreview({ item }: PdfPreviewProps): React.JSX.Element
                 }`}
                 onClick={() => selectPage(i + 1)}
               >
-                <img src={url} alt={`page ${i + 1}`} style={{ width: '100%', display: 'block' }} />
+                <img
+                  src={url}
+                  loading="lazy"
+                  decoding="async"
+                  alt={`page ${i + 1}`}
+                  style={{ width: '100%', display: 'block', aspectRatio: 'auto 16 / 9' }}
+                />
                 <span className="absolute bottom-0.5 right-1 text-white/60 text-xs">{i + 1}</span>
               </button>
             ))}

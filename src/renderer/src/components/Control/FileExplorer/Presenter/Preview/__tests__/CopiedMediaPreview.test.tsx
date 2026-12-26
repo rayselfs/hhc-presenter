@@ -419,6 +419,38 @@ describe('copied media preview identity', () => {
     expect(container.querySelector('img')).toBeNull()
   })
 
+  it('backs off on still VLC frames and resumes captures on seek and playback', async () => {
+    vi.useFakeTimers()
+    try {
+      setVlcPlaybackMode()
+      const item = makeCopy('video/x-matroska', 'live.mkv')
+      const capture = vi.mocked(window.api.projectionVlc.getPreviewFrame)
+      capture.mockResolvedValue({
+        itemId: item.id,
+        generation: 1,
+        attemptId: 'attempt',
+        imageDataUrl: 'data:image/png;base64,bGl2ZQ==',
+        capturedAt: 0,
+        captureDurationMs: 0
+      })
+      storeState.typeStates.video = { phase: 'paused', currentTime: 2 }
+      const { rerender } = render(<VideoPreview item={item} />)
+      await act(() => vi.advanceTimersByTimeAsync(950))
+      expect(capture).toHaveBeenCalledTimes(2)
+
+      storeState.typeStates.video = { phase: 'paused', currentTime: 5 }
+      rerender(<VideoPreview item={item} />)
+      await act(() => vi.advanceTimersByTimeAsync(300))
+      expect(capture).toHaveBeenCalledTimes(4)
+      storeState.typeStates.video = { phase: 'playing', currentTime: 5, isPlaying: true }
+      rerender(<VideoPreview item={item} />)
+      await act(() => vi.advanceTimersByTimeAsync(550))
+      expect(capture).toHaveBeenCalledTimes(7)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('clears live frames on null responses and isolates same-item retries', async () => {
     vi.useFakeTimers()
     try {

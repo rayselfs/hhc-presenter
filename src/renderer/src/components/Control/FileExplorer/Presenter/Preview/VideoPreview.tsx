@@ -116,37 +116,56 @@ export default function VideoPreview({ item }: VideoPreviewProps): React.JSX.Ele
   useEffect(() => {
     setLiveFrame(null)
     setLivePreviewFailed(false)
+  }, [previewKey, usesProjectionVlc, isPreparing])
+
+  const stillPosition = projectionPlaybackState?.isPlaying
+    ? undefined
+    : projectionPlaybackState?.currentTime
+  useEffect(() => {
     if (!usesProjectionVlc || isPreparing) return
     let cancelled = false
+    let lastImage: string | undefined
     let timer: ReturnType<typeof setTimeout> | undefined
     const refresh = async (): Promise<void> => {
+      if (document.hidden) {
+        timer = setTimeout(refresh, 1000)
+        return
+      }
       const started = performance.now()
+      let interval = 250
       try {
         const capture = window.api?.projectionVlc?.getPreviewFrame
         if (!capture) throw new Error('Live preview unavailable')
         const frame = await capture(item.id)
         if (cancelled) return
         if (frame?.itemId === item.id) {
-          setLiveFrame({ key: previewKey, imageDataUrl: frame.imageDataUrl })
+          if (lastImage !== frame.imageDataUrl) {
+            setLiveFrame({ key: previewKey, imageDataUrl: frame.imageDataUrl })
+            lastImage = frame.imageDataUrl
+          } else if (stillPosition !== undefined) {
+            interval = 1000
+          }
           setLivePreviewFailed(false)
         } else {
+          lastImage = undefined
           setLiveFrame(null)
         }
       } catch {
         if (!cancelled) {
+          lastImage = undefined
           setLiveFrame(null)
           setLivePreviewFailed(true)
         }
       }
       if (!cancelled)
-        timer = setTimeout(() => void refresh(), Math.max(250, (performance.now() - started) * 3))
+        timer = setTimeout(refresh, Math.max(interval, (performance.now() - started) * 3))
     }
     void refresh()
     return () => {
       cancelled = true
       clearTimeout(timer)
     }
-  }, [item.id, previewKey, usesProjectionVlc, isPreparing])
+  }, [item.id, previewKey, usesProjectionVlc, isPreparing, stillPosition])
 
   const setPlaybackState = useCallback(
     (next: { hasStarted?: boolean; isPlaying?: boolean; isEnded?: boolean }): void => {

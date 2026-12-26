@@ -97,12 +97,14 @@ describe('classifyMediaImport', () => {
     })
   })
 
-  it('skips known formats that no platform supports', () => {
-    expect(classifyMediaImport({ name: 'legacy.mpg' }, 'electron')).toMatchObject({
-      action: 'skip',
-      reason: 'app-unsupported',
-      extension: 'mpg'
+  it.each(['legacy.mpg', 'movie.MPEG'])('imports %s only on desktop', (name) => {
+    expect(classifyMediaImport({ name }, 'electron')).toMatchObject({
+      action: 'accept',
+      kind: 'video',
+      mimeType: 'video/mpeg',
+      support: 'desktop-engine'
     })
+    expect(classifyMediaImport({ name }, 'web').action).toBe('platform-unsupported')
   })
 
   it('accepts MKV as a Web candidate', () => {

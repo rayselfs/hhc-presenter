@@ -145,7 +145,8 @@ describe('media capability registry', () => {
     expect(accept).toContain('.pdf')
     expect(accept).toContain('.mkv')
     expect(accept).toContain('.pptx')
-    expect(accept).not.toContain('.mpg')
+    expect(accept).toContain('.mpg')
+    expect(accept).toContain('.mpeg')
   })
 })
 

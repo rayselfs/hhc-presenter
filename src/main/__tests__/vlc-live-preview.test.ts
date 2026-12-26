@@ -50,7 +50,7 @@ it('discards a frame and cleans up when its projection session ends during captu
   expect(await fs.readdir(join(root, 'hhc-presenter-vlc-preview'))).toEqual([])
 })
 
-it('does not retain failed snapshots or block a later retry', async () => {
+it('allows one warm-up miss, reports repeated failure and cleans up before retrying', async () => {
   const clock = vi.spyOn(Date, 'now').mockReturnValue(0)
   const player = {
     getVideoSize: () => ({ width: 1080, height: 1920 }),
@@ -60,6 +60,9 @@ it('does not retain failed snapshots or block a later retry', async () => {
     })
   }
   const capture = createVlcLivePreview(player, () => true)
+  await expect(capture()).resolves.toBeNull()
+  expect(await fs.readdir(join(root, 'hhc-presenter-vlc-preview'))).toEqual([])
+  clock.mockReturnValue(30_000)
   await expect(capture()).rejects.toThrow('capture failed')
   expect(await fs.readdir(join(root, 'hhc-presenter-vlc-preview'))).toEqual([])
   clock.mockReturnValue(60_000)
@@ -69,4 +72,25 @@ it('does not retain failed snapshots or block a later retry', async () => {
   })
   await expect(capture()).resolves.toMatchObject({ capturedAt: 60_000 })
   expect(player.takeSnapshot).toHaveBeenLastCalledWith(expect.any(String), 0, 203, 360)
+})
+
+it('awaits native snapshot completion and discards the result after a switch', async () => {
+  let current = true
+  const pending = Promise.withResolvers<boolean>()
+  const player = {
+    getVideoSize: () => ({ width: 1920, height: 1080 }),
+    takeSnapshot: vi.fn(async (path: string) => {
+      const ok = await pending.promise
+      await fs.writeFile(path, 'stale')
+      return ok
+    })
+  }
+  const capture = createVlcLivePreview(player, () => current)
+  const frame = capture()
+  await vi.waitFor(() => expect(player.takeSnapshot).toHaveBeenCalledOnce())
+  expect(capture()).toBe(frame)
+  current = false
+  pending.resolve(false)
+  await expect(frame).resolves.toBeNull()
+  expect(await fs.readdir(join(root, 'hhc-presenter-vlc-preview'))).toEqual([])
 })

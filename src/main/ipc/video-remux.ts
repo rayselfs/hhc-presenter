@@ -122,7 +122,8 @@ function serialize<T>(state: SourceState, operation: () => Promise<T>): Promise<
 
 async function fingerprint(path: string): Promise<string> {
   const hash = createHash('sha256')
-  for await (const chunk of createReadStream(path)) hash.update(chunk)
+  for await (const chunk of createReadStream(path, { highWaterMark: 256 * 1024 }))
+    hash.update(chunk)
   return hash.digest('hex')
 }
 
