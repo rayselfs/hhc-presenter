@@ -6,6 +6,7 @@ import {
   useFileExplorerCustomOrder
 } from '@renderer/stores/file-explorer'
 import { useSettingsStore } from '@renderer/stores/settings'
+import { linePhotoDisplayName } from './file-naming'
 import { compareByField } from './file-explorer-sort'
 import { groupItemsByDate } from './file-explorer-grouping'
 import { getProjectionPlaylist, getPresentableItems } from './presentability'
@@ -17,9 +18,10 @@ export function getExplorerProjectionPlaylist(
 ): FileItemRecord[] {
   if (!folderId) return []
   const settings = useFileExplorerSettings.getState()
+  const folders = useFileExplorerStore.getState().folders
   const display = resolveFolderDisplay(
     folderId,
-    useFileExplorerStore.getState().folders,
+    folders,
     settings,
     settings.folderDisplay[folderId]
   )
@@ -27,9 +29,16 @@ export function getExplorerProjectionPlaylist(
   const timezone = useSettingsStore.getState().timezone
   const customOrder = useFileExplorerCustomOrder.getState().orders[folderId] ?? []
   const positions = new Map(customOrder.map((id, index) => [id, index]))
-  const files = getPresentableItems(items).sort((a, b) =>
+  const files = getPresentableItems(items)
+  const provider = folders[folderId]?.syncLink?.providerType
+  const names = new Map<string, string>()
+  if (display.sortField === 'name' && display.sortDir !== 'none' && provider === 'hhc-line') {
+    for (const item of files) names.set(item.id, linePhotoDisplayName(item, provider) ?? item.name)
+  }
+  const sortable = (item: FileItemRecord) => (names.size ? { name: names.get(item.id)! } : item)
+  files.sort((a, b) =>
     display.sortDir !== 'none'
-      ? compareByField(a, b, display.sortField, display.sortDir)
+      ? compareByField(sortable(a), sortable(b), display.sortField, display.sortDir)
       : (positions.get(a.id) ?? Infinity) - (positions.get(b.id) ?? Infinity) ||
         a.sortIndex - b.sortIndex
   )

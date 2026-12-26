@@ -104,7 +104,7 @@ describe('searchAllItems', () => {
     expect(matches).toEqual(searchAllItems(file.name, state, 'Files'))
     expect(matches[0]).toMatchObject({
       item: file,
-      displayName: '2026/12/27 09:08:07 · 123abc.JPG'
+      displayName: '2026/12/27 09:08:07 · 667788.JPG'
     })
     expect(file.name).toBe('123abc45-1234-4000-9000-004455667788.JPG')
     expect(searchAllItems('09:08:07', makeStoreState([file]), 'Files')).toEqual([])

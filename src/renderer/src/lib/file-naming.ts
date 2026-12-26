@@ -10,7 +10,7 @@ export function linePhotoDisplayName(
   if (!/^(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.test(base)) return
   const time = formatLocalDateTime(item.createdAt)
   if (time === '—') return
-  return `${time} · ${base.slice(0, 6)}${extension}`
+  return `${time} · ${base.slice(-6).toUpperCase()}${extension}`
 }
 
 export interface SplitFileName {

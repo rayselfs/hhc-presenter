@@ -42,6 +42,7 @@ import {
   buildSyncRefreshPlan,
   collectSyncChangePages
 } from './sync-refresh'
+import { createSyncRefreshGuard, withSyncConnectionMutation } from './sync-refresh-lifetime'
 import { unlinkSyncRootFolderFromApp } from './sync-unlink'
 import {
   handleHhcLineAccessError,
@@ -97,7 +98,8 @@ function collectionEntries(entries: SyncEntryRecord[], collectionId: string): Sy
 
 async function createProvider(
   auth: HhcLineCloudAuth,
-  expectedUserId?: string
+  expectedUserId?: string,
+  onSourceControl = updateHhcSourceControl
 ): Promise<HhcLineReadonlyProvider> {
   return new HhcLineReadonlyProvider({
     api: await createHhcAssetApi(auth),
@@ -106,7 +108,7 @@ async function createProvider(
       return !expectedUserId || session?.userId === expectedUserId ? session : null
     },
     getAuthGeneration: auth.getAuthGeneration,
-    onSourceControl: updateHhcSourceControl,
+    onSourceControl,
     onAccessError: (scope, error, requestAuth) =>
       handleHhcLineAccessError(auth, { kind: 'root', ...scope }, error, requestAuth)
   })
@@ -633,12 +635,22 @@ async function runHhcLineFolderRefresh(
   ) {
     throw new Error('HHC LINE root folder not found')
   }
+  const canCommit = createSyncRefreshGuard(root)
+  const assertActive = async (): Promise<void> => {
+    if (!(await canCommit())) throw new Error('Sync refresh was revoked')
+    assertCurrentAccount(auth, session.userId, authGeneration)
+  }
   let refreshedRoot =
     root.syncLink.offlinePolicy === offlinePolicy
       ? root
       : { ...root, syncLink: { ...root.syncLink, offlinePolicy } }
 
-  const provider = await createProvider(auth, session.userId)
+  const provider = await createProvider(auth, session.userId, (id, control) =>
+    withSyncConnectionMutation(id, async () => {
+      await assertActive()
+      await updateHhcSourceControl(id, control)
+    })
+  )
   assertCurrentAccount(auth, session.userId)
   const cursor = await getSyncCursor(connectionId, root.syncLink.remoteFolderId)
   assertCurrentAccount(auth, session.userId)
@@ -692,39 +704,45 @@ async function runHhcLineFolderRefresh(
   }
   const plan = delta && !delta.needsFullScan ? delta : buildSyncRefreshPlan(input)
   assertCurrentAccount(auth, session.userId)
-  await applySyncRefreshPlan(plan)
+  let applied = false
+  let writingRoot = false
   try {
-    assertCurrentAccount(auth, session.userId)
-  } catch (error) {
-    await unlinkSyncRootFolderFromApp(root).catch(() => undefined)
-    throw error
-  }
-  if (scan.nextCursor) {
-    await putSyncCursor({
-      providerConnectionId: connectionId,
-      remoteFolderId: root.syncLink.remoteFolderId,
-      cursor: scan.nextCursor,
-      ...(scan.sourceControl ? { sourceControl: scan.sourceControl } : {}),
-      updatedAt: Date.now()
+    await withSyncConnectionMutation(connectionId, async () => {
+      await assertActive()
+      await applySyncRefreshPlan(plan, [], root)
+      applied = true
+      await assertActive()
+      if (scan.nextCursor) {
+        await putSyncCursor({
+          providerConnectionId: connectionId,
+          remoteFolderId: root.syncLink!.remoteFolderId,
+          cursor: scan.nextCursor,
+          ...(scan.sourceControl ? { sourceControl: scan.sourceControl } : {}),
+          updatedAt: Date.now()
+        })
+        await assertActive()
+      }
+      if (refreshedRoot !== root) {
+        writingRoot = true
+        await db.put('folder-records', refreshedRoot)
+        writingRoot = false
+        await assertActive()
+        publishPersistedSyncRoot(refreshedRoot)
+      }
     })
-  }
-  try {
-    assertCurrentAccount(auth, session.userId)
   } catch (error) {
-    await unlinkSyncRootFolderFromApp(root).catch(() => undefined)
+    // Unlink takes the same connection lock and must run after it is released.
+    const accountChanged = applied && auth.getSession()?.userId !== session.userId
+    if ((writingRoot || accountChanged) && (await canCommit()))
+      await unlinkSyncRootFolderFromApp(root).catch(() => undefined)
     throw error
   }
-  if (refreshedRoot !== root) {
-    try {
-      assertCurrentAccount(auth, session.userId)
-      await db.put('folder-records', refreshedRoot)
-      assertCurrentAccount(auth, session.userId)
-    } catch (error) {
-      await unlinkSyncRootFolderFromApp(root).catch(() => undefined)
-      throw error
-    }
-    publishPersistedSyncRoot(refreshedRoot)
-  }
+  await assertActive()
+  const canDownload = async (): Promise<boolean> =>
+    (await canCommit()) &&
+    (auth.getAuthGeneration?.() ?? 0) === authGeneration &&
+    auth.getSession()?.userId === session.userId &&
+    isHhcLineRootAuthorized(auth, connectionId, root.syncLink!.remoteFolderId)
   if (offlinePolicy === 'always-offline') {
     for (const entry of input.existingEntries) {
       if (
@@ -733,14 +751,7 @@ async function runHhcLineFolderRefresh(
         !existingBlobIds.has(entry.blobId)
       )
         continue
-      void provider.retryReceipt(
-        connectionId,
-        entry.remoteItemId,
-        () =>
-          (auth.getAuthGeneration?.() ?? 0) === authGeneration &&
-          auth.getSession()?.userId === session.userId &&
-          isHhcLineRootAuthorized(auth, connectionId, root.syncLink!.remoteFolderId)
-      )
+      void provider.retryReceipt(connectionId, entry.remoteItemId, canDownload)
     }
   }
   dispatchPlannedSyncDownloads({
@@ -751,10 +762,8 @@ async function runHhcLineFolderRefresh(
     plan,
     remoteItems: scan.remoteItems,
     existingEntries: input.existingEntries,
-    canCommit: () =>
-      (auth.getAuthGeneration?.() ?? 0) === authGeneration &&
-      auth.getSession()?.userId === session.userId &&
-      isHhcLineRootAuthorized(auth, connectionId, root.syncLink!.remoteFolderId),
+    canCommit: canDownload,
+    withCommitLock: (mutation) => withSyncConnectionMutation(connectionId, mutation),
     onFailed: (error, transfer) =>
       handleHhcLineAccessError(
         auth,
