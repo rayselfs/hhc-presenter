@@ -302,6 +302,17 @@ export class MusicEngine {
     if (!this.mix && !this.enabling) this.outputId = outputId
     await this.setOutput(outputId)
   }
+  async resetDevices(): Promise<boolean> {
+    if (this.disposed || this.enabling || this.pending.size) return false
+    if (this.mix) return this.setOutput('')
+    // Forget the last sink without acquiring audio or opening an idle context.
+    this.outputId = ''
+    if (this.error?.startsWith('output') || this.error?.startsWith('input')) {
+      this.error = undefined
+      this.publish()
+    }
+    return true
+  }
   async setOutput(outputId: string): Promise<boolean> {
     if (this.enabling || this.disposed) return false
     if (this.input || this.outputBusy()) {

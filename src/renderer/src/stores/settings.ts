@@ -5,6 +5,7 @@ import { executeTimerRuntimeCommand } from '@renderer/lib/timer-runtime-client'
 import { toast } from '@heroui/react/toast'
 import i18n from '@renderer/i18n'
 import { hhcPersistStorage, createKey } from '@renderer/lib/persist-storage'
+import { useAudioPreferences } from './audio-devices'
 import { clearAllSiteData } from '@renderer/lib/site-data'
 import { isElectron } from '@renderer/lib/env'
 import { ThemePreference } from '@renderer/types/theme'
@@ -283,6 +284,7 @@ export const useSettingsStore = create<SettingsStore>()(
       },
 
       resetSettings: () => {
+        useAudioPreferences.setState(useAudioPreferences.getInitialState())
         set(getDefaultSettingsState())
         toast.success(i18n.t('toast.settingsReset'))
       },

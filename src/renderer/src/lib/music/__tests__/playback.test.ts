@@ -550,6 +550,41 @@ it('connects only after the requested output is ready and keeps it after a rejec
   expect(ctx.sinkId).toBe('')
 })
 
+it('resets the live sink only when idle and ignores a reset cancelled by panic', async () => {
+  const { engine, ctx } = outputSetup()
+  await engine.enable('usb')
+  await engine.testOutput()
+  expect(await engine.resetDevices()).toBe(false)
+  expect(ctx.sinkId).toBe('usb')
+  engine.stopTest()
+  ctx.setSinkId.mockRejectedValueOnce(new Error())
+  expect(await engine.resetDevices()).toBe(false)
+  expect(ctx.sinkId).toBe('usb')
+  expect(await engine.resetDevices()).toBe(true)
+  expect(ctx.sinkId).toBe('')
+  await engine.setOutput('other')
+  const delayed = Promise.withResolvers<void>()
+  ctx.setSinkId.mockReturnValueOnce(delayed.promise)
+  const reset = engine.resetDevices()
+  expect(await engine.resetDevices()).toBe(false)
+  engine.panic()
+  delayed.resolve()
+  expect(await reset).toBe(false)
+})
+
+it('forgets a disconnected sink without reopening audio during reset', async () => {
+  const { engine, ctx } = outputSetup()
+  await engine.enable('usb')
+  engine.outputLost()
+  ctx.sinkId = ''
+  expect(engine.snapshot().error).toBe('outputLost')
+  expect(await engine.resetDevices()).toBe(true)
+  expect(engine.snapshot()).toMatchObject({ enabled: false, error: undefined })
+  await engine.enable()
+  expect(engine.snapshot().enabled).toBe(true)
+  expect(ctx.setSinkId).toHaveBeenCalledOnce()
+})
+
 it.each(['unsupported', 'denied'])(
   'never connects to default when a sink is %s',
   async (reason) => {
@@ -601,6 +636,7 @@ it('routes a short quiet test through master and disconnects on panic or unexpec
 it('blocks output changes and test tones during playback and pending sections', async () => {
   const { engine, ctx } = await setup()
   engine.launch([pad], true, [], 'Intro', 1)
+  expect(await engine.resetDevices()).toBe(false)
   expect(await engine.setOutput('usb')).toBe(false)
   expect(engine.snapshot().error).toBe('outputBusy')
   ctx.currentTime = 2

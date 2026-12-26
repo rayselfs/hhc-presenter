@@ -24,6 +24,7 @@ import StorageSettings, {
   type StorageSettingsSection
 } from '@renderer/components/Control/UserMenu/StorageSettings'
 import { ShortcutScope } from '@renderer/contexts/ShortcutScopeContext'
+import { useAudioPreferences } from '@renderer/stores/audio-devices'
 import { isElectron } from '@renderer/lib/env'
 
 interface PreferencesDialogProps {
@@ -120,6 +121,7 @@ export default function PreferencesDialog({
     }
   ]
 
+  const audioPreferences = useAudioPreferences()
   const state = useOverlayState({ isOpen, onOpenChange })
 
   return (
@@ -208,7 +210,10 @@ export default function PreferencesDialog({
                     </ul>
                   </nav>
                   <div className="min-w-0 flex-1 overflow-y-auto p-0">
-                    {activeRoute === 'audio' && <AudioSettings close={state.close} />}
+                    {activeRoute === 'audio' && (
+                      // A confirmed reset can finish after the device form has opened.
+                      <AudioSettings key={JSON.stringify(audioPreferences)} close={state.close} />
+                    )}
                     {activeRoute === 'general' && (
                       <GeneralSettings
                         isClearingAllData={isClearingAllData}

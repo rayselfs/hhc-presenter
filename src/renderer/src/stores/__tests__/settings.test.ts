@@ -29,6 +29,7 @@ import {
   HHC_PRESENTER_DEFAULT_ONEDRIVE_CLIENT_ID,
   normalizeSettingsState
 } from '@renderer/stores/settings'
+import { useAudioPreferences } from '@renderer/stores/audio-devices'
 import { clearAllSiteData } from '@renderer/lib/site-data'
 import { isElectron } from '@renderer/lib/env'
 
@@ -144,7 +145,11 @@ describe('setHardwareAcceleration', () => {
 describe('resetSettings', () => {
   it('restores settings without clearing user data', () => {
     useSettingsStore.getState().setHardwareAcceleration(false)
+    useAudioPreferences.setState({ output: 'usb', input: 'mic' })
     useSettingsStore.getState().resetSettings()
+    const defaults = { output: '', input: '' }
+    expect(useAudioPreferences.getState()).toEqual(defaults)
+    expect(JSON.parse(localStorage.getItem('hhc-music-devices')!).state).toEqual(defaults)
     expect(useSettingsStore.getState().hardwareAcceleration).toBe(true)
     expect(clearAllSiteData).not.toHaveBeenCalled()
   })

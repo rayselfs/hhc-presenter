@@ -8,6 +8,8 @@ import { Button } from '@heroui/react/button'
 import { toast } from '@heroui/react/toast'
 import { Label } from 'react-aria-components'
 import { useTheme } from '@renderer/contexts/ThemeContext'
+import { useAudioPreferences } from '@renderer/stores/audio-devices'
+import { useMusicRuntime } from '@renderer/stores/music'
 import { useSettingsStore } from '@renderer/stores/settings'
 import { isElectron } from '@renderer/lib/env'
 import { useConfirm } from '@renderer/contexts/ConfirmDialogContext'
@@ -38,6 +40,7 @@ export default function GeneralSettings({
   const resetSettings = useSettingsStore((s) => s.resetSettings)
   const resetToDefaults = useSettingsStore((s) => s.resetToDefaults)
   const music = useMusicEngine()
+  const switchingOutput = useMusicRuntime((s) => s.switchingOutput)
   const midi = useMidiInput()
   const confirm = useConfirm()
   const { signOut } = useHhcAuth()
@@ -68,7 +71,7 @@ export default function GeneralSettings({
   ]
 
   const handleResetSettingsClick = async (): Promise<void> => {
-    if (isClearingAllData) return
+    if (isClearingAllData || switchingOutput) return
     const confirmed = await confirm({
       status: 'warning',
       description: t('preferences.reset.settingsConfirm'),
@@ -76,11 +79,25 @@ export default function GeneralSettings({
       cancelLabel: t('common.cancel')
     })
     if (!confirmed) return
+    const { output, input } = useAudioPreferences.getState()
+    if (music && (output || input || music.snapshot().switchingOutput)) {
+      if (!(await music.resetDevices())) {
+        const live = music.snapshot()
+        toast.danger(
+          t(
+            live.error === 'outputBusy' || live.switchingOutput || live.pending.length
+              ? 'music.outputBusy'
+              : 'music.outputFailed'
+          )
+        )
+        return
+      }
+    }
     resetSettings()
   }
 
   const handleClearAllDataClick = async (): Promise<void> => {
-    if (isClearingAllData) return
+    if (isClearingAllData || switchingOutput) return
     const confirmed = await confirm({
       status: 'danger',
       description: t('preferences.reset.allDataConfirm'),
@@ -219,7 +236,7 @@ export default function GeneralSettings({
             variant="danger"
             onPress={handleResetSettingsClick}
             className="rounded-full"
-            isDisabled={isClearingAllData}
+            isDisabled={isClearingAllData || switchingOutput}
           >
             {t('preferences.reset.settingsButton')}
           </Button>
@@ -230,7 +247,7 @@ export default function GeneralSettings({
             variant="danger"
             onPress={handleClearAllDataClick}
             className="rounded-full"
-            isDisabled={isClearingAllData}
+            isDisabled={isClearingAllData || switchingOutput}
           >
             {t('preferences.reset.allDataButton')}
           </Button>
