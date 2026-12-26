@@ -761,3 +761,16 @@ it('does not activate a removed sink when switching outlasts the only removal ev
   expect(ctx.close).toHaveBeenCalledOnce()
   expect(engine.snapshot()).toMatchObject({ enabled: false, error: 'outputLost' })
 })
+
+it('stops if the previous output disappeared during a rejected switch', async () => {
+  const { engine, ctx } = outputSetup()
+  await engine.enable('usb')
+  const switching = Promise.withResolvers<void>()
+  ctx.setSinkId.mockReturnValueOnce(switching.promise)
+  const result = engine.setOutput('other')
+  vi.stubGlobal('navigator', { mediaDevices: { enumerateDevices: async () => [] } })
+  switching.reject(new Error('unavailable'))
+  expect(await result).toBe(false)
+  expect(ctx.close).toHaveBeenCalledOnce()
+  expect(engine.snapshot()).toMatchObject({ enabled: false, error: 'outputLost' })
+})

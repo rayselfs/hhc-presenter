@@ -72,6 +72,8 @@ export async function verifyAudioInput(page: Page): Promise<void> {
         await ctx.resume()
         const stream = destination.stream.clone()
         const track = stream.getAudioTracks()[0]
+        const settings = track.getSettings()
+        track.getSettings = () => ({ ...settings, deviceId: 'console' })
         const original = track.stop.bind(track)
         document.body.dataset.capture = 'live'
         track.stop = () => {

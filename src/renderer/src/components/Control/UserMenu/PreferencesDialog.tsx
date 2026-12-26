@@ -126,7 +126,11 @@ export default function PreferencesDialog({
     <Modal.Root state={state}>
       <Modal.Backdrop>
         <Modal.Container size="lg">
-          <Modal.Dialog className="overflow-hidden p-0">
+          <Modal.Dialog
+            className={
+              activeRoute === 'audio' ? 'max-w-2xl overflow-hidden p-0' : 'overflow-hidden p-0'
+            }
+          >
             <Modal.Body className="p-0">
               <ShortcutScope name="overlay">
                 <div className="flex" style={{ height: 'min(480px, 80vh)' }}>

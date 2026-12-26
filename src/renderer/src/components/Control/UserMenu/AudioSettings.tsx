@@ -92,12 +92,16 @@ export default function AudioSettings({ close }: { close: () => void }): React.J
     }
     if (locked || !input || inputMissing) return
     if (!live.enabled) await engine.enable(saved.output)
-    if (active.current && !document.hidden && engine.snapshot().enabled)
-      await engine.startInput(input, 'test')
+    if (active.current && !document.hidden && engine.snapshot().enabled) {
+      if (await engine.startInput(input, 'test')) {
+        setAccess('idle')
+        void refreshAudioDevices()
+      }
+    }
   }
   const sampleRate = engine?.sampleRate()
   return (
-    <div className="space-y-3 p-4 text-sm" data-testid="audio-settings">
+    <div className="space-y-2 px-4 py-2 text-sm" data-testid="audio-settings">
       <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 bg-surface py-1">
         <h2 className="text-lg font-semibold">
           {t('preferences.categories.audio')} · {t('music.title')}
@@ -195,7 +199,7 @@ export default function AudioSettings({ close }: { close: () => void }): React.J
       {(access === 'failed' || failed) && <p role="alert">{t('music.audioDenied')}</p>}
       {busy && <p role="status">{t('music.outputBusy')}</p>}
       {live.error && <p role="alert">{t('music.' + live.error, { defaultValue: live.error })}</p>}
-      <div className="flex flex-wrap justify-end gap-2">
+      <div className="sticky bottom-0 flex flex-wrap justify-end gap-2 bg-surface py-2">
         <button className={button} onClick={close}>
           {t('common.cancel')}
         </button>

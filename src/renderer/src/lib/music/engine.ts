@@ -95,6 +95,16 @@ const keyFor = (id: string, kind: SourceKind): string => kind + ':' + id
 const bytes = (b: AudioBuffer): number => b.length * b.numberOfChannels * 4
 const maxBytes = 128 * 1024 * 1024
 
+// A devicechange can be the only removal signal while setSinkId is pending.
+async function outputAvailable(id: string): Promise<boolean> {
+  return (
+    !id ||
+    (await navigator.mediaDevices.enumerateDevices()).some(
+      (d) => d.kind === 'audiooutput' && d.deviceId === id
+    )
+  )
+}
+
 function metadata(audio: HTMLAudioElement, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     const done = (error?: Error): void => {
@@ -342,7 +352,15 @@ export class MusicEngine {
           await ctx.setSinkId(outputId)
         } catch {
           if (generation !== this.generation) return false
-          if (opening || (ctx.sinkId !== undefined && ctx.sinkId !== this.outputId)) this.shutdown()
+          if (opening) this.shutdown()
+          else {
+            const previousAvailable = await outputAvailable(this.outputId)
+            if (generation !== this.generation) return false
+            if (!previousAvailable || (ctx.sinkId !== undefined && ctx.sinkId !== this.outputId)) {
+              this.outputLost()
+              return false
+            }
+          }
           this.fail(ctx.setSinkId ? 'outputFailed' : 'outputUnsupported')
           return false
         }
@@ -363,12 +381,7 @@ export class MusicEngine {
       }
       if (ctx.state !== 'running') await ctx.resume()
       if (generation !== this.generation) return false
-      // A devicechange can be the only removal signal while setSinkId is pending.
-      const available =
-        !outputId ||
-        (await navigator.mediaDevices.enumerateDevices()).some(
-          (d) => d.kind === 'audiooutput' && d.deviceId === outputId
-        )
+      const available = await outputAvailable(outputId)
       if (generation !== this.generation) return false
       if (!available || (ctx.sinkId !== undefined && ctx.sinkId !== outputId)) {
         this.outputLost()
