@@ -7,9 +7,9 @@ const lazyLocalStorage = vi.hoisted(() => ({
   removeItem: (name: string) => localStorage.removeItem(name)
 }))
 
-vi.mock('@renderer/lib/persist-storage', () => ({
-  hhcPersistStorage: createJSONStorage(() => lazyLocalStorage),
-  createKey: (name: string) => `hhc-${name}`
+vi.mock(import('@renderer/lib/persist-storage'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  hhcPersistStorage: createJSONStorage(() => lazyLocalStorage)
 }))
 
 import {
