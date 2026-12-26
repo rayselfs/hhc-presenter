@@ -22,6 +22,7 @@ export default function AudioSettings({ close }: { close: () => void }): React.J
   const [input, setInput] = useState(saved.input)
   const { list, failed } = useAudioDevices()
   const [access, setAccess] = useState<'idle' | 'pending' | 'failed'>('idle')
+  const cancel = useRef<HTMLButtonElement>(null)
   const active = useRef(false)
   const switching = useRef(false)
   const supported = typeof AudioContext !== 'undefined' && 'setSinkId' in AudioContext.prototype
@@ -71,6 +72,8 @@ export default function AudioSettings({ close }: { close: () => void }): React.J
   }
   async function apply(): Promise<void> {
     if (!engine || locked) return
+    // Keep Escape inside the dialog when the Apply button becomes disabled.
+    cancel.current?.focus()
     switching.current = true
     const applied = await engine.setOutput(output)
     switching.current = false
@@ -200,7 +203,7 @@ export default function AudioSettings({ close }: { close: () => void }): React.J
       {busy && <p role="status">{t('music.outputBusy')}</p>}
       {live.error && <p role="alert">{t('music.' + live.error, { defaultValue: live.error })}</p>}
       <div className="sticky bottom-0 flex flex-wrap justify-end gap-2 bg-surface py-2">
-        <button className={button} onClick={close}>
+        <button ref={cancel} className={button} onClick={close}>
           {t('common.cancel')}
         </button>
         <button
