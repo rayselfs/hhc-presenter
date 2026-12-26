@@ -44,6 +44,16 @@ type OutputContext = AudioContext & {
   setSinkId?(id: string): Promise<void>
   onsinkchange?: (() => void) | null
 }
+type LiveInput = {
+  id: string
+  mode: 'test' | 'monitor'
+  active?: {
+    stream: MediaStream
+    source: MediaStreamAudioSourceNode
+    analyser: AnalyserNode
+    samples: Float32Array<ArrayBuffer>
+  }
+}
 type Mix = {
   ctx: OutputContext
   master: GainNode
@@ -63,6 +73,9 @@ export type MusicSnapshot = {
   enabled: boolean
   testing?: boolean
   switchingOutput?: boolean
+  inputPending?: boolean
+  inputMode?: LiveInput['mode']
+  inputId?: string
   ready: string[]
   pending: string[]
   errors: Record<string, string>
@@ -125,6 +138,7 @@ export class MusicEngine {
   private releaseLock?: () => void
   private enabling = false
   private outputId = ''
+  private input?: LiveInput
   private testTone?: { node: OscillatorNode; gain: GainNode }
   private generation = 0
   private buffers = new Map<string, AudioBuffer>()
@@ -195,6 +209,9 @@ export class MusicEngine {
       enabled: this.enabled(),
       testing: !!this.testTone,
       switchingOutput: this.enabling,
+      inputPending: !!this.input && !this.input.active,
+      inputMode: this.input?.active ? this.input.mode : undefined,
+      inputId: this.input?.id,
       ready: [
         ...[...this.buffers.keys()].map((id) => keyFor(id, 'pad')),
         ...[...this.songs.keys()].map((id) => keyFor(id, 'song'))
@@ -277,7 +294,7 @@ export class MusicEngine {
   }
   async setOutput(outputId: string): Promise<boolean> {
     if (this.enabling || this.disposed) return false
-    if (this.outputBusy()) {
+    if (this.input || this.outputBusy()) {
       this.fail('outputBusy')
       return false
     }
@@ -346,7 +363,14 @@ export class MusicEngine {
       }
       if (ctx.state !== 'running') await ctx.resume()
       if (generation !== this.generation) return false
-      if (ctx.sinkId !== undefined && ctx.sinkId !== outputId) {
+      // A devicechange can be the only removal signal while setSinkId is pending.
+      const available =
+        !outputId ||
+        (await navigator.mediaDevices.enumerateDevices()).some(
+          (d) => d.kind === 'audiooutput' && d.deviceId === outputId
+        )
+      if (generation !== this.generation) return false
+      if (!available || (ctx.sinkId !== undefined && ctx.sinkId !== outputId)) {
         this.outputLost()
         return false
       }
@@ -367,7 +391,7 @@ export class MusicEngine {
   }
   async testOutput(): Promise<boolean> {
     if (!this.mix || !this.enabled()) return false
-    if (this.outputBusy()) {
+    if (this.input || this.outputBusy()) {
       this.fail('outputBusy')
       return false
     }
@@ -404,6 +428,87 @@ export class MusicEngine {
     node.disconnect()
     gain.disconnect()
     this.publish()
+  }
+  async startInput(id: string, mode: LiveInput['mode']): Promise<boolean> {
+    if (!id) {
+      this.stopInput()
+      return false
+    }
+    const mix = this.mix
+    if (
+      !mix ||
+      !this.enabled() ||
+      this.fadeTimer ||
+      this.testTone ||
+      (mode === 'test' && this.outputBusy())
+    ) {
+      this.fail('inputBusy')
+      return false
+    }
+    this.stopInput()
+    const input: LiveInput = { id, mode }
+    this.input = input
+    this.error = undefined
+    this.publish()
+    let stream: MediaStream | undefined
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: id === 'default' ? true : { deviceId: { exact: id } }
+      })
+      if (this.input !== input || !this.enabled()) throw new Error('cancelled')
+      const [track] = stream.getAudioTracks()
+      if (!track || track.readyState === 'ended') throw new Error('inputLost')
+      const actual = track.getSettings?.().deviceId
+      if (id !== 'default' && actual && actual !== id) throw new Error('wrongDevice')
+      const analyser = mix.ctx.createAnalyser()
+      const source = mix.ctx.createMediaStreamSource(stream)
+      input.active = { stream, source, analyser, samples: new Float32Array(analyser.fftSize) }
+      track.onended = () => {
+        if (this.input === input) this.inputLost()
+      }
+      source.connect(analyser)
+      if (mode === 'monitor') source.connect(mix.master)
+      this.publish()
+      return true
+    } catch {
+      if (!input.active) stream?.getTracks().forEach((track) => track.stop())
+      if (this.input === input) {
+        this.stopInput()
+        this.fail('inputFailed')
+      }
+      return false
+    }
+  }
+  inputLevel(): number {
+    const active = this.input?.active
+    if (!active) return 0
+    const { analyser, samples } = active
+    analyser.getFloatTimeDomainData(samples)
+    let peak = 0
+    for (const sample of samples) peak = Math.max(peak, Math.abs(sample))
+    return Math.min(peak, 1)
+  }
+  inputLost(): void {
+    if (!this.input) return
+    this.stopInput()
+    this.fail('inputLost')
+  }
+  stopInput(): void {
+    if (!this.input) return
+    const { active } = this.input
+    this.input = undefined
+    if (active) {
+      active.source.disconnect()
+      for (const track of active.stream.getTracks()) {
+        track.onended = null
+        track.stop()
+      }
+    }
+    this.publish()
+  }
+  private stopTests(): void {
+    this.stopTest()
+    if (this.input?.mode === 'test') this.stopInput()
   }
   private unlock(): void {
     this.releaseLock?.()
@@ -733,7 +838,7 @@ export class MusicEngine {
       this.fail('prepare')
       return
     }
-    this.stopTest()
+    this.stopTests()
     this.stopPreview()
     this.cancelStart()
     if (next === this.song && !next.audio.paused) {
@@ -860,7 +965,7 @@ export class MusicEngine {
     const mix = this.mix
     const { sections, bpm, quantum, keep } = this.transport
     if ((!sections && !single) || !mix || !this.enabled() || this.fadeTimer) return
-    this.stopTest()
+    this.stopTests()
     this.stopPreview()
     const columns = new Set<number>()
     const groups = new Set<string>()
@@ -1030,7 +1135,7 @@ export class MusicEngine {
       this.fail('badRegion', pad)
       return
     }
-    this.stopTest()
+    this.stopTests()
     if (token !== 'preview') this.stopPreview()
     const old = this.active.get(pad.id)
     this.error = undefined
@@ -1180,7 +1285,8 @@ export class MusicEngine {
   }
   fade(seconds: number): void {
     if (!this.mix || this.enabling || this.fadeTimer) return
-    this.stopTest()
+    this.stopTests()
+    if (this.input && !this.input.active) this.stopInput()
     this.cancelStart()
     this.cancel()
     const { ctx, master } = this.mix
@@ -1195,6 +1301,7 @@ export class MusicEngine {
     else this.silence()
   }
   private silence(): void {
+    this.stopInput()
     this.stopTest()
     this.cancel()
     this.scene = undefined

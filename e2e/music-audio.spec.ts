@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { completeOnboarding } from './helpers'
-import { verifyAudioOutput } from './helpers/music-audio'
+import { verifyAudioOutput, verifyAudioInput } from './helpers/music-audio'
 
 test('routes music separately, stops on output loss and allows explicit recovery', async ({
   page
@@ -12,4 +12,54 @@ test('routes music separately, stops on output loss and allows explicit recovery
   await page.keyboard.press('Control+Comma')
   await page.getByTestId('category-audio').click()
   await expect(page.getByTestId('audio-output')).toHaveValue('')
+})
+
+test('meters only on request and releases monitoring on panic, page changes and reload', async ({
+  page
+}) => {
+  await page.goto('/')
+  await completeOnboarding(page)
+  await page.locator('a[href="#/music"]').click()
+  await verifyAudioInput(page)
+})
+
+test('closing preferences cancels a delayed device switch without overwriting the saved output', async ({
+  page
+}) => {
+  await page.goto('/')
+  await completeOnboarding(page)
+  await page.evaluate(() => {
+    Object.defineProperty(navigator.mediaDevices, 'enumerateDevices', {
+      value: async () => [{ deviceId: 'usb', kind: 'audiooutput', label: 'USB' }]
+    })
+    Object.defineProperty(AudioContext.prototype, 'setSinkId', {
+      value: async function (this: AudioContext, id: string) {
+        document.body.dataset.sink = 'waiting'
+        await new Promise<void>((resolve) =>
+          window.addEventListener('finish-switch', () => resolve(), { once: true })
+        )
+        Object.defineProperty(this, 'sinkId', { value: id })
+        document.body.dataset.sink = 'resolved'
+      }
+    })
+  })
+  await page.locator('a[href="#/music"]').click()
+  const open = page.getByTestId('music-audio')
+  const output = page.getByTestId('audio-output')
+  await open.click()
+  await output.selectOption('usb')
+  await page.getByTestId('audio-apply').click()
+  await expect(page.locator('body')).toHaveAttribute('data-sink', 'waiting')
+  await page.keyboard.press('Escape')
+  await expect(output).not.toBeAttached()
+  await open.click()
+  await expect(output).toHaveValue('')
+  await page.evaluate(() => window.dispatchEvent(new Event('finish-switch')))
+  await expect(page.locator('body')).toHaveAttribute('data-sink', 'resolved')
+  await expect(output).toBeEnabled()
+  await expect(open).not.toContainText('USB')
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('music-enable')).toBeVisible()
+  await open.click()
+  await expect(output).toHaveValue('')
 })

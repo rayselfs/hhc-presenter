@@ -1541,6 +1541,17 @@
     "keyFailed": "Check the key format and secure storage availability."
   },
   "music": {
+    "inputDevice": "Audio input device",
+    "systemInput": "System microphone",
+    "inputLevel": "Input level (dBFS)",
+    "testInput": "Test input",
+    "inputScope": "The meter test is silent. After applying, enable monitoring in Music to send input to Main.",
+    "monitorOn": "Monitor to Main",
+    "monitorOff": "Stop monitoring",
+    "feedback": "Route {{device}} to Main? Reduce the level and check for a feedback loop first.",
+    "inputLost": "Audio input disconnected. Monitoring stopped.",
+    "inputFailed": "Cannot open input. Check the device and microphone permissions.",
+    "inputBusy": "Stop other audio tests before using this input.",
     "outputDevice": "Audio output device",
     "selectedOutput": "Selected output",
     "systemOutput": "System default",

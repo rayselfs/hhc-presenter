@@ -41,6 +41,7 @@ import { localAudio, type AssetStamp } from '../lib/music/assets'
 import { classifyFile } from '../lib/media-capabilities'
 import type { FileItemRecord } from '@shared/types/folder'
 import TransportControls from '../components/Control/Music/TransportControls'
+import InputMonitor from '../components/Control/Music/InputMonitor'
 import AudioButton from '../components/Control/Music/AudioButton'
 import { useAudioPreferences } from '../stores/audio-devices'
 import MidiPanel from '../components/Control/Music/MidiPanel'
@@ -409,6 +410,7 @@ export default function MusicPage(): React.JSX.Element | null {
         {modeButtons}
         <TransportControls />
         <AudioButton />
+        <InputMonitor />
         <MidiPanel pad={pad} editing={editing} />
         <span className="mp-spacer" />
         <div className="mp-time">

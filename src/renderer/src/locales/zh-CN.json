@@ -1541,6 +1541,17 @@
     "keyFailed": "请检查密钥格式和安全存储是否可用。"
   },
   "music": {
+    "inputDevice": "输入设备",
+    "systemInput": "系统默认麦克风",
+    "inputLevel": "输入电平（dBFS）",
+    "testInput": "测试输入",
+    "inputScope": "测试只显示电平。应用后可在音乐页开启监听，送到主输出。",
+    "monitorOn": "监听至主输出",
+    "monitorOff": "关闭监听",
+    "feedback": "确认将“{{device}}”送至主输出？请先降低音量并确认混音台没有回送，以免啸叫。",
+    "inputLost": "输入设备已断开，已停止监听。",
+    "inputFailed": "无法启用输入。请检查设备及麦克风权限。",
+    "inputBusy": "请先停止其他音频测试。",
     "outputDevice": "输出设备",
     "selectedOutput": "指定输出",
     "systemOutput": "系统默认",

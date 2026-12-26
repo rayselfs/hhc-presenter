@@ -36,8 +36,16 @@ export function MusicEngineProvider({
         !list.some((d) => d.kind === 'audiooutput' && d.deviceId === output)
       )
         engine.outputLost()
+      else if (
+        live.inputId &&
+        live.inputId !== 'default' &&
+        !failed &&
+        !list.some((d) => d.kind === 'audioinput' && d.deviceId === live.inputId)
+      )
+        engine.inputLost()
     })
-    if (useAudioPreferences.getState().output) void refreshAudioDevices()
+    if (useAudioPreferences.getState().output || useAudioPreferences.getState().input)
+      void refreshAudioDevices()
     media?.addEventListener?.('devicechange', refreshAudioDevices)
     const sync = (): void => {
       const { config } = useMusicStore.getState()
@@ -59,6 +67,10 @@ export function MusicEngineProvider({
       if (s.items !== old.items || s.folders !== old.folders) refresh()
     })
     const blur = (): void => engine.releaseAll('ui:')
+    const onVisibility = (): void => {
+      if (document.hidden) engine.stopInput()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
     const hide = (): void => {
       midi.dispose()
       engine.shutdown()
@@ -86,6 +98,7 @@ export function MusicEngineProvider({
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setService({ engine, midi })
     return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
       unwatch()
       media?.removeEventListener?.('devicechange', refreshAudioDevices)
       unmix()

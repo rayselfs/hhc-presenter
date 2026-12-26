@@ -25,7 +25,13 @@ export default function MusicBar(): React.JSX.Element | null {
   const lostInput = useMidiState((s) => s.lostInput)
   const issue = live.error || warning
   const busy =
-    live.scheduled || live.pending.length || live.song || live.active.length || live.fading
+    live.inputMode === 'monitor' ||
+    live.inputPending ||
+    live.scheduled ||
+    live.pending.length ||
+    live.song ||
+    live.active.length ||
+    live.fading
   if (pathname === '/music' || !engine || (!busy && !issue && !lostInput)) return null
   const failed = live.errorPadId ? findPadPosition(config, live.errorPadId) : undefined
   const failedPad =
@@ -108,6 +114,11 @@ export default function MusicBar(): React.JSX.Element | null {
               })
             }
           />
+          {(live.inputMode === 'monitor' || live.inputPending) && (
+            <button data-testid="music-monitor-off" onClick={() => engine.stopInput()}>
+              {t('music.monitorOff')}
+            </button>
+          )}
           {live.scheduled && (
             <button onClick={() => engine.cancelRow()}>{t('music.cancelRow')}</button>
           )}

@@ -3,6 +3,7 @@ import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { closePackaged, launchPackaged } from './helpers/packaged-app'
+import { verifyAudioInput, verifyAudioOutput } from './helpers/music-audio'
 import { verifyMusic } from './helpers/music-pads'
 
 test('Electron mixes backing and pads across navigation and stops both', async () => {
@@ -16,6 +17,9 @@ test('Electron mixes backing and pads across navigation and stops both', async (
     const actualUserData = await app.evaluate(({ app }) => app.getPath('userData'))
     expect(await realpath(actualUserData)).toBe(await realpath(userData))
     await verifyMusic(launched.control)
+    await launched.control.getByTestId('music-back').click()
+    await verifyAudioOutput(launched.control)
+    await verifyAudioInput(launched.control)
   } finally {
     try {
       if (app) await closePackaged(app)
