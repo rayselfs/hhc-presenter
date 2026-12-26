@@ -10,6 +10,7 @@ import {
 import { getBlobId } from './blob-identity'
 import { openFileExplorerDB } from './file-explorer-db'
 import { EDITABLE_PRESENTATION_MIME_TYPE } from './presentation-media'
+import type { PresentationSnapshotEntry } from './presentation-readiness'
 import { readPresentationArrayBuffer } from './presentation-source'
 import { persistEditablePresentationCreation } from './editable-presentation-creation'
 import { normalizeTextParagraphs, resolveParagraphListNumbers } from './presentation-rich-text'
@@ -269,7 +270,7 @@ export interface EditablePresentationDocument {
   updatedAt: number
 }
 
-type EditablePresentationSource = Pick<FileItemRecord, 'id' | 'url' | 'name'>
+type EditablePresentationSource = Pick<FileItemRecord, 'id' | 'url' | 'name' | 'sourceExpiresAt'>
 
 export interface EditablePresentationSnapshot {
   document: EditablePresentationDocument
@@ -2435,7 +2436,12 @@ export async function loadEditablePresentationSnapshot(
   const blobId = getBlobId(source)
   const db = await openFileExplorerDB()
   const record = await db.get('file-blobs', blobId)
-  if (!record || (!record.blob && record.storage !== 'native-fs')) {
+  if (
+    !record ||
+    (!record.blob && record.storage !== 'native-fs') ||
+    (record.sourceExpiresAt !== undefined &&
+      (!Number.isFinite(record.sourceExpiresAt) || record.sourceExpiresAt <= Date.now()))
+  ) {
     throw new Error(`Editable presentation source is missing: ${source.id}`)
   }
   const catalog = await db.get('folder-items', source.id)
@@ -2467,10 +2473,36 @@ export async function loadEditablePresentationSnapshot(
   return { document, revision: record.revision ?? 0 }
 }
 
+// Share a single validated deck between projection, grid and preview for this lease only.
+const remoteDecks = new WeakMap<PresentationSnapshotEntry, Promise<EditablePresentationDocument>>()
+
 export async function loadEditablePresentation(
-  source: EditablePresentationSource
+  source: EditablePresentationSource,
+  entry?: PresentationSnapshotEntry
 ): Promise<EditablePresentationDocument> {
-  return (await loadEditablePresentationSnapshot(source)).document
+  if (!entry?.remoteSource) return (await loadEditablePresentationSnapshot(source)).document
+  const deadline = source.sourceExpiresAt ?? entry.remoteSource.expiresAt
+  if (deadline !== undefined && (!Number.isFinite(deadline) || deadline <= Date.now())) {
+    throw new Error('Presentation source has expired')
+  }
+  const cached = remoteDecks.get(entry)
+  if (cached) return cached
+  const pending = readPresentationArrayBuffer({
+    id: source.id,
+    url: entry.sourceUrl,
+    mimeType: EDITABLE_PRESENTATION_MIME_TYPE
+  }).then(async (bytes) => {
+    assertPortablePresentationSize(bytes.byteLength)
+    const body = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    return { ...(await parseEditablePresentation(body)), id: source.id }
+  })
+  remoteDecks.set(entry, pending)
+  try {
+    return await pending
+  } catch (error) {
+    remoteDecks.delete(entry)
+    throw error
+  }
 }
 
 const EDITABLE_DOCUMENT_CACHE_LIMIT = 12

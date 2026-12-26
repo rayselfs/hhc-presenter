@@ -312,6 +312,27 @@ describe('PresentationWorkspacePage read-only PPTX edit copy', () => {
     expect(mocks.toastDanger).not.toHaveBeenCalled()
   })
 
+  it('releases a LINE browser lease even when reading the PPTX fails', async () => {
+    const url = `blob:${window.location.origin}/123e4567-e89b-12d3-a456-426614174000`
+    const revokeObjectURL = vi.fn()
+    vi.stubGlobal(
+      'URL',
+      class extends URL {
+        static revokeObjectURL = revokeObjectURL
+      }
+    )
+    try {
+      mocks.prepareHhcLinePresentationSource.mockResolvedValue({
+        source: { kind: 'browser-lease', url }
+      })
+      mocks.readPresentationArrayBuffer.mockRejectedValueOnce(new Error('Unavailable'))
+      renderReadOnlyDeck(makeFile())
+      await waitFor(() => expect(revokeObjectURL).toHaveBeenCalledWith(url))
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('loads an online LINE PPTX through its ephemeral source', async () => {
     const sourceItem = makeFile({ url: 'unsupported:hhc-line-online' })
     mocks.session = { userId: 'user-1', displayName: 'Ada', roles: ['media_sync_user'] }

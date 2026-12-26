@@ -7,6 +7,17 @@ export type PresentationSource = Pick<FileItemRecord, 'id' | 'url' | 'mimeType'>
 function isTrustedEphemeralSourceUrl(value: string): boolean {
   try {
     const url = new URL(value)
+    if (url.protocol === 'blob:') {
+      // The projection window reads a browser lease created in the control window.
+      const prefix = `blob:${window.location.origin}/`
+      return (
+        window.location.origin !== 'null' &&
+        value.startsWith(prefix) &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
+          value.slice(prefix.length)
+        )
+      )
+    }
     if (url.protocol === 'hhc-media:' && url.hostname === 'lease') {
       return /^\/[0-9a-f-]{36}$/.test(url.pathname)
     }

@@ -42,15 +42,17 @@ export default function PresentationGrid({ item }: { item: FileItemRecord }): Re
   const viewerHost = useRef<HTMLDivElement>(null)
   const active = useMediaProjectionStore((state) => state.typeStates.presentation?.slideIndex ?? 0)
   const [focused, setFocused] = useState(active)
-  const count = document?.slideOrder.length ?? viewer?.slideCount ?? 0
   const toggleGrid = useMediaProjectionStore((state) => state.toggleGrid)
-  const remoteSource = useMediaProjectionStore((state) => {
-    const entry = state.snapshot?.entries.find((candidate) => candidate.itemId === item.id)
-    return entry?.remoteSource ? entry.sourceUrl : undefined
-  })
+  const entry = useMediaProjectionStore((state) =>
+    state.snapshot?.entries.find((candidate) => candidate.itemId === item.id)
+  )
+
+  const waitingForSource = Boolean(entry?.remoteItem && !entry.remoteSource)
+  const count = waitingForSource ? 0 : (document?.slideOrder.length ?? viewer?.slideCount ?? 0)
 
   useEffect(() => {
     if (session && isEditablePresentationMimeType(item.mimeType)) return
+    if (waitingForSource) return
     const container = viewerHost.current
     if (!container) return
     const lifetime = createPptxViewerLifetime(container, 'h-full w-full')
@@ -61,12 +63,12 @@ export default function PresentationGrid({ item }: { item: FileItemRecord }): Re
       setViewer(null)
       try {
         if (isEditablePresentationMimeType(item.mimeType)) {
-          const loaded = await loadEditablePresentation(item)
+          const loaded = await loadEditablePresentation(item, entry)
           if (!lifetime.isDisposed()) setStoredDocument(loaded)
           return
         }
         const buffer = await readPresentationArrayBuffer(
-          remoteSource ? { ...item, url: remoteSource } : item
+          entry?.remoteSource ? { ...item, url: entry.sourceUrl } : item
         )
         if (lifetime.isDisposed()) return
         const opened = await lifetime.open(buffer)
@@ -80,7 +82,7 @@ export default function PresentationGrid({ item }: { item: FileItemRecord }): Re
     return () => {
       lifetime.dispose()
     }
-  }, [item, remoteSource, session])
+  }, [item, entry, session, waitingForSource])
 
   useEffect(() => {
     if (count < 1) return

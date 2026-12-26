@@ -104,6 +104,7 @@ import {
   normalizeTextParagraphs
 } from '@renderer/lib/presentation-rich-text'
 import type { HhcLineCloudAuth } from '@renderer/lib/cloud-provider'
+import { releaseHhcBrowserLease } from '@renderer/lib/hhc-content-lease'
 import { prepareHhcLinePresentationSource } from '@renderer/lib/hhc-line-connect'
 import {
   alignElements,
@@ -140,7 +141,10 @@ import { useKeyboardShortcuts } from '@renderer/hooks/useKeyboardShortcuts'
 import { readPresentationArrayBuffer } from '@renderer/lib/presentation-source'
 import type { PptxViewerHandle } from '@renderer/lib/pptx-renderer-service'
 import { createPptxViewerLifetime } from '@renderer/lib/pptx-viewer-lifetime'
-import { getPresentationWorkspacePath, isPresentationItem } from '@renderer/lib/presentation-media'
+import {
+  getPresentationWorkspacePath,
+  isPresentationWorkspaceItem
+} from '@renderer/lib/presentation-media'
 import {
   usePresentationWorkspaceStore,
   type PresentationWorkspaceDocument
@@ -298,6 +302,7 @@ async function withPresentationSource<T>(
   try {
     return await consumeSource(prepared ? { ...item, url: prepared.source.url } : item)
   } finally {
+    if (prepared?.source.kind === 'browser-lease') releaseHhcBrowserLease(prepared.source.url)
     if (prepared?.source.kind === 'native-lease') {
       await window.api?.hhcAssets
         ?.releaseContentLease(prepared.source.leaseId)
@@ -2904,7 +2909,7 @@ export default function PresentationWorkspacePage(): React.JSX.Element {
     async function loadRouteDocument(): Promise<void> {
       await useFileExplorerStore.getState().initialize()
       const item = await getPresentationItem(routeItemId)
-      if (cancelled || !item || !isFileItem(item) || !isPresentationItem(item)) return
+      if (cancelled || !item || !isFileItem(item) || !isPresentationWorkspaceItem(item)) return
       openDocument(item)
     }
     void loadRouteDocument()

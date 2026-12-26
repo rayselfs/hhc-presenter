@@ -18,6 +18,14 @@ export function isPresentationItem(item: FileItemRecord | undefined | null): boo
   )
 }
 
+export function isPresentationWorkspaceItem(item: FileItemRecord): boolean {
+  // LINE decks are read-only. Play them like other media instead of opening the editor.
+  return (
+    isPresentationItem(item) &&
+    !(isEditablePresentationMimeType(item.mimeType) && item.parentId.startsWith('hhc-line:'))
+  )
+}
+
 export function getPresentationWorkspacePath(itemId: string): string {
   return `/presentations/${encodeURIComponent(itemId)}`
 }

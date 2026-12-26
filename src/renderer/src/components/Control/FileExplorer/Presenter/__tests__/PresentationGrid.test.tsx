@@ -94,6 +94,7 @@ beforeEach(() => {
     viewer: { renderThumbnailToContainer: mocks.render }
   })
   useMediaProjectionStore.setState({
+    snapshot: null,
     playlist: [item],
     currentIndex: 0,
     isPresenting: true,
@@ -260,6 +261,39 @@ describe('presentation page grid', () => {
       if (openSession) expect(mocks.load).not.toHaveBeenCalled()
     }
   )
+
+  it('hides the LINE deck grid when its lease is cleared', async () => {
+    const file = { ...item, name: 'Sunday.lpdeck', mimeType: 'application/vnd.hhc.presenter+json' }
+    const remoteItem = {
+      providerConnectionId: 'hhc-line:user',
+      rootRemoteFolderId: 'root',
+      remoteItemId: 'deck'
+    }
+    const entry = {
+      index: 0,
+      itemId: file.id,
+      blobId: file.id,
+      name: file.name,
+      mimeType: file.mimeType,
+      sourceUrl: file.url,
+      remoteItem
+    }
+    const snapshot = { id: 'snapshot', createdAt: 1, entries: [entry] }
+    const leased = {
+      ...entry,
+      sourceUrl: 'blob:lease',
+      remoteSource: { ...remoteItem, etag: 'etag' }
+    }
+    mocks.load.mockResolvedValue(createBlankEditablePresentationDocument('Sunday'))
+    useMediaProjectionStore.setState({ playlist: [file], snapshot })
+    render(<PresenterGrid />)
+    expect(mocks.load).not.toHaveBeenCalled()
+    act(() => useMediaProjectionStore.setState({ snapshot: { ...snapshot, entries: [leased] } }))
+    await screen.findByTestId('grid-slide-0')
+    expect(mocks.load).toHaveBeenCalledWith(file, leased)
+    act(() => useMediaProjectionStore.setState({ snapshot }))
+    expect(screen.queryByTestId('grid-slide-0')).toBeNull()
+  })
 
   it('ignores a previous source that opens after replacement', async () => {
     let finish!: (value: unknown) => void

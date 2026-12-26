@@ -8,6 +8,7 @@ import {
   type EditablePresentationDocument
 } from '@renderer/lib/editable-presentation'
 import { isEditablePresentationMimeType } from '@renderer/lib/presentation-media'
+import type { PresentationSnapshotEntry } from '@renderer/lib/presentation-readiness'
 import type { PresentationEditorSession } from '@renderer/lib/presentation-editor-session'
 import { useMediaProjectionStore } from '@renderer/stores/media-projection'
 import type { PreviewComponentProps } from '@renderer/lib/presenter-registry'
@@ -24,11 +25,9 @@ export default function PresentationPreview({
 }): React.JSX.Element {
   const registry = usePresentationSessionRegistry()
   const presentationState = useMediaProjectionStore((s) => s.typeStates.presentation)
-  const remoteSourceUrl = useMediaProjectionStore((s) => {
-    const entry = s.snapshot?.entries.find((candidate) => candidate.itemId === item.id)
-    if (!entry?.remoteItem) return undefined
-    return entry.remoteSource ? entry.sourceUrl : null
-  })
+  const entry = useMediaProjectionStore((s) =>
+    s.snapshot?.entries.find((candidate) => candidate.itemId === item.id)
+  )
   const slideIndex = previewOnly ? previewSlideIndex : (presentationState?.slideIndex ?? 0)
 
   const handleReady = useCallback(
@@ -45,6 +44,14 @@ export default function PresentationPreview({
     [previewOnly, item.id, item.url]
   )
 
+  if (entry?.remoteItem && !entry.remoteSource) {
+    return (
+      <div className="flex h-full w-full items-center justify-center rounded-2xl bg-black">
+        <Spinner />
+      </div>
+    )
+  }
+
   if (isEditablePresentationMimeType(item.mimeType)) {
     const session = registry.get(item.id)
     return session ? (
@@ -56,6 +63,7 @@ export default function PresentationPreview({
     ) : (
       <DurableEditablePresentationPreview
         item={item}
+        entry={entry}
         slideIndex={slideIndex}
         onReady={handleReady}
         onError={onError}
@@ -63,17 +71,9 @@ export default function PresentationPreview({
     )
   }
 
-  if (remoteSourceUrl === null) {
-    return (
-      <div className="flex h-full w-full items-center justify-center rounded-2xl bg-black">
-        <Spinner />
-      </div>
-    )
-  }
-
   return (
     <PptxSlideSurface
-      source={remoteSourceUrl ? { ...item, url: remoteSourceUrl } : item}
+      source={entry?.remoteSource ? { ...item, url: entry.sourceUrl } : item}
       slideIndex={slideIndex}
       className="rounded-2xl"
       onReady={handleReady}
@@ -103,10 +103,12 @@ function OpenEditablePresentationPreview({
 
 function DurableEditablePresentationPreview({
   item,
+  entry,
   slideIndex,
   onReady,
   onError
 }: PreviewComponentProps & {
+  entry?: PresentationSnapshotEntry
   slideIndex: number
   onReady: (info: { slideCount: number }) => void
   onError?: (error: Error) => void
@@ -115,7 +117,7 @@ function DurableEditablePresentationPreview({
 
   useEffect(() => {
     let cancelled = false
-    void loadEditablePresentation(item)
+    void loadEditablePresentation(item, entry)
       .then((loadedDocument) => {
         if (cancelled) return
         setDocument(loadedDocument)
@@ -129,7 +131,7 @@ function DurableEditablePresentationPreview({
     return () => {
       cancelled = true
     }
-  }, [item, onReady, onError])
+  }, [item, entry, onReady, onError])
 
   return <EditablePresentationSurface document={document} slideIndex={slideIndex} />
 }

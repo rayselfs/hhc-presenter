@@ -19,6 +19,7 @@ describe('presentation source', () => {
   })
 
   it.each([
+    `blob:${window.location.origin}/123e4567-e89b-12d3-a456-426614174000`,
     'https://www.alive.org.tw/api/assets/content?ticket=browser-secret',
     'hhc-media://lease/123e4567-e89b-12d3-a456-426614174000?type=application%2Fvnd.openxmlformats-officedocument.presentationml.presentation'
   ])('reads an explicit trusted ephemeral PPTX source without IndexedDB', async (url) => {
@@ -41,6 +42,19 @@ describe('presentation source', () => {
     })
     expect(mocks.openDb).not.toHaveBeenCalled()
     expect(mocks.getFileSource).not.toHaveBeenCalled()
+  })
+
+  it('never reads a cross-origin Blob URL as a browser lease', async () => {
+    mocks.getFileSource.mockResolvedValue(null)
+    const fetcher = vi.spyOn(globalThis, 'fetch')
+    await expect(
+      readPresentationArrayBuffer({
+        id: 'deck-id',
+        mimeType: PPTX_MIME_TYPE,
+        url: 'blob:https://example.invalid/123e4567-e89b-12d3-a456-426614174000'
+      })
+    ).rejects.toThrow('Presentation source is unavailable')
+    expect(fetcher).not.toHaveBeenCalled()
   })
 
   it('uses native availability verification for copied local presentations by default', async () => {

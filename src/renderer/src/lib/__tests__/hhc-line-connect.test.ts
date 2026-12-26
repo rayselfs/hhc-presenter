@@ -1,3 +1,10 @@
+import { projectHhcAssetChangePage } from '@shared/hhc-assets'
+import { isFileItem } from '@shared/types/folder'
+import { MEDIA_CAPABILITIES } from '../media-capabilities'
+import { analyzePresentationReadiness } from '../presentation-readiness'
+import { getProjectionPlaylist } from '../presentability'
+import { isPresentationWorkspaceItem } from '../presentation-media'
+import formats from './fixtures/presenter-media-formats.json'
 import { useFileExplorerStore } from '@renderer/stores/file-explorer'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import 'fake-indexeddb/auto'
@@ -139,6 +146,90 @@ beforeEach(async () => {
 
 afterEach(() => {
   vi.restoreAllMocks()
+})
+
+describe('HHC LINE media parity', () => {
+  const supported = MEDIA_CAPABILITIES.filter(
+    (capability) => capability.web !== 'unsupported' || capability.electron !== 'unsupported'
+  ).flatMap((capability) => capability.extensions.map((extension) => ({ extension, capability })))
+
+  it('keeps the shared extension and MIME fixture in sync with Presenter', () => {
+    expect(formats).toEqual(
+      Object.fromEntries(
+        supported.map(({ extension, capability }) => [extension, capability.canonicalMimeType])
+      )
+    )
+  })
+
+  it.each(['web', 'electron'] as const)(
+    'imports each registered format on %s',
+    async (platform) => {
+      mocks.electron = platform === 'electron'
+      const collectionId = 'collection-1'
+      const sourceExpiresAt = new Date(Date.now() + 60_000).toISOString()
+      const items = Object.entries(formats).map(([extension, mimeType]) => ({
+        id: extension,
+        collectionId,
+        remoteItemId: `source-${extension}`,
+        displayName: `sample.${extension}`,
+        mimeType,
+        sourceRevision: 'revision-1',
+        createdRevision: 1,
+        createdAt: '2026-08-17T00:00:00Z',
+        sourceExpiresAt
+      }))
+      const changes = resetChanges(items)
+      mocks.api = api({
+        getCollectionChanges: async (id, cursor) =>
+          projectHhcAssetChangePage(await changes(id, cursor))
+      })
+      const result = await importHhcLineCollection(
+        auth({ current: { userId: 'user-1', displayName: 'Ada', roles: [] } }),
+        { remoteItemId: collectionId, name: 'Sunday', parentRemoteItemId: null }
+      )
+      const db = await openFileExplorerDB()
+      const files = (await db.getAll('folder-items')).filter(isFileItem)
+      expect(files).toHaveLength(supported.length)
+      expect(result.disabledCount).toBe(
+        supported.filter(({ capability }) => capability[platform] === 'unsupported').length
+      )
+      vi.stubGlobal('api', { projectionVlc: { getInfo: async () => ({ status: 'ready' }) } })
+      try {
+        for (const { extension, capability } of supported) {
+          const file = files.find((item) => item.name === `sample.${extension}`)!
+          const support = capability[platform]
+          const disabled = support === 'unsupported'
+          expect(file, extension).toMatchObject({
+            parentId: result.rootFolderId,
+            mimeType: capability.canonicalMimeType,
+            sourceExpiresAt: Date.parse(sourceExpiresAt)
+          })
+          expect(getProjectionPlaylist(files, file, platform).includes(file), extension).toBe(
+            !disabled
+          )
+          expect(isPresentationWorkspaceItem(file), extension).toBe(extension === 'pptx')
+          const report = await analyzePresentationReadiness([file], platform)
+          expect(report.items[0], extension).toMatchObject(
+            disabled
+              ? { status: 'unsupported' }
+              : {
+                  status: 'ready',
+                  support,
+                  playbackMode: support === 'desktop-engine' ? 'vlc-embedded' : 'native',
+                  remoteItem: { remoteItemId: extension },
+                  ...(extension === 'mkv' && mocks.electron
+                    ? { playbackVariant: 'matroska-remux' }
+                    : {})
+                }
+          )
+        }
+      } finally {
+        vi.unstubAllGlobals()
+      }
+      expect(mocks.api.downloadContent).not.toHaveBeenCalled()
+      expect(await db.count('file-blobs')).toBe(0)
+    }
+  )
 })
 
 describe('HHC LINE collection connection', () => {
