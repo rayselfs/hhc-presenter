@@ -25,14 +25,17 @@ export function getExplorerProjectionPlaylist(
     settings,
     settings.folderDisplay[folderId]
   )
-  if (display.groupMode !== 'date') return getProjectionPlaylist(items, requestedItem)
+  const provider = folders[folderId]?.syncLink?.providerType
+  const sortPhotoNames =
+    display.sortField === 'name' && display.sortDir !== 'none' && provider === 'hhc-line'
+  if (display.groupMode !== 'date' && !sortPhotoNames)
+    return getProjectionPlaylist(items, requestedItem)
   const timezone = useSettingsStore.getState().timezone
   const customOrder = useFileExplorerCustomOrder.getState().orders[folderId] ?? []
   const positions = new Map(customOrder.map((id, index) => [id, index]))
   const files = getPresentableItems(items)
-  const provider = folders[folderId]?.syncLink?.providerType
   const names = new Map<string, string>()
-  if (display.sortField === 'name' && display.sortDir !== 'none' && provider === 'hhc-line') {
+  if (sortPhotoNames) {
     for (const item of files) names.set(item.id, linePhotoDisplayName(item, provider) ?? item.name)
   }
   const sortable = (item: FileItemRecord) => (names.size ? { name: names.get(item.id)! } : item)
@@ -42,6 +45,7 @@ export function getExplorerProjectionPlaylist(
       : (positions.get(a.id) ?? Infinity) - (positions.get(b.id) ?? Infinity) ||
         a.sortIndex - b.sortIndex
   )
+  if (display.groupMode !== 'date') return getProjectionPlaylist(files, requestedItem)
   const ordered = groupItemsByDate(files, timezone, display.groupSortDir)
   return getProjectionPlaylist(ordered, requestedItem, undefined, timezone)
 }

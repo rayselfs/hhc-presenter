@@ -99,7 +99,8 @@ function collectionEntries(entries: SyncEntryRecord[], collectionId: string): Sy
 async function createProvider(
   auth: HhcLineCloudAuth,
   expectedUserId?: string,
-  onSourceControl = updateHhcSourceControl
+  onSourceControl = updateHhcSourceControl,
+  assertActive?: () => Promise<void>
 ): Promise<HhcLineReadonlyProvider> {
   return new HhcLineReadonlyProvider({
     api: await createHhcAssetApi(auth),
@@ -109,6 +110,7 @@ async function createProvider(
     },
     getAuthGeneration: auth.getAuthGeneration,
     onSourceControl,
+    assertActive,
     onAccessError: (scope, error, requestAuth) =>
       handleHhcLineAccessError(auth, { kind: 'root', ...scope }, error, requestAuth)
   })
@@ -645,11 +647,15 @@ async function runHhcLineFolderRefresh(
       ? root
       : { ...root, syncLink: { ...root.syncLink, offlinePolicy } }
 
-  const provider = await createProvider(auth, session.userId, (id, control) =>
-    withSyncConnectionMutation(id, async () => {
-      await assertActive()
-      await updateHhcSourceControl(id, control)
-    })
+  const provider = await createProvider(
+    auth,
+    session.userId,
+    (id, control) =>
+      withSyncConnectionMutation(id, async () => {
+        await assertActive()
+        await updateHhcSourceControl(id, control)
+      }),
+    assertActive
   )
   assertCurrentAccount(auth, session.userId)
   const cursor = await getSyncCursor(connectionId, root.syncLink.remoteFolderId)

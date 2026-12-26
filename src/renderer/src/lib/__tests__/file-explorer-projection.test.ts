@@ -51,7 +51,7 @@ describe('grouped explorer projection', () => {
     ])
   })
 
-  it('keeps grouped LINE projection in visible photo order and preserves the originals', () => {
+  it.each(['date', 'none'] as const)('keeps LINE photo order with %s grouping', (groupMode) => {
     const early = file('early', 'f'.repeat(32) + '.png', 1)
     const late = {
       ...file('late', 'a'.repeat(32) + '.png', 1),
@@ -76,7 +76,7 @@ describe('grouped explorer projection', () => {
     })
     useFileExplorerSettings.setState({
       folderDisplay: {
-        'file-root': { groupMode: 'date', groupSortDir: 'desc', sortField: 'name', sortDir: 'asc' }
+        'file-root': { groupMode, groupSortDir: 'desc', sortField: 'name', sortDir: 'asc' }
       }
     })
     useSettingsStore.setState({ timezone: 'UTC' })
