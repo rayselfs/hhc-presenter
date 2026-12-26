@@ -1101,6 +1101,7 @@ function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
           onRetryPersistence={retryPersistence}
         />
         <FileBrowser
+          onRefreshSyncFolder={handleRefreshSyncFolder}
           onItemContextMenu={handleItemContextMenu}
           onFolderContextMenu={handleFolderContextMenu}
           onEmptyAreaContextMenu={handleEmptyAreaContextMenu}

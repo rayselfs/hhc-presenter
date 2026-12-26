@@ -479,6 +479,8 @@
       "path": "Path"
     },
     "empty": {
+      "line": "No LINE group files available to sync yet",
+      "lastCheck": "Last successful check · {{value}}",
       "title": "No files yet",
       "description": "Upload files to get started"
     },

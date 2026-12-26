@@ -7,7 +7,7 @@ import {
 } from '@renderer/stores/file-explorer'
 import { useSettingsStore } from '@renderer/stores/settings'
 import { linePhotoDisplayName } from './file-naming'
-import { compareByField } from './file-explorer-sort'
+import { compareByField, type SortableItem } from './file-explorer-sort'
 import { groupItemsByDate } from './file-explorer-grouping'
 import { getProjectionPlaylist, getPresentableItems } from './presentability'
 
@@ -38,7 +38,8 @@ export function getExplorerProjectionPlaylist(
   if (sortPhotoNames) {
     for (const item of files) names.set(item.id, linePhotoDisplayName(item, provider) ?? item.name)
   }
-  const sortable = (item: FileItemRecord) => (names.size ? { name: names.get(item.id)! } : item)
+  const sortable = (item: FileItemRecord): SortableItem =>
+    names.size ? { name: names.get(item.id)! } : item
   files.sort((a, b) =>
     display.sortDir !== 'none'
       ? compareByField(sortable(a), sortable(b), display.sortField, display.sortDir)

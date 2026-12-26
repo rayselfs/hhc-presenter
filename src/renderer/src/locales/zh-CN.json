@@ -479,6 +479,8 @@
       "path": "路径"
     },
     "empty": {
+      "line": "暂无可同步的 LINE 群组文件",
+      "lastCheck": "上次成功检查　{{value}}",
       "title": "还没有文件",
       "description": "上传文件即可开始使用"
     },

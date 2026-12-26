@@ -28,6 +28,7 @@ import {
 import { CSS } from '@dnd-kit/utilities'
 import { Folder, Upload } from 'lucide-react'
 import { toast } from '@heroui/react/toast'
+import { Button } from '@heroui/react/button'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { useNavigate } from 'react-router-dom'
@@ -69,6 +70,7 @@ import {
   validateDisplayName
 } from '@renderer/lib/file-naming'
 import {
+  getSyncCursor,
   listSyncEntries,
   SYNC_ENTRY_CHANGED_EVENT,
   type SyncEntryRecord,
@@ -88,6 +90,7 @@ import { formatLocalDateTime } from '@renderer/lib/format-local-date-time'
 export interface FileBrowserProps {
   onItemContextMenu?: (itemId: string, event: React.MouseEvent) => void
   onFolderContextMenu?: (folderId: string, event: React.MouseEvent) => void
+  onRefreshSyncFolder?: (folderId: string) => Promise<void>
   onEmptyAreaContextMenu?: (event: React.MouseEvent) => void
   selection: UseItemSelectionReturn
   onCopy?: (selectedIds: Set<string>) => void
@@ -386,9 +389,57 @@ function SearchResultsList({
   )
 }
 
+function EmptyLineFolder({
+  folderId,
+  onRefresh
+}: {
+  folderId: string
+  onRefresh: (folderId: string) => Promise<void>
+}): React.JSX.Element {
+  const { t } = useTranslation()
+  const link = useFileExplorerStore((state) => state.folders[folderId]?.syncLink)
+  const [lastCheck, setLastCheck] = useState<number>()
+  const [pending, setPending] = useState(false)
+  useEffect(() => {
+    if (!link) return
+    let active = true
+    void getSyncCursor(link.providerConnectionId, link.remoteFolderId)
+      .then((cursor) => {
+        if (active) setLastCheck(cursor?.updatedAt)
+      })
+      .catch(() => {
+        if (active) setLastCheck(undefined)
+      })
+    return () => {
+      active = false
+    }
+  }, [link])
+  return (
+    <div className="flex h-full flex-col items-center justify-center gap-3 p-4 text-center">
+      <p className="text-sm font-medium">{t('fileExplorer.empty.line')}</p>
+      <p className="text-sm text-muted">
+        {t('fileExplorer.empty.lastCheck', {
+          value: lastCheck ? formatLocalDateTime(lastCheck) : t('fileExplorer.syncHealth.unknown')
+        })}
+      </p>
+      <Button
+        variant="secondary"
+        isPending={pending}
+        onPress={() => {
+          setPending(true)
+          void onRefresh(folderId).finally(() => setPending(false))
+        }}
+      >
+        {t('fileExplorer.contextMenu.refreshSyncFolder')}
+      </Button>
+    </div>
+  )
+}
+
 export function FileBrowser({
   onItemContextMenu,
   onFolderContextMenu,
+  onRefreshSyncFolder,
   onEmptyAreaContextMenu,
   selection,
   onCopy,
@@ -1323,6 +1374,16 @@ export function FileBrowser({
           />
         )}
       </div>
+    )
+  }
+
+  if (provider === 'hhc-line' && !sortedItems.length && onRefreshSyncFolder) {
+    return (
+      <EmptyLineFolder
+        key={currentFolderId}
+        folderId={currentFolderId}
+        onRefresh={onRefreshSyncFolder}
+      />
     )
   }
 
