@@ -1533,6 +1533,7 @@
     "desktopKey": "金鑰由作業系統加密儲存。辨識時音訊會直接傳送至 OpenAI。",
     "tabKey": "金鑰僅保留在本分頁記憶體。重新整理後需再輸入。辨識時音訊會直接傳送至 OpenAI。",
     "keySaved": "已儲存金鑰",
+    "stopBulletinConfirm": "前往經文辨識會停止週報投影。要繼續嗎？",
     "openBible": "前往經文辨識",
     "replaceKey": "更換金鑰",
     "savingKey": "儲存中…",

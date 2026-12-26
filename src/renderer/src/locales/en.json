@@ -1533,6 +1533,7 @@
     "desktopKey": "Your operating system encrypts the key. Audio goes directly to OpenAI while listening.",
     "tabKey": "The key stays in this tab’s memory until reload. Audio goes directly to OpenAI while listening.",
     "keySaved": "Key saved",
+    "stopBulletinConfirm": "Opening Bible recognition will stop the bulletin projection. Continue?",
     "openBible": "Open Bible recognition",
     "replaceKey": "Replace key",
     "savingKey": "Saving…",

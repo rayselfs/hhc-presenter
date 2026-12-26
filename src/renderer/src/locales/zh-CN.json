@@ -1533,6 +1533,7 @@
     "desktopKey": "密钥由操作系统加密保存。识别时音频会直接发送到 OpenAI。",
     "tabKey": "密钥仅保存在当前标签页内存中。刷新后需要重新输入。识别时音频会直接发送到 OpenAI。",
     "keySaved": "已保存密钥",
+    "stopBulletinConfirm": "前往经文识别会停止周报投影。要继续吗？",
     "openBible": "前往经文识别",
     "replaceKey": "更换密钥",
     "savingKey": "保存中…",

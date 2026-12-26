@@ -3,6 +3,8 @@ import { Button } from '@heroui/react/button'
 import { Input } from '@heroui/react/input'
 import { CheckCircle2, KeyRound } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { Link, useMatch, useNavigate } from 'react-router-dom'
+import { useConfirm } from '@renderer/contexts/ConfirmDialogContext'
 import { hasSpeechKey, saveSpeechKey, forgetSpeechKey } from '@renderer/lib/openai-key'
 import { isElectron } from '@renderer/lib/env'
 
@@ -12,6 +14,9 @@ export function SpeechKeySettings({
   onOpenBible?: () => void
 }): React.JSX.Element {
   const { t } = useTranslation()
+  const presentingBulletin = useMatch('/bulletins/present')
+  const navigate = useNavigate()
+  const confirm = useConfirm()
   const [value, setValue] = useState('')
   const [configured, setConfigured] = useState(false)
   const [editing, setEditing] = useState(false)
@@ -62,15 +67,25 @@ export function SpeechKeySettings({
             {t('localSpeech.keySaved')}
           </p>
           <div className="flex flex-wrap items-center gap-2">
-            <a
-              href="#/bible"
+            <Link
+              to="/bible"
               className="rounded-full bg-accent px-3 py-2 text-sm font-medium text-accent-foreground"
-              onClick={() => {
+              onClick={async (event) => {
+                if (presentingBulletin) {
+                  event.preventDefault()
+                  const proceed = await confirm({
+                    title: t('projection.closeTitle'),
+                    description: t('localSpeech.stopBulletinConfirm'),
+                    confirmLabel: t('projection.stopButton')
+                  })
+                  if (!proceed) return
+                  void navigate('/bible')
+                }
                 onOpenBible?.()
               }}
             >
               {t('localSpeech.openBible')}
-            </a>
+            </Link>
             <Button
               size="sm"
               variant="secondary"
