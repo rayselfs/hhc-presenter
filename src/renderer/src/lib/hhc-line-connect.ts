@@ -12,7 +12,11 @@ import { resolveUniqueName } from './file-naming'
 import { HhcAssetApiError, createHhcAssetApi } from './hhc-asset-api'
 import { HhcLineReadonlyProvider } from './hhc-line-provider'
 import { isElectron } from './env'
-import { collectAvailableFileBlobIds, openFileExplorerDB } from './file-explorer-db'
+import {
+  collectAvailableFileBlobIds,
+  isFileBlobAvailable,
+  openFileExplorerDB
+} from './file-explorer-db'
 import type {
   CloudFolderListing,
   CloudImportResult,
@@ -20,6 +24,7 @@ import type {
   CloudRemoteFolder,
   HhcLineCloudAuth
 } from './cloud-provider'
+import { isLinePresentation } from './presentation-media'
 import { getBlobId } from './blob-identity'
 import { enqueueSyncDownload } from './sync-download-queue'
 import type { SyncRemoteContentSource } from './sync-provider'
@@ -131,16 +136,20 @@ async function getHhcPresentationEntry(item: FileItemRecord): Promise<{
 
 async function assertLocalSourceAvailable(
   auth: HhcLineCloudAuth,
-  entry: SyncEntryRecord
+  entry: SyncEntryRecord,
+  requireActiveRoot = false
 ): Promise<void> {
-  if (entry.sourceExpiresAt === undefined) return
+  if (entry.sourceExpiresAt === undefined && !requireActiveRoot) return
   const scope = {
     kind: 'root' as const,
     providerConnectionId: entry.providerConnectionId,
     rootRemoteFolderId: entry.parentRemoteItemId!,
     remoteItemId: entry.remoteItemId
   }
-  if (!Number.isFinite(entry.sourceExpiresAt) || entry.sourceExpiresAt <= Date.now()) {
+  if (
+    entry.sourceExpiresAt !== undefined &&
+    (!Number.isFinite(entry.sourceExpiresAt) || entry.sourceExpiresAt <= Date.now())
+  ) {
     const error = new HhcAssetApiError('access-revoked', 410, 'item-expired')
     await handleHhcLineAccessError(auth, scope, error)
     throw error
@@ -154,9 +163,27 @@ export async function prepareHhcLinePresentationSource(
   item: FileItemRecord
 ): Promise<HhcLinePresentationSource | null> {
   const found = await getHhcPresentationEntry(item)
+  const lineDeck = isLinePresentation(item)
+  // A missing sync record is not permission to fall back to a cached LINE deck.
+  if (
+    lineDeck &&
+    (!found ||
+      found.connection.accountUserId !== auth.getSession()?.userId ||
+      item.parentId !==
+        rootFolderId(found.entry.providerConnectionId, found.entry.parentRemoteItemId!))
+  ) {
+    throw new Error('LINE presentation is unavailable')
+  }
   if (!found) return null
-  await assertLocalSourceAvailable(auth, found.entry)
-  if (found.entry.status === 'available-offline') return null
+  await assertLocalSourceAvailable(auth, found.entry, lineDeck)
+  if (found.entry.status === 'available-offline') {
+    if (
+      lineDeck &&
+      (found.entry.blobId !== getBlobId(item) || !(await isFileBlobAvailable(getBlobId(item))))
+    )
+      throw new Error('LINE presentation source is missing')
+    return null
+  }
   const session = requireSession(auth)
   if (found.connection.accountUserId !== session.userId) {
     throw Object.assign(new Error('HHC account changed'), {

@@ -2481,10 +2481,15 @@ export async function loadEditablePresentation(
   entry?: PresentationSnapshotEntry
 ): Promise<EditablePresentationDocument> {
   if (!entry?.remoteSource) return (await loadEditablePresentationSnapshot(source)).document
-  const deadline = source.sourceExpiresAt ?? entry.remoteSource.expiresAt
-  if (deadline !== undefined && (!Number.isFinite(deadline) || deadline <= Date.now())) {
-    throw new Error('Presentation source has expired')
+  const deadlines = [source.sourceExpiresAt, entry.remoteSource.expiresAt]
+  const assertActive = (): void => {
+    if (
+      deadlines.some((time) => time !== undefined && (!Number.isFinite(time) || time <= Date.now()))
+    ) {
+      throw new Error('Presentation source has expired')
+    }
   }
+  assertActive()
   const cached = remoteDecks.get(entry)
   if (cached) return cached
   const pending = readPresentationArrayBuffer({
@@ -2492,9 +2497,12 @@ export async function loadEditablePresentation(
     url: entry.sourceUrl,
     mimeType: EDITABLE_PRESENTATION_MIME_TYPE
   }).then(async (bytes) => {
+    assertActive()
     assertPortablePresentationSize(bytes.byteLength)
     const body = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-    return { ...(await parseEditablePresentation(body)), id: source.id }
+    const document = await parseEditablePresentation(body)
+    assertActive()
+    return { ...document, id: source.id }
   })
   remoteDecks.set(entry, pending)
   try {

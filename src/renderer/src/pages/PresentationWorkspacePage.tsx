@@ -9,6 +9,7 @@ import {
   resolvePresetShapeGeometry
 } from '@renderer/lib/presentation-shape-geometry'
 import { formatPptxCompatibilityError } from '@renderer/lib/pptx-compatibility-message'
+import { watchHhcSourceDeadline } from '@shared/hhc-assets'
 import { getPresentationItem } from '@renderer/lib/presentation-drafts'
 import React, {
   useCallback,
@@ -142,6 +143,8 @@ import { readPresentationArrayBuffer } from '@renderer/lib/presentation-source'
 import type { PptxViewerHandle } from '@renderer/lib/pptx-renderer-service'
 import { createPptxViewerLifetime } from '@renderer/lib/pptx-viewer-lifetime'
 import {
+  canAccessPresentation,
+  isLinePresentation,
   getPresentationWorkspacePath,
   isPresentationWorkspaceItem
 } from '@renderer/lib/presentation-media'
@@ -353,6 +356,16 @@ export function PptxDocumentView({
     viewerRef.current?.destroy()
     viewerRef.current = null
 
+    let unsubscribe = (): void => undefined
+    let cancelDeadline = (): void => undefined
+    const closeUnavailable = (): void => {
+      if (lifetime.isDisposed()) return
+      lifetime.dispose()
+      viewerRef.current = null
+      setViewer(null)
+      usePresentationWorkspaceStore.getState().closeDocument(deckItemId)
+    }
+
     async function open(): Promise<void> {
       await Promise.resolve()
       if (lifetime.isDisposed()) return
@@ -361,6 +374,24 @@ export function PptxDocumentView({
       setError(null)
       try {
         const sourceItem = await getPresentationSourceItem(deckItemId)
+        if (lifetime.isDisposed()) return
+        if (isLinePresentation(sourceItem)) {
+          const checkAccess = (): void => {
+            if (
+              !canAccessPresentation(
+                sourceItem,
+                hhcAuth.getSession()?.userId,
+                useFileExplorerStore.getState()
+              )
+            )
+              closeUnavailable()
+          }
+          unsubscribe = useFileExplorerStore.subscribe(checkAccess)
+          checkAccess()
+          if (lifetime.isDisposed()) return
+          if (sourceItem.sourceExpiresAt !== undefined)
+            cancelDeadline = watchHhcSourceDeadline(sourceItem.sourceExpiresAt, closeUnavailable)
+        }
         const buffer = await withPresentationSource(
           hhcAuth,
           sourceItem,
@@ -392,6 +423,8 @@ export function PptxDocumentView({
 
     void open()
     return () => {
+      unsubscribe()
+      cancelDeadline()
       lifetime.dispose()
       viewerRef.current = null
     }

@@ -1,3 +1,4 @@
+import { makeLinePresentationRoot, makeEditableItem } from '@renderer/test/presentation-fixtures'
 import { projectHhcAssetChangePage } from '@shared/hhc-assets'
 import { isFileItem } from '@shared/types/folder'
 import { MEDIA_CAPABILITIES } from '../media-capabilities'
@@ -309,6 +310,37 @@ describe('HHC LINE collection connection', () => {
       classification: 'auth-required'
     })
     expect(currentAuth.endSession).toHaveBeenCalledOnce()
+  })
+
+  it('allows fallback only for a linked LINE deck with its own available offline blob', async () => {
+    const currentAuth = auth({ current: { userId: 'user-1', displayName: 'Ada', roles: [] } })
+    const root = makeLinePresentationRoot()
+    const item = { ...makeEditableItem(), parentId: root.id }
+    await expect(prepareHhcLinePresentationSource(currentAuth, item)).rejects.toThrow('unavailable')
+    await putProviderConnection({
+      id: 'hhc-line:user-1',
+      providerType: 'hhc-line',
+      displayName: 'HHC LINE',
+      accountUserId: 'user-1'
+    })
+    await putSyncEntry({
+      providerConnectionId: 'hhc-line:user-1',
+      remoteItemId: 'asset-1',
+      parentRemoteItemId: 'collection-1',
+      kind: 'file',
+      name: item.name,
+      itemId: item.id,
+      blobId: item.id,
+      mimeType: item.mimeType,
+      status: 'available-offline'
+    })
+    await expect(prepareHhcLinePresentationSource(currentAuth, item)).rejects.toThrow('missing')
+    await (await openFileExplorerDB()).put('file-blobs', { id: item.id, blob: new Blob(['deck']) })
+    await expect(prepareHhcLinePresentationSource(currentAuth, item)).resolves.toBeNull()
+    vi.mocked(isHhcLineRootAuthorized).mockResolvedValueOnce(false)
+    await expect(prepareHhcLinePresentationSource(currentAuth, item)).rejects.toMatchObject({
+      outcome: 'collection-paused'
+    })
   })
 
   it('leaves local media inert when there is no HHC session', async () => {

@@ -1,4 +1,4 @@
-import type { FileItemRecord } from '@shared/types/folder'
+import type { AnyItemRecord, FileItemRecord, FolderRecord } from '@shared/types/folder'
 
 export const PPTX_MIME_TYPE =
   'application/vnd.openxmlformats-officedocument.presentationml.presentation'
@@ -18,11 +18,41 @@ export function isPresentationItem(item: FileItemRecord | undefined | null): boo
   )
 }
 
+export function isLinePresentation(item: FileItemRecord): boolean {
+  return isPresentationMimeType(item.mimeType) && item.parentId.startsWith('hhc-line:')
+}
+
+export function canAccessPresentation(
+  item: FileItemRecord,
+  userId: string | undefined,
+  catalog: { folders: Record<string, FolderRecord>; items: Record<string, AnyItemRecord> }
+): boolean {
+  if (!isLinePresentation(item)) return true
+  const root = catalog.folders[item.parentId]
+  const current = catalog.items[item.id]
+  const link = root?.syncLink
+  return Boolean(
+    userId &&
+    link?.providerType === 'hhc-line' &&
+    link.providerConnectionId === `hhc-line:${userId}` &&
+    !root.deletedAt &&
+    link.status === 'active' &&
+    (!link.sourceControl || link.sourceControl.state === 'active') &&
+    current?.type === 'file' &&
+    !current.deletedAt &&
+    current.parentId === item.parentId &&
+    current.url === item.url &&
+    current.sourceExpiresAt === item.sourceExpiresAt &&
+    (item.sourceExpiresAt === undefined ||
+      (Number.isFinite(item.sourceExpiresAt) && item.sourceExpiresAt > Date.now()))
+  )
+}
+
 export function isPresentationWorkspaceItem(item: FileItemRecord): boolean {
   // LINE decks are read-only. Play them like other media instead of opening the editor.
   return (
     isPresentationItem(item) &&
-    !(isEditablePresentationMimeType(item.mimeType) && item.parentId.startsWith('hhc-line:'))
+    !(isEditablePresentationMimeType(item.mimeType) && isLinePresentation(item))
   )
 }
 

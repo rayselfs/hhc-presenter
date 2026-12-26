@@ -5,6 +5,7 @@ import { convertPptxToEditablePresentation } from '@renderer/lib/editable-presen
 import {
   getPresentationWorkspacePath,
   isEditablePresentationMimeType,
+  isLinePresentation,
   isPresentationWorkspaceItem
 } from '@renderer/lib/presentation-media'
 import { usePresentationWorkspaceStore } from '@renderer/stores/presentation-workspace'
@@ -38,7 +39,7 @@ export function buildPresentationItemActions({
         navigate(getPresentationWorkspacePath(item.id))
       }
     },
-    ...(!isEditablePresentationMimeType(item.mimeType)
+    ...(!isEditablePresentationMimeType(item.mimeType) && !isLinePresentation(item)
       ? [
           {
             id: 'convert-presentation',

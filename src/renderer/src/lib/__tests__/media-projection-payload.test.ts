@@ -143,6 +143,7 @@ describe('buildFileProjectionPayload', () => {
       providerConnectionId: 'hhc-line:user',
       rootRemoteFolderId: 'root',
       remoteItemId: 'deck',
+      expiresAt: Date.now() + 30_000,
       etag: 'v1'
     }
     const entry = {
@@ -173,6 +174,20 @@ describe('buildFileProjectionPayload', () => {
           playlist: [{ ...item, sourceExpiresAt: Date.now() - 1 }]
         })
       ).rejects.toThrow('expired')
+      const now = vi.spyOn(Date, 'now')
+      try {
+        now.mockReturnValue(remoteSource.expiresAt)
+        await expect(buildFileProjectionPayloadWithEditableSlide(input)).rejects.toThrow('expired')
+        now.mockReturnValue(remoteSource.expiresAt - 1)
+        input.snapshot.entries = [{ ...entry }]
+        fetcher.mockImplementationOnce(async () => {
+          now.mockReturnValue(remoteSource.expiresAt)
+          return Response.json(document)
+        })
+        await expect(buildFileProjectionPayloadWithEditableSlide(input)).rejects.toThrow('expired')
+      } finally {
+        now.mockRestore()
+      }
       fetcher.mockResolvedValueOnce(
         Response.json({
           ...document,
