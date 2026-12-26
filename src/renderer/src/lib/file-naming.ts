@@ -1,3 +1,18 @@
+import type { FileItemRecord, SyncProviderType } from '@shared/types/folder'
+import { formatLocalDateTime } from './format-local-date-time'
+
+export function linePhotoDisplayName(
+  item: FileItemRecord,
+  provider?: SyncProviderType
+): string | undefined {
+  if (provider !== 'hhc-line' || !item.mimeType.startsWith('image/')) return
+  const { base, extension } = splitFileName(item.name)
+  if (!/^(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.test(base)) return
+  const time = formatLocalDateTime(item.createdAt)
+  if (time === '—') return
+  return `${time} · ${base.slice(0, 6)}${extension}`
+}
+
 export interface SplitFileName {
   base: string
   extension: string

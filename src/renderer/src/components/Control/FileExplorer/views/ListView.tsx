@@ -250,7 +250,7 @@ export const ListView = React.memo(function ListView({
                     <div
                       data-file-name-region
                       className="truncate text-base text-foreground"
-                      title={item.name}
+                      title={item.originalName ?? item.name}
                     >
                       {item.name}
                     </div>

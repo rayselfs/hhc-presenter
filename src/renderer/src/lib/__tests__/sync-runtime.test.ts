@@ -166,6 +166,69 @@ describe('startSyncRuntime', () => {
     stop()
   })
 
+  it('refreshes only the visible LINE folder between regular polls and respects ownership', async () => {
+    const mine = connection('hhc-line:user-1')
+    const other = connection('hhc-line:user-2', 'user-2')
+    hhcMocks.connections = [mine, other]
+    hhcMocks.folders = { a: root('a', mine.id), b: root('b', mine.id), c: root('c', other.id) }
+    let visible: string | undefined = 'a'
+    const stop = startSyncRuntime({
+      hhcAuth: auth({ current: session() }),
+      getVisibleFolderId: () => visible
+    })
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    try {
+      await vi.advanceTimersByTimeAsync(4999)
+      expect(hhcMocks.refreshFolder.mock.calls).toEqual([['a'], ['b']])
+      await vi.advanceTimersByTimeAsync(1)
+      visible = 'b'
+      await vi.advanceTimersByTimeAsync(5000)
+      visible = 'c'
+      await vi.advanceTimersByTimeAsync(5000)
+      visible = 'a'
+      hidden.mockReturnValue(true)
+      await vi.advanceTimersByTimeAsync(5000)
+      hidden.mockReturnValue(false)
+      visible = undefined
+      await vi.advanceTimersByTimeAsync(39999)
+      expect(hhcMocks.refreshFolder.mock.calls).toEqual([['a'], ['b'], ['a'], ['b']])
+      await vi.advanceTimersByTimeAsync(1)
+      expect(hhcMocks.refreshFolder.mock.calls.slice(4)).toEqual([['a'], ['b']])
+    } finally {
+      hidden.mockRestore()
+      stop()
+    }
+  })
+
+  it('serializes slow visible refreshes and backs off when a retry is required', async () => {
+    const mine = connection('hhc-line:user-1')
+    hhcMocks.connections = [mine]
+    hhcMocks.folders = { a: root('a', mine.id) }
+    const stop = startSyncRuntime({
+      hhcAuth: auth({ current: session() }),
+      getVisibleFolderId: () => 'a'
+    })
+    try {
+      await vi.advanceTimersByTimeAsync(1)
+      let reject!: (error: Error) => void
+      hhcMocks.refreshFolder.mockImplementationOnce(
+        () =>
+          new Promise((_, fail) => {
+            reject = fail
+          })
+      )
+      await vi.advanceTimersByTimeAsync(15000)
+      expect(hhcMocks.refreshFolder).toHaveBeenCalledTimes(2)
+      reject(new TypeError('offline'))
+      await vi.advanceTimersByTimeAsync(14999)
+      expect(hhcMocks.refreshFolder).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(hhcMocks.refreshFolder).toHaveBeenCalledTimes(3)
+    } finally {
+      stop()
+    }
+  })
+
   it('polls only HHC every two seconds inside a meeting window and exits to cold cadence', async () => {
     const sessionRef = { current: session() }
     const targetConnection = connection('hhc-runtime-meeting')

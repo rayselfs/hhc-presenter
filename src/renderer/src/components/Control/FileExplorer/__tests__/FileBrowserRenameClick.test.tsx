@@ -171,6 +171,7 @@ const folderItem: FolderRecord = {
 }
 
 const browserState = {
+  folders: { [folderItem.id]: folderItem },
   currentFolderId: 'file-root',
   _childFoldersByParent: { 'file-root': [folderItem] },
   _itemsByParent: { 'file-root': [fileItem] },
@@ -182,7 +183,7 @@ const browserState = {
   updateFolder
 }
 const browserActions = {
-  folders: {},
+  folders: browserState.folders,
   updateItem,
   updateFolder,
   getItems: () => browserState._itemsByParent['file-root']

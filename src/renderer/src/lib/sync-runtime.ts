@@ -21,6 +21,7 @@ const ONEDRIVE_IDLE_REFRESH_MS = 60_000
 const ONEDRIVE_ACTIVE_REFRESH_MS = 15_000
 const HHC_IDLE_REFRESH_MS = 60_000
 const HHC_ACTIVE_REFRESH_MS = 15_000
+const HHC_VISIBLE_REFRESH_MS = 5_000
 const HHC_MEETING_REFRESH_MS = 2_000
 
 const localRefreshInFlight = new Set<string>()
@@ -36,6 +37,7 @@ export interface SyncRuntimeOptions {
     connectionId: string
     rootFolderId: string
   }) => void | Promise<void>
+  getVisibleFolderId?: () => string | undefined
   meetingWindows?: MeetingWindowsApi
 }
 
@@ -387,15 +389,66 @@ export function startSyncRuntime(options: SyncRuntimeOptions = {}): () => void {
     }
   }
 
-  const scheduleHhc = (delay: number): void => {
+  const scheduleHhc = (delay: number, visibleDelay = HHC_VISIBLE_REFRESH_MS): void => {
     if (stopped) return
     if (hhcTimeout !== undefined) window.clearTimeout(hhcTimeout)
     hhcDueAt = Date.now() + delay
-    hhcTimeout = window.setTimeout(() => {
-      hhcDueAt = Number.POSITIVE_INFINITY
-      hhcTimeout = undefined
-      void runHhc()
-    }, delay)
+    const checkVisible =
+      options.getVisibleFolderId &&
+      options.hhcAuth?.getSession() &&
+      !document.hidden &&
+      delay > visibleDelay
+    hhcTimeout = window.setTimeout(
+      () => {
+        hhcTimeout = undefined
+        if (Date.now() < hhcDueAt && checkVisible) {
+          void refreshVisible()
+          return
+        }
+        hhcDueAt = Number.POSITIVE_INFINITY
+        void runHhc()
+      },
+      checkVisible ? visibleDelay : delay
+    )
+  }
+
+  // Keep the full poll deadline while polling one visible folder between runs.
+  const refreshVisible = async (): Promise<void> => {
+    const id = options.getVisibleFolderId?.()
+    const session = options.hhcAuth?.getSession()
+    const folder = id && useFileExplorerStore.getState().folders[id]
+    let visibleDelay = HHC_VISIBLE_REFRESH_MS
+    if (
+      session &&
+      folder &&
+      !document.hidden &&
+      navigator.onLine &&
+      !folder.deletedAt &&
+      folder.syncLink?.providerType === 'hhc-line' &&
+      folder.syncLink.status === 'active'
+    ) {
+      hhcRunning = true
+      try {
+        const connection = (await listProviderConnectionsByType('hhc-line')).find(
+          (entry) =>
+            entry.id === folder.syncLink?.providerConnectionId &&
+            entry.accountUserId === session.userId
+        )
+        if (connection && !stopped && options.getVisibleFolderId?.() === id) {
+          const result = await refreshHhcConnection(connection, [folder], session, options)
+          if (result.retrySoon) visibleDelay = HHC_ACTIVE_REFRESH_MS
+          else if (!result.summaries.length) visibleDelay = HHC_IDLE_REFRESH_MS
+        }
+      } catch {
+        visibleDelay = HHC_ACTIVE_REFRESH_MS
+        console.warn('[sync] Failed to refresh visible LINE folder')
+      } finally {
+        hhcRunning = false
+      }
+    }
+    const remaining = hhcPending ? 0 : Math.max(0, hhcDueAt - Date.now())
+    hhcPending = false
+    scheduleHhc(meetingDelay(remaining), visibleDelay)
   }
 
   const runHhc = async (): Promise<void> => {
@@ -432,7 +485,8 @@ export function startSyncRuntime(options: SyncRuntimeOptions = {}): () => void {
           result.retrySoon
             ? HHC_ACTIVE_REFRESH_MS
             : Math.min(HHC_IDLE_REFRESH_MS, getNextCloudDelay(result.summaries))
-        )
+        ),
+        result.retrySoon ? HHC_ACTIVE_REFRESH_MS : HHC_VISIBLE_REFRESH_MS
       )
     }
   }

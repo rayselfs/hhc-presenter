@@ -62,7 +62,12 @@ import { isPresentable } from '@renderer/lib/presentability'
 import { getExplorerProjectionPlaylist } from '@renderer/lib/file-explorer-projection'
 import { presentMediaItem, startMediaProjection } from '@renderer/lib/projection-actions'
 import type { SortField } from '@renderer/stores/file-explorer'
-import { hasNameConflict, splitFileName, validateDisplayName } from '@renderer/lib/file-naming'
+import {
+  hasNameConflict,
+  linePhotoDisplayName,
+  splitFileName,
+  validateDisplayName
+} from '@renderer/lib/file-naming'
 import {
   listSyncEntries,
   SYNC_ENTRY_CHANGED_EVENT,
@@ -320,7 +325,7 @@ function SearchResultsList({
         {results.map((result) => {
           const isFile = result.kind === 'file'
           const id = isFile ? result.item.id : result.folder.id
-          const name = isFile ? result.item.name : result.folder.name
+          const name = isFile ? (result.displayName ?? result.item.name) : result.folder.name
           const mimeType = isFile ? result.item.mimeType : undefined
           const size = isFile ? result.item.size : undefined
           const createdAt = isFile ? result.item.createdAt : result.folder.createdAt
@@ -343,7 +348,10 @@ function SearchResultsList({
                   <div className="text-danger">{getFileIcon(mimeType, false, 20)}</div>
                 )}
               </div>
-              <div className="flex-1 min-w-0 truncate text-sm text-foreground" title={name}>
+              <div
+                className="flex-1 min-w-0 truncate text-sm text-foreground"
+                title={isFile ? result.item.name : name}
+              >
                 {name}
               </div>
               <div
@@ -398,6 +406,9 @@ export function FileBrowser({
   const navigate = useNavigate()
   const confirm = useConfirm()
   const currentFolderId = useFileExplorerStore((state) => state.currentFolderId)
+  const provider = useFileExplorerStore(
+    (state) => state.folders[state.currentFolderId]?.syncLink?.providerType
+  )
   const rawFolders = useFileExplorerStore(
     (s) => s._childFoldersByParent[s.currentFolderId] ?? EMPTY_ARRAY
   )
@@ -480,8 +491,8 @@ export function FileBrowser({
         null
     )
     return [...raw].sort((a, b) => {
-      const nameA = a.kind === 'file' ? a.item.name : a.folder.name
-      const nameB = b.kind === 'file' ? b.item.name : b.folder.name
+      const nameA = a.kind === 'file' ? (a.displayName ?? a.item.name) : a.folder.name
+      const nameB = b.kind === 'file' ? (b.displayName ?? b.item.name) : b.folder.name
       return nameA.localeCompare(nameB)
     })
   }, [currentFolderId, searchQuery, searchRevision, t])
@@ -604,7 +615,8 @@ export function FileBrowser({
       })),
       ...fileItems.map((item) => ({
         id: item.id,
-        name: item.name,
+        name: linePhotoDisplayName(item, provider) ?? item.name,
+        originalName: item.name,
         personalStatus: personalStatuses[item.id],
         isFolder: false,
         mimeType: item.mimeType,
@@ -628,6 +640,7 @@ export function FileBrowser({
     [
       folders,
       personalStatuses,
+      provider,
       fileItems,
       syncFolderHealthById,
       thumbnails,
