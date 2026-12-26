@@ -24,7 +24,7 @@ import type {
   CloudRemoteFolder,
   HhcLineCloudAuth
 } from './cloud-provider'
-import { isLinePresentation } from './presentation-media'
+import { isLinePresentation, lineRootFolderId, matchesLineDeck } from './presentation-media'
 import { getBlobId } from './blob-identity'
 import { enqueueSyncDownload } from './sync-download-queue'
 import type { SyncRemoteContentSource } from './sync-provider'
@@ -89,10 +89,6 @@ function assertCurrentAccount(
   ) {
     throw Object.assign(new Error('HHC account changed'), { classification: 'auth-required' })
   }
-}
-
-function rootFolderId(connectionId: string, collectionId: string): string {
-  return `${connectionId}:collection:${collectionId}`
 }
 
 function collectionEntries(entries: SyncEntryRecord[], collectionId: string): SyncEntryRecord[] {
@@ -169,8 +165,7 @@ export async function prepareHhcLinePresentationSource(
     lineDeck &&
     (!found ||
       found.connection.accountUserId !== auth.getSession()?.userId ||
-      item.parentId !==
-        rootFolderId(found.entry.providerConnectionId, found.entry.parentRemoteItemId!))
+      !matchesLineDeck(item, found.entry, found.connection))
   ) {
     throw new Error('LINE presentation is unavailable')
   }
@@ -510,7 +505,7 @@ async function runImport(
   const root: FolderRecord = existing
     ? { ...existing, syncLink: { ...existing.syncLink!, offlinePolicy } }
     : {
-        id: rootFolderId(connectionId, collection.remoteItemId),
+        id: lineRootFolderId(connectionId, collection.remoteItemId),
         name: resolveUniqueName(
           collection.name,
           roots.map((folder) => folder.name)

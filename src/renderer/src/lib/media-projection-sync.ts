@@ -542,9 +542,18 @@ export function useMediaProjectionSync(options: MediaProjectionSyncOptions = {})
     let cancel = (): void => undefined
     const schedule = (): void => {
       cancel()
-      const item = useMediaProjectionStore.getState().currentItem()
-      if (item?.sourceExpiresAt !== undefined)
+      const state = useMediaProjectionStore.getState()
+      const item = state.currentItem()
+      if (state.isPresenting && item?.sourceExpiresAt !== undefined)
         cancel = watchHhcSourceDeadline(item.sourceExpiresAt, () => {
+          const active = useMediaProjectionStore.getState()
+          const current = active.currentItem()
+          if (
+            !active.isPresenting ||
+            current?.id !== item.id ||
+            current.sourceExpiresAt !== item.sourceExpiresAt
+          )
+            return
           projectSequenceRef.current += 1
           clearRemoteSource()
           stopCurrentMedia(item.id)
@@ -553,8 +562,11 @@ export function useMediaProjectionSync(options: MediaProjectionSyncOptions = {})
     }
     schedule()
     const unsubscribe = useMediaProjectionStore.subscribe((state, previous) => {
+      const current = state.playlist[state.currentIndex]
+      const prior = previous.playlist[previous.currentIndex]
       if (
-        state.currentItem()?.id !== previous.currentItem()?.id ||
+        current?.id !== prior?.id ||
+        current?.sourceExpiresAt !== prior?.sourceExpiresAt ||
         state.isPresenting !== previous.isPresenting
       )
         schedule()

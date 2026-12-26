@@ -1,3 +1,4 @@
+import { isLinePresentation, matchesLineDeck } from './presentation-media'
 import { getPresentationDraft, PRESENTATION_DRAFT_PARENT } from './presentation-drafts'
 import type { FileItemRecord } from '@shared/types/folder'
 import { getBlobId } from './blob-identity'
@@ -174,8 +175,20 @@ async function analyzePresentationItem(
   if (item.parentId === PRESENTATION_DRAFT_PARENT && (await getPresentationDraft(item.id)))
     return { itemId: item.id, blobId, status: 'ready', reason: 'ready-draft', support: 'native' }
   const syncEntry = await getSyncEntryByLocalItem(item.id)
+  const lineDeck = isLinePresentation(item)
+  const connection =
+    syncEntry && (lineDeck || syncEntry.status !== 'available-offline')
+      ? await getProviderConnection(syncEntry.providerConnectionId)
+      : undefined
+  if (
+    lineDeck &&
+    (!syncEntry ||
+      !matchesLineDeck(item, syncEntry, connection) ||
+      (syncEntry.status === 'available-offline' && syncEntry.blobId !== blobId))
+  ) {
+    return { itemId: item.id, blobId, status: 'missing', reason: 'missing-source', support: null }
+  }
   if (syncEntry && syncEntry.status !== 'available-offline') {
-    const connection = await getProviderConnection(syncEntry.providerConnectionId)
     if (
       (connection?.providerType === 'hhc-line' || connection?.providerType === 'hhc-share') &&
       syncEntry.status === 'remote-only'

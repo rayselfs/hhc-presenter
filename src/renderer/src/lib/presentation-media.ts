@@ -1,3 +1,4 @@
+import type { ProviderConnectionRecord, SyncEntryRecord } from './sync-db'
 import type { AnyItemRecord, FileItemRecord, FolderRecord } from '@shared/types/folder'
 
 export const PPTX_MIME_TYPE =
@@ -20,6 +21,26 @@ export function isPresentationItem(item: FileItemRecord | undefined | null): boo
 
 export function isLinePresentation(item: FileItemRecord): boolean {
   return isPresentationMimeType(item.mimeType) && item.parentId.startsWith('hhc-line:')
+}
+
+export function lineRootFolderId(connectionId: string, collectionId: string): string {
+  return `${connectionId}:collection:${collectionId}`
+}
+
+export function matchesLineDeck(
+  item: FileItemRecord,
+  entry: SyncEntryRecord,
+  connection: ProviderConnectionRecord | undefined
+): boolean {
+  return (
+    connection?.providerType === 'hhc-line' &&
+    !!connection.accountUserId &&
+    entry.providerConnectionId === `hhc-line:${connection.accountUserId}` &&
+    entry.kind === 'file' &&
+    !!entry.parentRemoteItemId &&
+    item.parentId === lineRootFolderId(entry.providerConnectionId, entry.parentRemoteItemId) &&
+    item.sourceExpiresAt === entry.sourceExpiresAt
+  )
 }
 
 export function canAccessPresentation(

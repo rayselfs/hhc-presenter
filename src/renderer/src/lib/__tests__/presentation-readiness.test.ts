@@ -40,6 +40,43 @@ beforeEach(async () => {
 })
 
 describe('analyzePresentationReadiness', () => {
+  it('requires a matching sync record before projecting a cached LINE deck', async () => {
+    const item = {
+      ...file('deck', 'deck.lpdeck', 'application/vnd.hhc.presenter+json', 'blob:cached'),
+      parentId: 'hhc-line:user-1:collection:c'
+    }
+    await putProviderConnection({
+      id: 'hhc-line:user-1',
+      providerType: 'hhc-line',
+      displayName: 'LINE',
+      accountUserId: 'user-1'
+    })
+    await (
+      await openFileExplorerDB()
+    ).put('file-blobs', {
+      id: 'cached',
+      blob: new Blob(['deck']),
+      refCount: 1
+    })
+    const status = async (): Promise<string> =>
+      (await analyzePresentationReadiness([item], 'web')).items[0].status
+    expect(await status()).toBe('missing')
+    const entry = {
+      providerConnectionId: 'hhc-line:user-1',
+      remoteItemId: 'asset',
+      parentRemoteItemId: 'c',
+      kind: 'file',
+      name: item.name,
+      mimeType: item.mimeType,
+      itemId: item.id,
+      status: 'available-offline'
+    } as const
+    await putSyncEntry({ ...entry, blobId: 'other' })
+    expect(await status()).toBe('missing')
+    await putSyncEntry({ ...entry, blobId: 'cached' })
+    expect(await status()).toBe('ready')
+  })
+
   it('enqueues missing PDF pages at the explicit readiness boundary', async () => {
     await (
       await openFileExplorerDB()

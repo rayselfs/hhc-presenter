@@ -197,6 +197,25 @@ describe('LINE deck projection access', () => {
     endSession: vi.fn()
   }
 
+  it('tracks only the active LINE deck deadline after switching files', () => {
+    vi.useFakeTimers()
+    const root = makeLinePresentationRoot()
+    const a = {
+      ...makeFile('a', 'a.pptx', PPTX_MIME_TYPE),
+      parentId: root.id,
+      sourceExpiresAt: Date.now() + 1000
+    }
+    const b = { ...a, id: 'b', url: 'blob:b', sourceExpiresAt: Date.now() + 2000 }
+    useFileExplorerStore.setState({ folders: { [root.id]: root }, items: { a, b } })
+    useMediaProjectionStore.setState({ playlist: [a] })
+    renderSync({ auth })
+    act(() => useMediaProjectionStore.setState({ playlist: [b] }))
+    act(() => vi.advanceTimersByTime(1000))
+    expect(useMediaProjectionStore.getState().currentItem()?.id).toBe('b')
+    act(() => vi.advanceTimersByTime(1000))
+    expect(useMediaProjectionStore.getState().currentItem()).toBeNull()
+  })
+
   it.each([
     ['Sunday.pptx', PPTX_MIME_TYPE],
     ['Sunday.lpdeck', EDITABLE_PRESENTATION_MIME_TYPE]
