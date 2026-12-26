@@ -214,6 +214,40 @@ async function verifyReader(page: Page, waitForProjection: () => Promise<Page>):
   const nextProjection = await reopened
   await page.getByRole('button', { name: /Next page|下一頁|下一页/ }).click()
   await expect(nextProjection.locator('mark').first()).toHaveText(marked)
+
+  await page.keyboard.press('Control+Comma')
+  await page.getByTestId('category-bible').click()
+  const desktop = page.url().startsWith('file:')
+  if (!desktop) {
+    await page.getByLabel('OpenAI API key').fill('sk-test-fixture')
+    await page.getByRole('button', { name: 'Save key' }).click()
+  }
+  const openBible = page.getByRole('link', {
+    name: /Open Bible recognition|前往經文辨識|前往经文识别/
+  })
+  const prompt = page.getByRole('alertdialog')
+  await openBible.click()
+  await expect(prompt).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(prompt).toBeHidden()
+  await expect(openBible).toBeVisible()
+  await expect(page).toHaveURL(/#\/bulletins\/present/)
+  await expect(nextProjection.locator('mark').first()).toHaveText(marked)
+  await openBible.click()
+  await prompt.getByRole('button', { name: /Cancel|取消/ }).press('Enter')
+  await expect(openBible).toBeVisible()
+  await expect(nextProjection.locator('mark').first()).toHaveText(marked)
+  await openBible.click()
+  await prompt.getByRole('button', { name: /Stop projection|停止投影/ }).click()
+  await expect(page).toHaveURL(/#\/bible$/)
+  if (desktop) {
+    // Electron hides the projection window for reuse.
+    await expect
+      .poll(() => page.evaluate(() => window.api.projection.check()))
+      .toMatchObject({ lifecycle: { status: 'closed' } })
+  } else {
+    await expect.poll(() => nextProjection.isClosed()).toBe(true)
+  }
 }
 
 test('keeps the live bulletin on the same page while opening and returning from music', async ({
@@ -410,6 +444,7 @@ test('Electron bulletin presenter synchronizes preview and projection and retain
           },
           'weekly:editions': [{ series: 'general', locale: 'zh-Hant' }],
           'weekly:list': { items: fixture.issues, total: 2, offset: 0, limit: 100 },
+          'speech:configured': true,
           'weekly:open': fixture.document
         }
         for (const [channel, response] of Object.entries(handlers)) {

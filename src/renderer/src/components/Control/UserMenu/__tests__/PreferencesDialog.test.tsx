@@ -4,6 +4,9 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import '@renderer/i18n'
 import i18n from '@renderer/i18n'
+import * as MusicContext from '@renderer/contexts/MusicEngineContext'
+import { MusicEngine } from '@renderer/lib/music/engine'
+import { useAudioPreferences } from '@renderer/stores/audio-devices'
 import { ConfirmDialogProvider } from '@renderer/contexts/ConfirmDialogContext'
 import ConfirmDialog from '../../../Common/ConfirmDialog'
 import PreferencesDialog from '../PreferencesDialog'
@@ -437,6 +440,38 @@ describe('PreferencesDialog', () => {
     )
 
     vi.mocked(isElectron).mockReturnValue(false)
+  })
+
+  it('keeps all settings when the output switch fails after confirmation', async () => {
+    const user = userEvent.setup()
+    const engine = new MusicEngine(vi.fn())
+    const music = vi.spyOn(MusicContext, 'useMusicEngine').mockReturnValue(engine)
+    const switching = Promise.withResolvers<boolean>()
+    vi.spyOn(engine, 'resetDevices').mockReturnValue(switching.promise)
+    const devices = { input: 'mic', output: 'usb' }
+    useAudioPreferences.setState(devices)
+    const { useSettingsStore } = await import('@renderer/stores/settings')
+    const resetSettings = vi.fn()
+    const original = vi.mocked(useSettingsStore).getMockImplementation()!
+    vi.mocked(useSettingsStore).mockImplementation((selector) =>
+      original((state) => selector({ ...state, resetSettings }))
+    )
+    const { unmount } = renderDialog(true)
+    try {
+      await user.click(screen.getByText('Reset Settings'))
+      await user.click((await screen.findAllByText('Reset Settings')).at(-1)!)
+      expect(engine.resetDevices).toHaveBeenCalledOnce()
+      expect(resetSettings).not.toHaveBeenCalled()
+      switching.resolve(false)
+      await vi.waitFor(() => expect(mockToastDanger).toHaveBeenCalledOnce())
+      expect(resetSettings).not.toHaveBeenCalled()
+      expect(useAudioPreferences.getState()).toEqual(devices)
+    } finally {
+      unmount()
+      music.mockRestore()
+      vi.mocked(useSettingsStore).mockImplementation(original)
+      useAudioPreferences.setState(useAudioPreferences.getInitialState())
+    }
   })
 
   it('calls resetSettings when reset settings confirmed via modal', async () => {

@@ -66,3 +66,53 @@ for (const action of ['Escape', 'Cancel']) {
     await expect(output).toHaveValue('')
   })
 }
+
+test('general reset restores both music devices only after confirmation', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator.mediaDevices, 'enumerateDevices', {
+      value: async () => [
+        { deviceId: 'usb', kind: 'audiooutput', label: 'USB' },
+        { deviceId: 'console', kind: 'audioinput', label: 'Mixer' }
+      ]
+    })
+    Object.defineProperty(AudioContext.prototype, 'setSinkId', {
+      value: async function (this: AudioContext, id: string) {
+        Object.defineProperty(this, 'sinkId', { configurable: true, value: id })
+        document.body.dataset.sink = id
+      }
+    })
+  })
+  await page.goto('/')
+  await completeOnboarding(page)
+  await page.locator('a[href="#/music"]').click()
+  const open = page.getByTestId('music-audio')
+  const output = page.getByTestId('audio-output')
+  const input = page.getByTestId('audio-input')
+  await open.click()
+  await output.selectOption('usb')
+  await input.selectOption('console')
+  await page.getByTestId('audio-apply').click()
+  await expect(open).toContainText('USB')
+  await open.click()
+  const reset = page.getByRole('button', { name: 'Reset Settings', exact: true })
+  const prompt = page.getByRole('alertdialog')
+  await page.getByTestId('category-general').click()
+  await reset.click()
+  await prompt.getByRole('button', { name: 'Cancel' }).press('Enter')
+  await page.getByTestId('category-audio').click()
+  await expect(output).toHaveValue('usb')
+  await expect(input).toHaveValue('console')
+  await expect(page.locator('body')).toHaveAttribute('data-sink', 'usb')
+
+  await page.getByTestId('category-general').click()
+  await reset.click()
+  await prompt.getByRole('button', { name: 'Reset Settings' }).click()
+  await expect(page.locator('body')).toHaveAttribute('data-sink', '')
+  await page.getByTestId('category-audio').click()
+  await expect(output).toHaveValue('')
+  await expect(input).toHaveValue('')
+  await page.reload()
+  await open.click()
+  await expect(output).toHaveValue('')
+  await expect(input).toHaveValue('')
+})
