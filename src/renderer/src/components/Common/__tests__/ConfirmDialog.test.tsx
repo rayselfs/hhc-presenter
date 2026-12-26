@@ -1,7 +1,7 @@
 vi.unmock('@heroui/react/alert-dialog')
 vi.unmock('@heroui/react/button')
 
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, it, expect } from 'vitest'
 import '@renderer/i18n'
@@ -92,6 +92,22 @@ describe('ConfirmDialog', () => {
     await user.keyboard('{Enter}')
     expect(result).toBe(true)
     expect(screen.queryByText('Are you sure?')).not.toBeInTheDocument()
+  })
+
+  it('ignores held Enter and respects the focused cancel button', async () => {
+    const user = userEvent.setup()
+    const result = vi.fn()
+    renderWithProvider(result)
+    await user.click(screen.getByText('Open'))
+    const dialog = await screen.findByRole('alertdialog')
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true))
+    const cancel = screen.getByRole('button', { name: 'Cancel' })
+    cancel.focus()
+    expect(fireEvent.keyDown(cancel, { key: 'Enter', repeat: true })).toBe(false)
+    expect(cancel).toHaveFocus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(result).toHaveBeenCalledWith(false))
+    expect(result).toHaveBeenCalledOnce()
   })
 
   it('resolves false and closes when Cancel is clicked', async () => {

@@ -98,7 +98,7 @@ test('general reset restores both music devices only after confirmation', async 
   const prompt = page.getByRole('alertdialog')
   await page.getByTestId('category-general').click()
   await reset.click()
-  await prompt.getByRole('button', { name: 'Cancel' }).click()
+  await prompt.getByRole('button', { name: 'Cancel' }).press('Enter')
   await page.getByTestId('category-audio').click()
   await expect(output).toHaveValue('usb')
   await expect(input).toHaveValue('console')

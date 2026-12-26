@@ -48,7 +48,15 @@ export default function ConfirmDialog(): React.JSX.Element {
   useEffect(() => {
     if (!pending) return undefined
     const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Enter' || event.isComposing) return
+      if (event.key !== 'Enter' || event.isComposing || event.defaultPrevented) return
+      if (event.repeat) {
+        event.preventDefault()
+        event.stopPropagation()
+        return
+      }
+      // A focused button must keep its own action, especially Cancel.
+      if (event.target instanceof Element && event.target.closest('[role="alertdialog"] button'))
+        return
       event.preventDefault()
       settle(true)
     }

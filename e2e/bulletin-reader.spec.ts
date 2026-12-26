@@ -234,6 +234,10 @@ async function verifyReader(page: Page, waitForProjection: () => Promise<Page>):
   await expect(page).toHaveURL(/#\/bulletins\/present/)
   await expect(nextProjection.locator('mark').first()).toHaveText(marked)
   await openBible.click()
+  await prompt.getByRole('button', { name: /Cancel|取消/ }).press('Enter')
+  await expect(openBible).toBeVisible()
+  await expect(nextProjection.locator('mark').first()).toHaveText(marked)
+  await openBible.click()
   await prompt.getByRole('button', { name: /Stop projection|停止投影/ }).click()
   await expect(page).toHaveURL(/#\/bible$/)
   if (desktop) {
