@@ -118,12 +118,26 @@ describe('analyzePresentationReadiness', () => {
       refCount: 1
     })
 
+    await (
+      await openFileExplorerDB()
+    ).put('file-blobs', {
+      id: 'mpeg-video',
+      storage: 'native-fs',
+      refCount: 1
+    })
     const report = await analyzePresentationReadiness(
-      [file('source-video', 'source.mkv', 'video/x-matroska')],
+      [
+        file('source-video', 'source.mkv', 'video/x-matroska'),
+        file('mpeg-video', 'source.mpg', 'video/mpeg', 'blob:mpeg-video')
+      ],
       'electron'
     )
 
-    expect(report.summary).toMatchObject({ ready: 1, preparing: 0 })
+    expect(report.summary).toMatchObject({ ready: 2, preparing: 0 })
+    expect(report.items[1]).toMatchObject({
+      playbackMode: 'vlc-embedded',
+      playbackVariant: 'source'
+    })
     expect(report.items[0]).toMatchObject({
       status: 'ready',
       reason: 'ready-vlc-embedded',
@@ -357,7 +371,7 @@ describe('analyzePresentationReadiness', () => {
     const report = await analyzePresentationReadiness(
       [
         file('ready-image', 'ready.png', 'image/png'),
-        file('unsupported-video', 'movie.mpeg', 'video/mpeg'),
+        file('unsupported-video', 'movie.bin', 'video/unknown'),
         file('missing-source', 'missing.png', 'image/png', ''),
         file('failed-video', 'failed.avi', 'video/x-msvideo')
       ],

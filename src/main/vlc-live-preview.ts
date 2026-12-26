@@ -12,7 +12,9 @@ export interface VlcLiveFrame {
 
 // A monitor of the actual player, bounded to 640x360 and at most four captures/second.
 export function createVlcLivePreview(
-  player: Pick<VlcPlayer, 'takeSnapshot' | 'getVideoSize'>,
+  player: Pick<VlcPlayer, 'getVideoSize'> & {
+    takeSnapshot(...args: Parameters<VlcPlayer['takeSnapshot']>): boolean | Promise<boolean>
+  },
   isCurrent: () => boolean
 ): () => Promise<VlcLiveFrame | null> {
   let inFlight: Promise<VlcLiveFrame | null> | null = null
@@ -36,12 +38,12 @@ export function createVlcLivePreview(
         return null
       const scale = Math.min(1, 640 / size.width, 360 / size.height)
       if (
-        !player.takeSnapshot(
+        !(await player.takeSnapshot(
           path,
           0,
           Math.max(1, Math.round(size.width * scale)),
           Math.max(1, Math.round(size.height * scale))
-        )
+        ))
       )
         throw new Error('Live preview capture failed')
       if (!isCurrent()) return null

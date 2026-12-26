@@ -246,7 +246,7 @@ const CAPABILITIES: readonly MediaCapability[] = [
     canonicalMimeType: 'video/mpeg',
     thumbnail: 'none',
     web: 'unsupported',
-    electron: 'unsupported',
+    electron: 'desktop-engine',
     kindLabelKey: 'fileKind.mpegVideo',
     kindLabelFallback: 'MPEG Video'
   },

@@ -23,6 +23,7 @@ describe('thumbnail render worker', () => {
     let onMessage: ((event: MessageEvent) => void) | undefined
     let filterResult: string | undefined
     const postMessage = vi.fn()
+    const pageEvents: string[] = []
     class MockOffscreenCanvas {
       width: number
       height: number
@@ -51,14 +52,16 @@ describe('thumbnail render worker', () => {
     })
     getDocument.mockImplementation((options) => ({
       promise: Promise.resolve({
-        numPages: 1,
+        numPages: 2,
         loadingTask: { destroy },
-        getPage: vi.fn(async () => ({
+        getPage: vi.fn(async (number: number) => ({
+          cleanup: () => pageEvents.push(`release ${number}`),
           getViewport: ({ scale }: { scale: number }) => ({
             width: 100 * scale,
             height: 50 * scale
           }),
           render: vi.fn(() => {
+            pageEvents.push(`render ${number}`)
             const filterFactory = new options.FilterFactory({})
             filterResult = filterFactory.addFilter([new Uint8Array(256)])
             return { promise: Promise.resolve() }
@@ -97,5 +100,19 @@ describe('thumbnail render worker', () => {
       ok: true,
       blobs: [expect.any(Blob)]
     })
+    expect(pageEvents).toEqual(['render 1', 'release 1'])
+    pageEvents.length = 0
+    onMessage?.(
+      new MessageEvent('message', {
+        data: {
+          id: 'pdf-pages',
+          type: 'pdf-pages',
+          file: new File(['pdf'], 'slides.pdf', { type: 'application/pdf' })
+        }
+      })
+    )
+    await vi.waitFor(() => expect(postMessage).toHaveBeenCalledTimes(2))
+    expect(pageEvents).toEqual(['render 1', 'release 1', 'render 2', 'release 2'])
+    expect(destroy).toHaveBeenCalledTimes(2)
   })
 })

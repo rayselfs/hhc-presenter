@@ -136,6 +136,7 @@ async function renderPdf(id: string, file: File, allPages: boolean): Promise<Blo
         canvasContext: context as unknown as CanvasRenderingContext2D,
         viewport: renderViewport
       }).promise
+      page.cleanup()
       assertNotCancelled(id)
       blobs.push(await canvas.convertToBlob({ type: 'image/jpeg', quality: JPEG_QUALITY }))
     }

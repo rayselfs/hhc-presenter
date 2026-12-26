@@ -15,8 +15,8 @@ try {
   const binary = await readFile(bindingPath)
   // Short strings such as --no-osd can be emitted as inline machine instructions.
   if (
-    !['--no-snapshot-preview', 'hhc_vlc_event_dispatch_main'].every((marker) =>
-      binary.includes(Buffer.from(marker))
+    !['--no-snapshot-preview', 'hhc_vlc_event_dispatch_main', 'hhc_vlc_snapshot_worker'].every(
+      (marker) => binary.includes(Buffer.from(marker))
     )
   )
     throw new Error('VLC projection patch is not compiled')

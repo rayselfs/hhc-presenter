@@ -144,14 +144,14 @@ describe('video poster IPC', () => {
   })
 
   it('generates a poster data URL with FFmpeg', async () => {
-    mockFfmpegProcess({ stdout: 'ffmpeg version 8.1.2' })
     mockFfmpegProcess()
 
     await expect(
       getHandler('video-poster:generate')(makeEvent(), { sourceFileId: validId })
     ).resolves.toEqual({ dataUrl: 'data:image/jpeg;base64,anBlZw==' })
 
-    expect(mockSpawn).toHaveBeenLastCalledWith(
+    expect(mockSpawn).toHaveBeenCalledOnce()
+    expect(mockSpawn).toHaveBeenCalledWith(
       '/runtime/ffmpeg',
       [
         '-hide_banner',
@@ -174,7 +174,6 @@ describe('video poster IPC', () => {
   })
 
   it('returns a controlled error when FFmpeg poster generation fails', async () => {
-    mockFfmpegProcess({ stdout: 'ffmpeg version 8.1.2' })
     mockFfmpegProcess({ code: 1, stderr: 'decode failed' })
 
     await expect(

@@ -81,6 +81,7 @@ export default function FileProjection(props: FileProjectionProps): React.JSX.El
 
 function FileProjectionContent({
   generation = 0,
+  sourceExpiresAt,
   projectionSessionId,
   initialReplayState,
   fileName,
@@ -124,7 +125,14 @@ function FileProjectionContent({
     getDurationMs
   } = useProjectionMediaPlayback({ currentItemIdRef, adapterSendRef, initialDurationMs })
   const currentBlobIdRef = useRef<string | null>(null)
-  const imageReadyRef = useRef(false)
+  const readyImageRef = useRef<{
+    element: HTMLImageElement
+    local: boolean
+    sourceExpiresAt?: number
+    itemId?: string
+    blobId?: string
+  } | null>(null)
+  const [heldImage, setHeldImage] = useState<{ name: string; transform: string } | null>(null)
   const objectUrlRef = useRef(objectUrl)
   objectUrlRef.current = objectUrl
   const retainedSurfaceSequenceRef = useRef<number | null>(null)
@@ -219,6 +227,8 @@ function FileProjectionContent({
 
   const endPlaylist = useCallback(() => {
     endedRef.current = true
+    readyImageRef.current = null
+    setHeldImage(null)
     loadSequenceRef.current += 1
     cancelPendingImageRef.current?.()
     cancelPendingImageRef.current = null
@@ -242,14 +252,27 @@ function FileProjectionContent({
       cancelPendingImageRef.current?.()
       cancelPendingImageRef.current = null
       cancelPendingPdfLoad()
-      const retainSurface =
-        currentItemIdRef.current === itemId &&
-        currentBlobIdRef.current === blobId &&
+      const sameSource = currentItemIdRef.current === itemId && currentBlobIdRef.current === blobId
+      const readyImage = readyImageRef.current
+      // A leased or expiring image may only survive renewal with the same deadline.
+      const retainImage =
         !endedRef.current &&
-        ((fileMimeType.startsWith('image/') &&
-          objectUrlRef.current !== null &&
-          imageReadyRef.current) ||
-          (fileMimeType === 'application/pdf' && hasPdfDocument()))
+        fileMimeType.startsWith('image/') &&
+        readyImage !== null &&
+        readyImage.sourceExpiresAt === sourceExpiresAt &&
+        ((readyImage.itemId === itemId && readyImage.blobId === blobId) ||
+          (readyImage.local && !options.streamUrl))
+      const retainSurface =
+        retainImage ||
+        (!endedRef.current && sameSource && fileMimeType === 'application/pdf' && hasPdfDocument())
+      if (retainImage && !sameSource) {
+        setHeldImage({
+          name: readyImage.element.alt,
+          transform: readyImage.element.style.transform
+        })
+      } else if (!retainImage) {
+        setHeldImage(null)
+      }
       retainedSurfaceSequenceRef.current = retainSurface ? loadSequence : null
       setPlaybackError(false)
       setDocumentFailed(false)
@@ -284,12 +307,14 @@ function FileProjectionContent({
         viewMode: replay?.pdfViewMode ?? initialPdfRef.current?.viewMode ?? 'single'
       })
       if (!retainSurface) {
-        imageReadyRef.current = false
+        readyImageRef.current = null
         sourceRevokeRef.current?.()
         sourceRevokeRef.current = null
         disposePdf()
         setObjectUrl(null)
         resetPdfSurface()
+      }
+      if (!retainSurface || !sameSource) {
         setZoom(replay?.zoom ?? 1)
         setPan(replay ? { ...replay.pan } : { x: 0, y: 0 })
       }
@@ -329,33 +354,20 @@ function FileProjectionContent({
         if (fileMimeType === 'application/pdf') {
           installed = await loadPdf(source.url, itemId, loadSequence, retainSurface)
         } else {
-          if (retainSurface && fileMimeType.startsWith('image/')) {
-            await new Promise<void>((resolve, reject) => {
-              const image = new Image()
-              const clear = (): void => {
-                image.onload = null
-                image.onerror = null
-              }
-              const cancel = (): void => {
-                clear()
-                image.src = ''
-                reject(new Error('Image load cancelled'))
-              }
-              cancelPendingImageRef.current = cancel
-              image.onload = () => {
-                clear()
-                if (cancelPendingImageRef.current === cancel) cancelPendingImageRef.current = null
-                resolve()
-              }
-              image.onerror = () => {
-                clear()
-                if (cancelPendingImageRef.current === cancel) cancelPendingImageRef.current = null
-                reject(new Error('Image decode failed'))
-              }
-              image.src = source.url
-            })
+          if (retainImage) {
+            const image = new Image()
+            image.src = source.url
+            const cancel = (): void => image.removeAttribute('src')
+            cancelPendingImageRef.current = cancel
+            try {
+              await image.decode()
+            } finally {
+              if (cancelPendingImageRef.current === cancel) cancelPendingImageRef.current = null
+            }
           }
           if (loadSequenceRef.current !== loadSequence || endedRef.current) return
+          readyImageRef.current = null
+          setHeldImage(null)
           retainedSurfaceSequenceRef.current = null
           setLoadedContentRevision(initialContentRevision)
           setObjectUrl(source.url)
@@ -371,6 +383,7 @@ function FileProjectionContent({
     },
     [
       endPlaylist,
+      sourceExpiresAt,
       disposePdf,
       initialContentRevision,
       loadPdf,
@@ -673,24 +686,30 @@ function FileProjectionContent({
     return (
       <div className="flex h-screen w-screen items-center justify-center bg-black overflow-hidden">
         <img
-          key={`${initialItemId}:${loadedContentRevision}`}
+          key={`${objectUrl}:${loadedContentRevision}`}
           src={objectUrl}
-          onLoad={() => {
-            imageReadyRef.current = true
-            if (loadedContentRevision === initialContentRevision)
-              reportRenderStatus('ready', renderedLoadSequence)
+          onLoad={(event) => {
+            if (heldImage || loadedContentRevision !== initialContentRevision) return
+            readyImageRef.current = {
+              element: event.currentTarget,
+              local: !initialStreamUrl && sourceExpiresAt === undefined,
+              sourceExpiresAt,
+              itemId: initialItemId,
+              blobId: initialBlobId
+            }
+            reportRenderStatus('ready', renderedLoadSequence)
           }}
           onError={() => {
-            imageReadyRef.current = false
-            if (loadedContentRevision === initialContentRevision)
-              reportRenderStatus('failed', renderedLoadSequence, 'decode-failed')
+            if (heldImage || loadedContentRevision !== initialContentRevision) return
+            readyImageRef.current = null
+            reportRenderStatus('failed', renderedLoadSequence, 'decode-failed')
           }}
-          alt={displayName}
+          alt={heldImage?.name ?? displayName}
           style={{
             width: '100%',
             height: '100%',
             objectFit: 'contain',
-            transform: imageTransform,
+            transform: heldImage?.transform ?? imageTransform,
             transformOrigin: 'center center'
           }}
         />

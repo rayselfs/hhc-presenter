@@ -70,3 +70,24 @@ it('does not retain failed snapshots or block a later retry', async () => {
   await expect(capture()).resolves.toMatchObject({ capturedAt: 60_000 })
   expect(player.takeSnapshot).toHaveBeenLastCalledWith(expect.any(String), 0, 203, 360)
 })
+
+it('awaits native snapshot completion and discards the result after a switch', async () => {
+  let current = true
+  const pending = Promise.withResolvers<boolean>()
+  const player = {
+    getVideoSize: () => ({ width: 1920, height: 1080 }),
+    takeSnapshot: vi.fn(async (path: string) => {
+      const ok = await pending.promise
+      await fs.writeFile(path, 'stale')
+      return ok
+    })
+  }
+  const capture = createVlcLivePreview(player, () => current)
+  const frame = capture()
+  await vi.waitFor(() => expect(player.takeSnapshot).toHaveBeenCalledOnce())
+  expect(capture()).toBe(frame)
+  current = false
+  pending.resolve(true)
+  await expect(frame).resolves.toBeNull()
+  expect(await fs.readdir(join(root, 'hhc-presenter-vlc-preview'))).toEqual([])
+})

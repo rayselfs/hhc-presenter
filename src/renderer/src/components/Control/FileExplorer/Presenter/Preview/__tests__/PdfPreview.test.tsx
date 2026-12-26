@@ -8,6 +8,7 @@ import PdfPreview from '../PdfPreview'
 const { getPageMock, mockGetDocument, mockGetFileSource, mockSendCommand } = vi.hoisted(() => {
   const getPageMock = vi.fn().mockResolvedValue({
     getViewport: vi.fn().mockReturnValue({ width: 100, height: 140 }),
+    cleanup: vi.fn(),
     render: vi.fn().mockReturnValue({ promise: Promise.resolve(), cancel: vi.fn() })
   })
   const mockGetDocument = vi.fn().mockReturnValue({
@@ -231,6 +232,54 @@ describe('PdfPreview scroll mode lazy rendering', () => {
     expect(getPageMock).toHaveBeenCalledTimes(1)
   })
 
+  it('releases offscreen PDF pixels without changing layout and draws the page again on return', async () => {
+    const cleanupPage = vi.fn()
+    getPageMock.mockResolvedValueOnce({
+      getViewport: () => ({ width: 100, height: 140 }),
+      render: () => ({ promise: Promise.resolve(), cancel: vi.fn() }),
+      cleanup: cleanupPage
+    })
+    const { container } = render(<PdfPreview item={makeItem()} />)
+    const canvas = await waitFor(() => {
+      const page = container.querySelector<HTMLCanvasElement>('canvas[data-page-index="0"]')
+      expect(page?.width).toBe(100)
+      return page!
+    })
+    const visibility = (isIntersecting: boolean): void => {
+      capturedIOCallback!([
+        { isIntersecting, target: canvas } as unknown as IntersectionObserverEntry
+      ])
+    }
+    visibility(false)
+    expect(cleanupPage).toHaveBeenCalledOnce()
+    expect([canvas.width, canvas.height]).toEqual([0, 0])
+    expect(canvas.style.aspectRatio).toBe('100 / 140')
+    visibility(true)
+    await waitFor(() => expect(canvas.height).toBe(140))
+    expect(getPageMock).toHaveBeenCalledTimes(2)
+    expect(mockGetDocument).toHaveBeenCalledOnce()
+  })
+
+  it('finds the visible PDF page and fraction without reading every earlier rectangle', async () => {
+    const { container } = render(<PdfPreview item={makeItem()} />)
+    await waitFor(() => expect(getPageMock).toHaveBeenCalled())
+    const canvases = Array.from(container.querySelectorAll('canvas'))
+    const reads = canvases.map((canvas, index) =>
+      vi
+        .spyOn(canvas, 'getBoundingClientRect')
+        .mockReturnValue(new DOMRect(0, (index - 17) * 116 - 25, 100, 100))
+    )
+    canvases[0].parentElement!.dispatchEvent(new Event('scroll'))
+    await waitFor(() =>
+      expect(mockSendCommand).toHaveBeenCalledWith({
+        action: 'pdfScroll',
+        itemId: 'pdf-item-1',
+        value: 17.25
+      })
+    )
+    expect(reads.reduce((sum, read) => sum + read.mock.calls.length, 0)).toBeLessThanOrEqual(6)
+  })
+
   it.each([
     'https://www.alive.org.tw/api/assets/content?ticket=browser-secret',
     'hhc-media://lease/11111111-1111-4111-8111-111111111111'
@@ -327,6 +376,7 @@ describe('PdfPreview slide sidebar', () => {
     const cancel = vi.fn()
     getPageMock.mockResolvedValueOnce({
       getViewport: () => ({ width: 100, height: 140 }),
+      cleanup: vi.fn(),
       render: () => ({ promise: new Promise(() => {}), cancel })
     })
     render(<PdfPreview item={makeItem()} />)
