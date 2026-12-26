@@ -38,6 +38,7 @@ const mockWindowManager = {
   sendToMain: vi.fn()
 }
 const mockSetPlayerWindowVisible = vi.fn()
+const mockPlayerOptions = vi.fn()
 const mockVlcPlayers: Array<{
   destroy: ReturnType<typeof vi.fn>
   getLength: ReturnType<typeof vi.fn>
@@ -120,6 +121,7 @@ vi.mock('electron-vlc-player', () => ({
     constructor(options: { window: typeof mockProjectionWindow }) {
       super()
       if (mockConstructError) throw mockConstructError
+      mockPlayerOptions(options)
       this.window = options.window
       mockVlcPlayers.push(this)
       for (const event of VLC_WINDOW_EVENTS) this.window.on(event, () => {})
@@ -285,6 +287,9 @@ describe('projection-vlc listener cleanup', () => {
       )
     }
     expect(mockVlcPlayers).toHaveLength(1)
+    expect(mockPlayerOptions).toHaveBeenCalledWith(
+      expect.objectContaining({ hardwareAcceleration: 'any' })
+    )
     expect(player.setSource).toHaveBeenCalledOnce()
     expect(player.destroy).not.toHaveBeenCalled()
     expect(player.play.mock.calls.length + player.pause.mock.calls.length).toBe(transportCalls)
@@ -1102,9 +1107,9 @@ describe('projection-vlc listener cleanup', () => {
       current.emit('paused')
       mockWindowManager.sendToMain.mockClear()
 
+      current.emit('buffering')
       current.emit('timeChanged')
-      current.emit('timeChanged')
-      current.emit('timeChanged')
+      current.emit('buffering')
       expect(mockWindowManager.sendToMain).toHaveBeenCalledTimes(1)
 
       vi.advanceTimersByTime(249)
@@ -1112,8 +1117,12 @@ describe('projection-vlc listener cleanup', () => {
       expect(mockWindowManager.sendToMain).toHaveBeenCalledTimes(1)
 
       vi.advanceTimersByTime(1)
-      current.emit('timeChanged')
       expect(mockWindowManager.sendToMain).toHaveBeenCalledTimes(2)
+      current.emit('timeChanged')
+      current.emit('paused')
+      expect(mockWindowManager.sendToMain).toHaveBeenCalledTimes(3)
+      vi.advanceTimersByTime(250)
+      expect(mockWindowManager.sendToMain).toHaveBeenCalledTimes(3)
     } finally {
       vi.useRealTimers()
     }

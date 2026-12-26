@@ -56,11 +56,10 @@ function validatePosterRequest(input: unknown): VideoPosterRequest {
 
 async function generatePoster(input: unknown): Promise<VideoPosterResult> {
   const request = validatePosterRequest(input)
-  const info = await getInfo()
-  if (info.status !== 'ready') throw new Error(info.message ?? 'FFmpeg poster runtime not ready')
-
   const runtime = resolveFfmpegRuntime()
-  if (!runtime.path) throw new Error('FFmpeg poster runtime not found')
+  if (runtime.status !== 'ready' || !runtime.path) {
+    throw new Error(runtime.message ?? 'FFmpeg poster runtime not found')
+  }
 
   const sourcePath = await getReadableNativeFilePath(request.sourceFileId)
   const temporaryPath = join(

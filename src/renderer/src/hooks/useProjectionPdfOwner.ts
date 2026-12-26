@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist'
 import { loadPdfjsLib } from '@renderer/lib/pdfjs-loader'
+import { getPdfViewport, measurePdfPages } from '@renderer/lib/pdf-render'
 import { getPdfPageThumbs } from '@renderer/lib/thumbnail-db'
 
 interface PdfState {
@@ -134,7 +135,7 @@ export function useProjectionPdfOwner({
             const pageNumber = desiredPage()
             const page = await document.getPage(pageNumber)
             if (!isCurrent()) break
-            const viewport = page.getViewport({ scale: 2 })
+            const viewport = getPdfViewport(page, 2)
             const canvas = window.document.createElement('canvas')
             canvas.width = Math.ceil(viewport.width)
             canvas.height = Math.ceil(viewport.height)
@@ -216,11 +217,23 @@ export function useProjectionPdfOwner({
       : pdfWindowCenter
     : 0
 
+  const getPage = useCallback(
+    (document: PDFDocumentProxy, pageNumber: number): Promise<PDFPageProxy> => {
+      let promise = pdfPagePromisesRef.current.get(pageNumber)
+      if (!promise) {
+        promise = document.getPage(pageNumber)
+        pdfPagePromisesRef.current.set(pageNumber, promise)
+      }
+      return promise
+    },
+    []
+  )
+
   useEffect(() => {
     const document = pdfState?.document
     if (!document || pdfWindowEnd < pdfWindowStart) return
 
-    const wantedPages = new Set<number>()
+    const wantedPages = new Set([pdfWindowCenter])
     for (let pageNumber = pdfWindowStart; pageNumber <= pdfWindowEnd; pageNumber++) {
       wantedPages.add(pageNumber)
     }
@@ -242,19 +255,10 @@ export function useProjectionPdfOwner({
         : previous
     })
 
-    const getPage = (pageNumber: number): Promise<PDFPageProxy> => {
-      let promise = pdfPagePromisesRef.current.get(pageNumber)
-      if (!promise) {
-        promise = document.getPage(pageNumber)
-        pdfPagePromisesRef.current.set(pageNumber, promise)
-      }
-      return promise
-    }
-
     const renderPage = async (pageNumber: number): Promise<void> => {
       let task: RenderTask | undefined
       try {
-        const page = await getPage(pageNumber)
+        const page = await getPage(document, pageNumber)
         if (
           pdfDocumentRef.current !== document ||
           !pdfWindowRef.current.has(pageNumber) ||
@@ -263,7 +267,7 @@ export function useProjectionPdfOwner({
           return
         }
 
-        const viewport = page.getViewport({ scale: 2 })
+        const viewport = getPdfViewport(page, 2)
         const canvas = window.document.createElement('canvas')
         canvas.width = Math.ceil(viewport.width)
         canvas.height = Math.ceil(viewport.height)
@@ -316,31 +320,8 @@ export function useProjectionPdfOwner({
     for (const pageNumber of wantedPages) {
       if (!pdfState.pages[pageNumber - 1]) void renderPage(pageNumber)
     }
-
-    if (pdfState.viewMode === 'continuous' && pdfMeasuredDocumentRef.current !== document) {
-      pdfMeasuredDocumentRef.current = document
-      void Promise.all(
-        Array.from({ length: pdfPageCount }, async (_, index) => {
-          const page = await getPage(index + 1)
-          const viewport = page.getViewport({ scale: 2 })
-          return { width: Math.ceil(viewport.width), height: Math.ceil(viewport.height) }
-        })
-      )
-        .then((pageSizes) => {
-          if (pdfDocumentRef.current === document) {
-            setPdfState((previous) =>
-              previous?.document === document ? { ...previous, pageSizes } : previous
-            )
-          }
-        })
-        .catch((error) => {
-          if (pdfDocumentRef.current === document) {
-            console.error('[file-projection] PDF page measurement failed', error)
-          }
-        })
-    }
   }, [
-    pdfPageCount,
+    getPage,
     pdfState?.document,
     pdfState?.viewMode,
     pdfState?.pages,
@@ -349,6 +330,31 @@ export function useProjectionPdfOwner({
     pdfWindowCenter,
     reportRenderStatus
   ])
+
+  useEffect(() => {
+    if (
+      !pdfDocument ||
+      pdfViewMode !== 'continuous' ||
+      pdfMeasuredDocumentRef.current === pdfDocument
+    )
+      return
+    let cancelled = false
+    const isCurrent = (): boolean => !cancelled && pdfDocumentRef.current === pdfDocument
+    void measurePdfPages(pdfPageCount, (number) => getPage(pdfDocument, number), 2, isCurrent)
+      .then((pageSizes) => {
+        if (!pageSizes || !isCurrent()) return
+        pdfMeasuredDocumentRef.current = pdfDocument
+        setPdfState((previous) =>
+          previous?.document === pdfDocument ? { ...previous, pageSizes } : previous
+        )
+      })
+      .catch((error) => {
+        if (isCurrent()) console.error('[file-projection] PDF page measurement failed', error)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [getPage, pdfDocument, pdfPageCount, pdfViewMode])
 
   useEffect(() => {
     const container = pdfContainerRef.current

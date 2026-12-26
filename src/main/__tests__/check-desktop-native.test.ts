@@ -39,28 +39,29 @@ describe('check desktop native script', () => {
     })
   })
 
-  it.each(['unpatched', '--no-snapshot-preview'])(
-    'rejects an incompletely patched compiled VLC binding (%s)',
-    async (content) => {
-      const root = await createTempRoot()
-      await writeFileIn(
-        root,
-        'node_modules/electron-vlc-player/build/Release/vlc_binding.node',
-        content
-      )
-      await expect(runChecker(root)).rejects.toMatchObject({
-        code: 1,
-        stderr: expect.stringContaining('unpatched')
-      })
-    }
-  )
+  it.each([
+    'unpatched',
+    '--no-snapshot-preview',
+    '--no-snapshot-preview hhc_vlc_event_dispatch_main'
+  ])('rejects an incompletely patched compiled VLC binding (%s)', async (content) => {
+    const root = await createTempRoot()
+    await writeFileIn(
+      root,
+      'node_modules/electron-vlc-player/build/Release/vlc_binding.node',
+      content
+    )
+    await expect(runChecker(root)).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining('unpatched')
+    })
+  })
 
   it('accepts a compiled VLC binding', async () => {
     const root = await createTempRoot()
     await writeFileIn(
       root,
       'node_modules/electron-vlc-player/build/Release/vlc_binding.node',
-      '--no-snapshot-preview hhc_vlc_event_dispatch_main'
+      '--no-snapshot-preview hhc_vlc_event_dispatch_main hhc_vlc_snapshot_worker'
     )
 
     await expect(runChecker(root)).resolves.toBeUndefined()

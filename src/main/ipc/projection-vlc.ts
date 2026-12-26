@@ -50,7 +50,7 @@ interface OwnedVlcSession {
   phase: 'opening' | 'waiting-media' | 'waiting-seek' | 'waiting-transport' | 'ready'
   seekTargetSeconds?: number
   durationMs?: number
-  lastProgressPublicationMs: number | null
+  progressTimer?: ReturnType<typeof setTimeout>
   listenerCleanup: (() => void) | null
   resizeCleanup: (() => void) | null
   closeCleanup: (() => void) | null
@@ -351,6 +351,8 @@ function sendState(
 ): void {
   const ownerPlayer = session.player
   if (!ownerPlayer || !ownsSession(wm, session, ownerPlayer)) return
+  clearTimeout(session.progressTimer)
+  session.progressTimer = undefined
   let currentTime = 0
   let duration =
     session.durationMs !== undefined && session.durationMs > 0 ? session.durationMs / 1000 : 0
@@ -427,6 +429,7 @@ function destroySessionResources(session: OwnedVlcSession): void {
   session.deadlineCleanup = undefined
   if (session.watchdog) clearTimeout(session.watchdog)
   session.watchdog = null
+  clearTimeout(session.progressTimer)
   session.preview = null
   const currentPlayer = session.player
   session.player = null
@@ -643,7 +646,6 @@ async function startVlc(
     },
     phase: 'opening',
     durationMs: request.durationMs,
-    lastProgressPublicationMs: null,
     listenerCleanup: null,
     resizeCleanup: null,
     closeCleanup: null,
@@ -726,6 +728,7 @@ async function startVlc(
       window: projectionWindow,
       container: request.container,
       vlcDir,
+      hardwareAcceleration: 'any',
       controls: false,
       autoAdvancePlaylist: false
     })
@@ -756,6 +759,19 @@ async function startVlc(
       projectionWindow.removeListener('resized', notifyLayoutChange)
     }
 
+    let lastProgressAt = -Infinity
+    const publishProgress = (): void => {
+      lastProgressAt = performance.now()
+      sendState(wm, session)
+    }
+    const scheduleProgress = (): void => {
+      if (session.phase !== 'ready' || session.progressTimer || session.player !== embeddedPlayer)
+        return
+      const remaining = VLC_PROGRESS_PUBLICATION_INTERVAL_MS - (performance.now() - lastProgressAt)
+      // Preserve a final paused seek even if buffering and time events arrive together.
+      if (remaining > 0) session.progressTimer = setTimeout(publishProgress, remaining)
+      else publishProgress()
+    }
     nextPlayer.on('timeChanged', () => {
       if (!ownsSession(wm, session, embeddedPlayer)) return
       if (session.phase === 'waiting-seek') {
@@ -786,23 +802,12 @@ async function startVlc(
         if (isPlaying) finishStartup(wm, session, true)
         return
       }
-      if (session.phase !== 'ready') return
-      const now = Date.now()
-      if (
-        session.lastProgressPublicationMs !== null &&
-        now - session.lastProgressPublicationMs < VLC_PROGRESS_PUBLICATION_INTERVAL_MS
-      ) {
-        return
-      }
-      session.lastProgressPublicationMs = now
-      sendState(wm, session)
+      scheduleProgress()
     })
     nextPlayer.on('lengthChanged', () => {
       if (session.phase === 'ready') sendState(wm, session)
     })
-    nextPlayer.on('buffering', () => {
-      if (session.phase === 'ready') sendState(wm, session)
-    })
+    nextPlayer.on('buffering', scheduleProgress)
     nextPlayer.on('playing', () => {
       if (!ownsSession(wm, session, embeddedPlayer)) return
       if (session.pending.transport === 'play' || session.phase === 'ready') {

@@ -12,11 +12,14 @@ export interface VlcLiveFrame {
 
 // A monitor of the actual player, bounded to 640x360 and at most four captures/second.
 export function createVlcLivePreview(
-  player: Pick<VlcPlayer, 'takeSnapshot' | 'getVideoSize'>,
+  player: Pick<VlcPlayer, 'getVideoSize'> & {
+    takeSnapshot(...args: Parameters<VlcPlayer['takeSnapshot']>): boolean | Promise<boolean>
+  },
   isCurrent: () => boolean
 ): () => Promise<VlcLiveFrame | null> {
   let inFlight: Promise<VlcLiveFrame | null> | null = null
   let nextCaptureAt = 0
+  let firstCapture = true
   let lastFrame: VlcLiveFrame | null = null
 
   async function capture(): Promise<VlcLiveFrame | null> {
@@ -35,16 +38,18 @@ export function createVlcLivePreview(
       )
         return null
       const scale = Math.min(1, 640 / size.width, 360 / size.height)
-      if (
-        !player.takeSnapshot(
-          path,
-          0,
-          Math.max(1, Math.round(size.width * scale)),
-          Math.max(1, Math.round(size.height * scale))
-        )
+      const captured = await player.takeSnapshot(
+        path,
+        0,
+        Math.max(1, Math.round(size.width * scale)),
+        Math.max(1, Math.round(size.height * scale))
       )
-        throw new Error('Live preview capture failed')
       if (!isCurrent()) return null
+      // Hardware decoders can report dimensions before producing their first frame.
+      const warmingUp = firstCapture && !captured
+      firstCapture = false
+      if (warmingUp) return null
+      if (!captured) throw new Error('Live preview capture failed')
       const stat = await fs.stat(path)
       if (stat.size <= 0 || stat.size > 2 * 1024 * 1024)
         throw new Error('Invalid live preview frame')

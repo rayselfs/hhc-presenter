@@ -726,3 +726,44 @@ test('keeps a read-only PPTX stage primary at the 900px breakpoint', async ({ pa
 })
 
 export {}
+
+test('keeps the last photo visible while its replacement decodes', async ({ page, context }) => {
+  await page.goto('/')
+  await completeOnboarding(page)
+  await page.goto('/#/files')
+  await page
+    .locator('input[type="file"]:not([webkitdirectory])')
+    .first()
+    .setInputFiles(
+      ['First', 'Second'].map((name, index) => ({
+        name: name + '.svg',
+        mimeType: 'image/svg+xml',
+        buffer: Buffer.from(
+          `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="${index ? 'blue' : 'red'}"/></svg>`
+        )
+      }))
+    )
+  await expect(page.getByText('Second.svg')).toBeVisible()
+  const opened = context.waitForEvent('page')
+  await page.getByText('First.svg').dblclick()
+  const projection = await opened
+  const first = projection.getByRole('img', { name: 'First.svg' })
+  await expect(first).toBeVisible()
+  await first.evaluate((image: HTMLImageElement) => image.decode())
+  await projection.evaluate(() => {
+    const decode = HTMLImageElement.prototype.decode
+    HTMLImageElement.prototype.decode = async function () {
+      document.body.dataset.decoding = 'true'
+      await new Promise((resolve) =>
+        window.addEventListener('resume-decode', resolve, { once: true })
+      )
+      return decode.call(this)
+    }
+  })
+  await page.getByRole('button', { name: /Grid|網格|网格/ }).click()
+  await page.getByRole('button', { name: /Second\.svg/ }).click()
+  await expect(projection.locator('body')).toHaveAttribute('data-decoding', 'true')
+  await expect(first).toBeVisible()
+  await projection.evaluate(() => window.dispatchEvent(new Event('resume-decode')))
+  await expect(projection.getByRole('img', { name: 'Second.svg' })).toBeVisible()
+})
