@@ -5,6 +5,7 @@ import type { DragEndEvent } from '@dnd-kit/core'
 import { toast } from '@heroui/react/toast'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import FileBrowser from '../FileBrowser'
+import * as syncDB from '@renderer/lib/sync-db'
 import type { FileItemRecord, FolderRecord } from '@shared/types/folder'
 
 const viewFixtures = vi.hoisted(() => ({
@@ -171,6 +172,7 @@ const folderItem: FolderRecord = {
 }
 
 const browserState = {
+  folders: { [folderItem.id]: folderItem },
   currentFolderId: 'file-root',
   _childFoldersByParent: { 'file-root': [folderItem] },
   _itemsByParent: { 'file-root': [fileItem] },
@@ -182,7 +184,7 @@ const browserState = {
   updateFolder
 }
 const browserActions = {
-  folders: {},
+  folders: browserState.folders,
   updateItem,
   updateFolder,
   getItems: () => browserState._itemsByParent['file-root']
@@ -254,6 +256,42 @@ function renderFileBrowser(): void {
     </MemoryRouter>
   )
 }
+
+it('offers a manual check and the last successful cursor time in an empty LINE folder', async () => {
+  const link = {
+    providerType: 'hhc-line' as const,
+    providerConnectionId: 'line',
+    remoteFolderId: 'photos',
+    status: 'active' as const
+  }
+  const cursor = vi.spyOn(syncDB, 'getSyncCursor').mockResolvedValue({
+    ...link,
+    id: 'cursor',
+    cursor: 'revision-1',
+    updatedAt: 123456789
+  })
+  const refresh = vi.fn(async () => {})
+  browserState.currentFolderId = folderItem.id
+  folderItem.syncLink = link
+  try {
+    render(
+      <MemoryRouter>
+        <SelectedFileBrowser onRefreshSyncFolder={refresh} />
+      </MemoryRouter>
+    )
+    expect(await screen.findByText('fileExplorer.empty.lastCheck')).toBeTruthy()
+    expect(cursor).toHaveBeenCalledWith('line', 'photos')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'fileExplorer.contextMenu.refreshSyncFolder' })
+    )
+    expect(refresh).toHaveBeenCalledWith(folderItem.id)
+    expect(screen.queryByText('Upload files to get started')).toBeNull()
+  } finally {
+    cursor.mockRestore()
+    delete folderItem.syncLink
+    browserState.currentFolderId = 'file-root'
+  }
+})
 
 describe('FileBrowser slow-click inline rename', () => {
   beforeEach(() => {

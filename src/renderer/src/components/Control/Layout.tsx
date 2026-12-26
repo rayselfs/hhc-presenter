@@ -69,6 +69,10 @@ export default function Layout(): React.JSX.Element {
     []
   )
   const location = useLocation()
+  const browsingFiles = useRef(false)
+  useEffect(() => {
+    browsingFiles.current = location.pathname === '/files'
+  }, [location.pathname])
   const isPresentationWorkspace = location.pathname.startsWith('/presentations')
   const music = location.pathname === '/music'
   const isMediaWorkspace = location.pathname === '/media'
@@ -84,6 +88,8 @@ export default function Layout(): React.JSX.Element {
     const cleanup = initializeApp({
       hhcAuth,
       meetingWindows,
+      getVisibleFolderId: () =>
+        browsingFiles.current ? useFileExplorerStore.getState().currentFolderId : undefined,
       getHhcAuthGeneration: getAuthGeneration,
       onHhcAccessRevoked: handleHhcAccessRevoked
     })

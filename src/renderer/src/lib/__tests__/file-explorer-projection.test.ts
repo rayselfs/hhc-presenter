@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { getExplorerProjectionPlaylist } from '../file-explorer-projection'
-import { useFileExplorerSettings } from '@renderer/stores/file-explorer'
+import { useFileExplorerSettings, useFileExplorerStore } from '@renderer/stores/file-explorer'
 import { useSettingsStore } from '@renderer/stores/settings'
 import type { FileItemRecord } from '@shared/types/folder'
 
+const folders = useFileExplorerStore.getState().folders
 const settings = useFileExplorerSettings.getState()
 const timezone = useSettingsStore.getState().timezone
 const file = (id: string, name: string, day: number): FileItemRecord => ({
@@ -20,6 +21,7 @@ const file = (id: string, name: string, day: number): FileItemRecord => ({
 })
 
 afterEach(() => {
+  useFileExplorerStore.setState({ folders })
   useFileExplorerSettings.setState(settings)
   useSettingsStore.setState({ timezone })
 })
@@ -47,6 +49,38 @@ describe('grouped explorer projection', () => {
       'a1',
       'a2'
     ])
+  })
+
+  it.each(['date', 'none'] as const)('keeps LINE photo order with %s grouping', (groupMode) => {
+    const early = file('early', 'f'.repeat(32) + '.png', 1)
+    const late = {
+      ...file('late', 'a'.repeat(32) + '.png', 1),
+      createdAt: early.createdAt + 3600000
+    }
+    useFileExplorerStore.setState({
+      folders: {
+        'file-root': {
+          id: 'file-root',
+          name: 'Media',
+          parentId: null,
+          sortIndex: 0,
+          createdAt: 0,
+          expiresAt: null,
+          syncLink: {
+            providerType: 'hhc-line',
+            providerConnectionId: 'line',
+            remoteFolderId: 'photos'
+          }
+        }
+      }
+    })
+    useFileExplorerSettings.setState({
+      folderDisplay: {
+        'file-root': { groupMode, groupSortDir: 'desc', sortField: 'name', sortDir: 'asc' }
+      }
+    })
+    useSettingsStore.setState({ timezone: 'UTC' })
+    expect(getExplorerProjectionPlaylist([late, early], early)).toMatchObject([early, late])
   })
 
   it('migrates the old grouped direction without borrowing ungrouped item ordering', async () => {

@@ -92,7 +92,10 @@ export async function unlinkSyncConnectionFromApp(
 ): Promise<UnlinkSyncConnectionResult> {
   invalidateSyncRefresh(providerConnectionId)
   await cancelSyncDownloadsAndWait({ providerConnectionId })
-  if (!providerConnectionId.startsWith('onedrive:'))
+  if (
+    !providerConnectionId.startsWith('onedrive:') &&
+    !providerConnectionId.startsWith('hhc-line:')
+  )
     return runSyncConnectionUnlink(providerConnectionId)
   return withSyncConnectionMutation(providerConnectionId, () =>
     runSyncConnectionUnlink(providerConnectionId)
@@ -183,7 +186,8 @@ export async function unlinkSyncRootFolderFromApp(
     providerConnectionId: syncLink.providerConnectionId,
     rootRemoteFolderId: syncLink.remoteFolderId
   })
-  if (syncLink.providerType !== 'onedrive') return runSyncRootUnlink(rootFolder)
+  if (syncLink.providerType !== 'onedrive' && syncLink.providerType !== 'hhc-line')
+    return runSyncRootUnlink(rootFolder)
   return withSyncConnectionMutation(syncLink.providerConnectionId, () =>
     runSyncRootUnlink(rootFolder)
   )

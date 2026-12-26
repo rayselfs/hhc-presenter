@@ -479,6 +479,8 @@
       "path": "路徑"
     },
     "empty": {
+      "line": "尚無可同步的 LINE 群組檔案",
+      "lastCheck": "上次成功檢查　{{value}}",
       "title": "目前沒有檔案",
       "description": "上傳檔案即可開始使用"
     },

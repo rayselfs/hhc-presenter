@@ -28,6 +28,7 @@ import {
 import { CSS } from '@dnd-kit/utilities'
 import { Folder, Upload } from 'lucide-react'
 import { toast } from '@heroui/react/toast'
+import { Button } from '@heroui/react/button'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { useNavigate } from 'react-router-dom'
@@ -62,8 +63,14 @@ import { isPresentable } from '@renderer/lib/presentability'
 import { getExplorerProjectionPlaylist } from '@renderer/lib/file-explorer-projection'
 import { presentMediaItem, startMediaProjection } from '@renderer/lib/projection-actions'
 import type { SortField } from '@renderer/stores/file-explorer'
-import { hasNameConflict, splitFileName, validateDisplayName } from '@renderer/lib/file-naming'
 import {
+  hasNameConflict,
+  linePhotoDisplayName,
+  splitFileName,
+  validateDisplayName
+} from '@renderer/lib/file-naming'
+import {
+  getSyncCursor,
   listSyncEntries,
   SYNC_ENTRY_CHANGED_EVENT,
   type SyncEntryRecord,
@@ -83,6 +90,7 @@ import { formatLocalDateTime } from '@renderer/lib/format-local-date-time'
 export interface FileBrowserProps {
   onItemContextMenu?: (itemId: string, event: React.MouseEvent) => void
   onFolderContextMenu?: (folderId: string, event: React.MouseEvent) => void
+  onRefreshSyncFolder?: (folderId: string) => Promise<void>
   onEmptyAreaContextMenu?: (event: React.MouseEvent) => void
   selection: UseItemSelectionReturn
   onCopy?: (selectedIds: Set<string>) => void
@@ -320,7 +328,7 @@ function SearchResultsList({
         {results.map((result) => {
           const isFile = result.kind === 'file'
           const id = isFile ? result.item.id : result.folder.id
-          const name = isFile ? result.item.name : result.folder.name
+          const name = isFile ? (result.displayName ?? result.item.name) : result.folder.name
           const mimeType = isFile ? result.item.mimeType : undefined
           const size = isFile ? result.item.size : undefined
           const createdAt = isFile ? result.item.createdAt : result.folder.createdAt
@@ -343,7 +351,10 @@ function SearchResultsList({
                   <div className="text-danger">{getFileIcon(mimeType, false, 20)}</div>
                 )}
               </div>
-              <div className="flex-1 min-w-0 truncate text-sm text-foreground" title={name}>
+              <div
+                className="flex-1 min-w-0 truncate text-sm text-foreground"
+                title={isFile ? result.item.name : name}
+              >
                 {name}
               </div>
               <div
@@ -378,9 +389,57 @@ function SearchResultsList({
   )
 }
 
+function EmptyLineFolder({
+  folderId,
+  onRefresh
+}: {
+  folderId: string
+  onRefresh: (folderId: string) => Promise<void>
+}): React.JSX.Element {
+  const { t } = useTranslation()
+  const link = useFileExplorerStore((state) => state.folders[folderId]?.syncLink)
+  const [lastCheck, setLastCheck] = useState<number>()
+  const [pending, setPending] = useState(false)
+  useEffect(() => {
+    if (!link) return
+    let active = true
+    void getSyncCursor(link.providerConnectionId, link.remoteFolderId)
+      .then((cursor) => {
+        if (active) setLastCheck(cursor?.updatedAt)
+      })
+      .catch(() => {
+        if (active) setLastCheck(undefined)
+      })
+    return () => {
+      active = false
+    }
+  }, [link])
+  return (
+    <div className="flex h-full flex-col items-center justify-center gap-3 p-4 text-center">
+      <p className="text-sm font-medium">{t('fileExplorer.empty.line')}</p>
+      <p className="text-sm text-muted">
+        {t('fileExplorer.empty.lastCheck', {
+          value: lastCheck ? formatLocalDateTime(lastCheck) : t('fileExplorer.syncHealth.unknown')
+        })}
+      </p>
+      <Button
+        variant="secondary"
+        isPending={pending}
+        onPress={() => {
+          setPending(true)
+          void onRefresh(folderId).finally(() => setPending(false))
+        }}
+      >
+        {t('fileExplorer.contextMenu.refreshSyncFolder')}
+      </Button>
+    </div>
+  )
+}
+
 export function FileBrowser({
   onItemContextMenu,
   onFolderContextMenu,
+  onRefreshSyncFolder,
   onEmptyAreaContextMenu,
   selection,
   onCopy,
@@ -398,6 +457,9 @@ export function FileBrowser({
   const navigate = useNavigate()
   const confirm = useConfirm()
   const currentFolderId = useFileExplorerStore((state) => state.currentFolderId)
+  const provider = useFileExplorerStore(
+    (state) => state.folders[state.currentFolderId]?.syncLink?.providerType
+  )
   const rawFolders = useFileExplorerStore(
     (s) => s._childFoldersByParent[s.currentFolderId] ?? EMPTY_ARRAY
   )
@@ -480,8 +542,8 @@ export function FileBrowser({
         null
     )
     return [...raw].sort((a, b) => {
-      const nameA = a.kind === 'file' ? a.item.name : a.folder.name
-      const nameB = b.kind === 'file' ? b.item.name : b.folder.name
+      const nameA = a.kind === 'file' ? (a.displayName ?? a.item.name) : a.folder.name
+      const nameB = b.kind === 'file' ? (b.displayName ?? b.item.name) : b.folder.name
       return nameA.localeCompare(nameB)
     })
   }, [currentFolderId, searchQuery, searchRevision, t])
@@ -604,7 +666,8 @@ export function FileBrowser({
       })),
       ...fileItems.map((item) => ({
         id: item.id,
-        name: item.name,
+        name: linePhotoDisplayName(item, provider) ?? item.name,
+        originalName: item.name,
         personalStatus: personalStatuses[item.id],
         isFolder: false,
         mimeType: item.mimeType,
@@ -628,6 +691,7 @@ export function FileBrowser({
     [
       folders,
       personalStatuses,
+      provider,
       fileItems,
       syncFolderHealthById,
       thumbnails,
@@ -1310,6 +1374,16 @@ export function FileBrowser({
           />
         )}
       </div>
+    )
+  }
+
+  if (provider === 'hhc-line' && !sortedItems.length && onRefreshSyncFolder) {
+    return (
+      <EmptyLineFolder
+        key={currentFolderId}
+        folderId={currentFolderId}
+        onRefresh={onRefreshSyncFolder}
+      />
     )
   }
 

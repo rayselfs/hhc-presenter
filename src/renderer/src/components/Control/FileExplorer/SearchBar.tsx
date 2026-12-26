@@ -101,7 +101,10 @@ export function SearchBar({ className }: SearchBarProps): React.JSX.Element {
           ) : (
             results.map((result) => {
               const key = result.kind === 'file' ? result.item.id : result.folder.id
-              const name = result.kind === 'file' ? result.item.name : result.folder.name
+              const name =
+                result.kind === 'file'
+                  ? (result.displayName ?? result.item.name)
+                  : result.folder.name
               const icon =
                 result.kind === 'file' ? (
                   <span className="shrink-0 text-default-500">

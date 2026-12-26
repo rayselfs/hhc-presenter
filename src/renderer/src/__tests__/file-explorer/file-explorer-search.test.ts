@@ -83,6 +83,43 @@ function makeStoreState(items: AnyItemRecord[], folders: FolderRecord[] = []): F
 }
 
 describe('searchAllItems', () => {
+  it('finds LINE photos by both local display time and the unchanged source name', () => {
+    const folder = makeFolder({
+      syncLink: {
+        providerType: 'hhc-line',
+        providerConnectionId: 'hhc-line:user',
+        remoteFolderId: 'photos',
+        offlinePolicy: 'on-demand',
+        status: 'active'
+      }
+    })
+    const file = makeFile({
+      parentId: folder.id,
+      name: '123abc45-1234-4000-9000-004455667788.JPG',
+      mimeType: 'image/jpeg',
+      createdAt: new Date(2026, 11, 27, 9, 8, 7).getTime()
+    })
+    const state = makeStoreState([file], [folder])
+    const matches = searchAllItems('09:08:07', state, 'Files')
+    expect(matches).toEqual(searchAllItems(file.name, state, 'Files'))
+    expect(searchAllItems('#667788', state, 'Files')).toEqual(matches)
+    expect(searchAllItems('#667788', makeStoreState([file]), 'Files')).toEqual([])
+    expect(matches[0]).toMatchObject({
+      item: file,
+      displayName: '2026/12/27 09:08:07 · #667788.JPG'
+    })
+    expect(file.name).toBe('123abc45-1234-4000-9000-004455667788.JPG')
+    expect(searchAllItems('09:08:07', makeStoreState([file]), 'Files')).toEqual([])
+    for (const name of ['holiday.jpg', '123abc45123440009000004455667788.pdf']) {
+      const item = {
+        ...file,
+        name,
+        mimeType: name.endsWith('pdf') ? 'application/pdf' : 'image/jpeg'
+      }
+      expect(searchAllItems('09:08:07', makeStoreState([item], [folder]), 'Files')).toEqual([])
+    }
+  })
+
   it('returns empty array for empty query', () => {
     const file = makeFile({ name: 'photo.jpg' })
     const state = makeStoreState([file])

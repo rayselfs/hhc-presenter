@@ -1,9 +1,10 @@
+import { linePhotoDisplayName } from './file-naming'
 import { isPersonalRootFolder } from './sync-readonly'
 import type { FileItemRecord, FolderRecord } from '@shared/types/folder'
 import type { FolderStoreState } from '@renderer/stores/folder'
 
 export type SearchResult =
-  | { kind: 'file'; item: FileItemRecord; folderPath: string }
+  | { kind: 'file'; item: FileItemRecord; folderPath: string; displayName?: string }
   | { kind: 'folder'; folder: FolderRecord; folderPath: string }
 
 export function searchAllItems(
@@ -32,15 +33,22 @@ export function searchAllItems(
         .some((folder) => folder.syncLink?.providerType === 'hhc-share' && folder.parentId)
     )
       continue
-    if (!record.name.toLowerCase().includes(lowerQuery)) continue
-
-    const item = record as FileItemRecord
+    const item = record
+    const displayName = linePhotoDisplayName(
+      item,
+      storeState.folders[item.parentId]?.syncLink?.providerType
+    )
+    if (
+      !item.name.toLowerCase().includes(lowerQuery) &&
+      !displayName?.toLowerCase().includes(lowerQuery)
+    )
+      continue
     const pathFolders = storeState
       .getFolderPath(item.parentId)
       .filter((f) => f.parentId !== null && !isPersonalRootFolder(f))
     const folderPath = '/' + [rootLabel, ...pathFolders.map((f) => f.name)].join('/')
 
-    results.push({ kind: 'file', item, folderPath })
+    results.push({ kind: 'file', item, folderPath, displayName })
 
     if (results.length >= 20) break
   }

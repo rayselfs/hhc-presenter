@@ -19,6 +19,7 @@ export interface GridViewItem {
   personalStatus?: PersonalItemStatus
   id: string
   name: string
+  originalName?: string
   isFolder: boolean
   mimeType?: string
   size?: number
@@ -230,7 +231,7 @@ export const GridView = React.memo(function GridView({
                   data-file-name-region
                   className={`w-full text-center text-foreground break-words ${nameClass.replace('mt-', 'pt-')}`}
                 >
-                  <span title={item.name}>{item.name}</span>
+                  <span title={item.originalName ?? item.name}>{item.name}</span>
                 </div>
               )}
             </div>

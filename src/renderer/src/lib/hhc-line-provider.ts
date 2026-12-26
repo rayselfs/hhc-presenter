@@ -44,6 +44,7 @@ type HhcLineProviderOptions = {
     canCommit: SyncDownloadCommitGuard
   ) => Promise<SyncDownloadResult>
   onSourceControl?: (connectionId: string, control: HhcSourceControl) => Promise<void>
+  assertActive?: () => Promise<void>
   onAccessError?: (
     scope: {
       providerConnectionId: string
@@ -349,6 +350,7 @@ export class HhcLineReadonlyProvider implements ReadOnlySyncProvider {
     try {
       return await request()
     } catch (error) {
+      await this.options.assertActive?.()
       await Promise.resolve(this.options.onAccessError?.(scope, error, requestAuth)).catch(
         () => undefined
       )

@@ -19,6 +19,7 @@ import {
 } from '../sync-db'
 import * as syncDB from '../sync-db'
 import * as syncRefresh from '../sync-refresh'
+import { unlinkSyncRootFolderFromApp } from '../sync-unlink'
 import * as syncDownloadQueue from '../sync-download-queue'
 import * as syncMediaPreparation from '../sync-media-preparation'
 import { isHhcLineRootAuthorized } from '../hhc-line-access'
@@ -37,6 +38,11 @@ const mocks = vi.hoisted(() => ({
   offlinePolicy: 'online-only' as SyncOfflinePolicy,
   api: null as HhcAssetApi | null,
   handleAccessError: vi.fn()
+}))
+
+vi.mock('../sync-refresh-lifetime', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../sync-refresh-lifetime')>()),
+  withSyncConnectionMutation: (_id: string, operation: () => Promise<unknown>) => operation()
 }))
 
 vi.mock('../env', () => ({
@@ -1580,6 +1586,85 @@ describe('HHC LINE collection connection', () => {
     await Promise.all([first, duplicate, independent])
   })
 })
+
+it.each(['success', 'revoked'])(
+  'discards a delayed %s after unlinking a LINE root',
+  async (result) => {
+    const currentAuth = auth({ current: { userId: 'user-1', displayName: 'Ada', roles: [] } })
+    const id = 'collection-1'
+    const control = {
+      version: 1 as const,
+      collectionId: id,
+      state: 'active' as const,
+      policyRevision: 1,
+      aclRevision: 1,
+      bindingGeneration: 1
+    }
+    const source = {
+      ...collection(id, 'Sunday'),
+      sourcePolicyVersion: 1 as const,
+      aclRevision: 1,
+      bindingGeneration: 1
+    }
+    mocks.api = api({
+      getCollectionControl: async () => control,
+      getCollectionChanges: async (_, cursor) => ({
+        collection: source,
+        items: [],
+        tombstones: [],
+        cursor: cursor ? 'revision_1' : 'barrier',
+        hasMore: !cursor,
+        reset: !cursor
+      })
+    })
+    await importHhcLineCollection(currentAuth, {
+      remoteItemId: id,
+      name: 'Sunday',
+      parentRemoteItemId: null
+    })
+    const db = await openFileExplorerDB()
+    const [root] = await db.getAll('folder-records')
+    let release!: (page: HhcAssetCollectionChangePage) => void
+    const original = mocks.api.getCollectionChanges
+    let fail!: (error: Error) => void
+    const pending = new Promise<HhcAssetCollectionChangePage>((resolve, reject) => {
+      fail = reject
+      release = resolve
+    })
+    const changes = vi.fn(() => pending)
+    mocks.api.getCollectionChanges = changes
+    const refresh = refreshHhcLineFolder(currentAuth, root.id)
+    await vi.waitFor(() => expect(changes).toHaveBeenCalledOnce())
+    await unlinkSyncRootFolderFromApp(root)
+    if (result === 'revoked') {
+      mocks.api.getCollectionChanges = original
+      await importHhcLineCollection(currentAuth, {
+        remoteItemId: id,
+        name: 'Sunday',
+        parentRemoteItemId: null
+      })
+      const replacement = await db.get('folder-records', root.id)
+      expect(replacement).toBeDefined()
+      fail(new HhcAssetApiError('access-revoked', 403))
+      await expect(refresh).rejects.toThrow('Sync refresh was revoked')
+      expect(await db.get('folder-records', root.id)).toEqual(replacement)
+      expect(useFileExplorerStore.getState().folders[root.id]).toEqual(replacement)
+      return
+    }
+    release({
+      collection: source,
+      items: [],
+      tombstones: [],
+      cursor: 'revision_2',
+      hasMore: false,
+      reset: false
+    })
+    await expect(refresh).rejects.toThrow('Sync refresh was revoked')
+    expect(useFileExplorerStore.getState().folders[root.id]).toBeUndefined()
+    expect(await db.get('folder-records', root.id)).toBeUndefined()
+    expect(await syncDB.getSyncCursor('hhc-line:user-1', id)).toBeUndefined()
+  }
+)
 
 it('keeps paused data and cursor, then resets after resume without redownloading valid B', async () => {
   const currentAuth = auth({ current: { userId: 'user-1', displayName: 'Ada', roles: [] } })
