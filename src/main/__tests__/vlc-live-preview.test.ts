@@ -50,7 +50,7 @@ it('discards a frame and cleans up when its projection session ends during captu
   expect(await fs.readdir(join(root, 'hhc-presenter-vlc-preview'))).toEqual([])
 })
 
-it('does not retain failed snapshots or block a later retry', async () => {
+it('allows one warm-up miss, reports repeated failure and cleans up before retrying', async () => {
   const clock = vi.spyOn(Date, 'now').mockReturnValue(0)
   const player = {
     getVideoSize: () => ({ width: 1080, height: 1920 }),
@@ -60,6 +60,9 @@ it('does not retain failed snapshots or block a later retry', async () => {
     })
   }
   const capture = createVlcLivePreview(player, () => true)
+  await expect(capture()).resolves.toBeNull()
+  expect(await fs.readdir(join(root, 'hhc-presenter-vlc-preview'))).toEqual([])
+  clock.mockReturnValue(30_000)
   await expect(capture()).rejects.toThrow('capture failed')
   expect(await fs.readdir(join(root, 'hhc-presenter-vlc-preview'))).toEqual([])
   clock.mockReturnValue(60_000)
@@ -87,7 +90,7 @@ it('awaits native snapshot completion and discards the result after a switch', a
   await vi.waitFor(() => expect(player.takeSnapshot).toHaveBeenCalledOnce())
   expect(capture()).toBe(frame)
   current = false
-  pending.resolve(true)
+  pending.resolve(false)
   await expect(frame).resolves.toBeNull()
   expect(await fs.readdir(join(root, 'hhc-presenter-vlc-preview'))).toEqual([])
 })
