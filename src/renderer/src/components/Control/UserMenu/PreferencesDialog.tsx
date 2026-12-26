@@ -3,6 +3,7 @@ import { Modal } from '@heroui/react/modal'
 import { useOverlayState } from '@renderer/lib/use-overlay-state'
 import { useTranslation } from 'react-i18next'
 import {
+  AudioLines,
   Settings,
   Film,
   BookOpen,
@@ -11,6 +12,7 @@ import {
   HardDrive,
   AlertTriangle
 } from 'lucide-react'
+import AudioSettings from './AudioSettings'
 import GeneralSettings from '@renderer/components/Control/UserMenu/GeneralSettings'
 import TimerSettings from '@renderer/components/Control/UserMenu/TimerSettings'
 import BibleSettingsPanel from '@renderer/components/Control/UserMenu/BibleSettingsPanel'
@@ -27,11 +29,12 @@ import { isElectron } from '@renderer/lib/env'
 interface PreferencesDialogProps {
   isOpen: boolean
   onOpenChange: (open: boolean) => void
-  initialRoute?: 'general' | 'recovery' | 'bible' | 'media.general'
+  initialRoute?: PreferenceRoute
 }
 
-type Category = 'general' | 'timer' | 'bible' | 'media' | 'storage' | 'recovery'
-type PreferenceRoute =
+type Category = 'audio' | 'general' | 'timer' | 'bible' | 'media' | 'storage' | 'recovery'
+export type PreferenceRoute =
+  | 'audio'
   | 'general'
   | 'timer'
   | 'bible'
@@ -53,6 +56,7 @@ interface CategoryItem {
   id: Category
   icon: React.ComponentType<{ className?: string }>
   labelKey:
+    | 'preferences.categories.audio'
     | 'preferences.categories.general'
     | 'preferences.categories.timer'
     | 'preferences.categories.media'
@@ -93,6 +97,12 @@ export default function PreferencesDialog({
       children: mediaChildren
     },
     {
+      id: 'audio',
+      icon: AudioLines,
+      labelKey: 'preferences.categories.audio',
+      route: 'audio'
+    },
+    {
       id: 'storage',
       icon: HardDrive,
       labelKey: 'preferences.categories.storage',
@@ -120,7 +130,7 @@ export default function PreferencesDialog({
             <Modal.Body className="p-0">
               <ShortcutScope name="overlay">
                 <div className="flex" style={{ height: 'min(480px, 80vh)' }}>
-                  <nav className="flex w-44 shrink-0 flex-col gap-2 rounded-tr-3xl rounded-br-3xl bg-surface-secondary text-foreground py-2 px-2">
+                  <nav className="flex w-44 shrink-0 flex-col overflow-y-auto gap-2 rounded-tr-3xl rounded-br-3xl bg-surface-secondary text-foreground py-2 px-2">
                     <ul className="flex flex-col gap-1">
                       {categories.map((cat) => {
                         const expanded = cat.children ? expandedCategory === cat.id : false
@@ -193,7 +203,8 @@ export default function PreferencesDialog({
                       })}
                     </ul>
                   </nav>
-                  <div className="flex-1 overflow-y-auto p-0">
+                  <div className="min-w-0 flex-1 overflow-y-auto p-0">
+                    {activeRoute === 'audio' && <AudioSettings close={state.close} />}
                     {activeRoute === 'general' && (
                       <GeneralSettings
                         isClearingAllData={isClearingAllData}

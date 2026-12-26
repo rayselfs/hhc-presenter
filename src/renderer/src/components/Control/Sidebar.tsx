@@ -20,7 +20,6 @@ import {
 } from 'lucide-react'
 import { Dropdown } from '@renderer/components/Common/MenuPopover'
 import UserMenu from '@renderer/components/Control/UserMenu/UserMenu'
-import PreferencesDialog from '@renderer/components/Control/UserMenu/PreferencesDialog'
 import { usePresentationSafeAction } from '@renderer/components/Control/PresentationNavigationGuard'
 
 interface NavItem {
@@ -77,34 +76,7 @@ export default function Sidebar(): React.JSX.Element {
   const navigate = useNavigate()
   const runPresentationSafeAction = usePresentationSafeAction()
   const isCollapsed = useIsCollapsed()
-  const [prefsOpen, setPrefsOpen] = useState(false)
-  const [initialPreferenceRoute, setInitialPreferenceRoute] = useState<
-    'general' | 'recovery' | 'bible' | 'media.general'
-  >('general')
   const [mediaOpen, setMediaOpen] = useState(true)
-
-  useEffect(() => {
-    const openRecoveryCenter = (): void => {
-      setInitialPreferenceRoute('recovery')
-      setPrefsOpen(true)
-    }
-    window.addEventListener('hhc:open-recovery-center', openRecoveryCenter)
-    const openBiblePreferences = (): void => {
-      setInitialPreferenceRoute('bible')
-      setPrefsOpen(true)
-    }
-    const openSyncPreferences = (): void => {
-      setInitialPreferenceRoute('media.general')
-      setPrefsOpen(true)
-    }
-    window.addEventListener(EVENTS.OPEN_SYNC_PREFERENCES, openSyncPreferences)
-    window.addEventListener(EVENTS.OPEN_BIBLE_PREFERENCES, openBiblePreferences)
-    return () => {
-      window.removeEventListener('hhc:open-recovery-center', openRecoveryCenter)
-      window.removeEventListener(EVENTS.OPEN_SYNC_PREFERENCES, openSyncPreferences)
-      window.removeEventListener(EVENTS.OPEN_BIBLE_PREFERENCES, openBiblePreferences)
-    }
-  }, [])
 
   const topItems: NavItem[] = [
     { to: '/timer', icon: Timer, label: t('nav.timer') },
@@ -232,19 +204,9 @@ export default function Sidebar(): React.JSX.Element {
       <div className="mt-auto">
         <UserMenu
           isExpanded={!isCollapsed}
-          onOpenPreferences={() => {
-            setInitialPreferenceRoute('general')
-            setPrefsOpen(true)
-          }}
+          onOpenPreferences={() => window.dispatchEvent(new Event(EVENTS.OPEN_PREFERENCES))}
         />
       </div>
-      {prefsOpen && (
-        <PreferencesDialog
-          isOpen={prefsOpen}
-          onOpenChange={setPrefsOpen}
-          initialRoute={initialPreferenceRoute}
-        />
-      )}
     </nav>
   )
 }

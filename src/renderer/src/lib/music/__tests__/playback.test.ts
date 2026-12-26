@@ -486,3 +486,119 @@ it.each(['gate', 'repeat'] as const)(
     engine.panic()
   }
 )
+
+function outputSetup(): {
+  engine: MusicEngine
+  ctx: {
+    sinkId: string
+    setSinkId: Mock<(id: string) => Promise<void>>
+    onsinkchange: (() => void) | null
+    close: Mock
+  }
+  tone: Source
+  master: ReturnType<typeof gainNode>
+  envelope: ReturnType<typeof gainNode>
+} {
+  vi.stubGlobal('api', {})
+  const tone = source()
+  const master = gainNode()
+  const envelope = gainNode()
+  const ctx = {
+    state: 'running',
+    sinkId: '',
+    currentTime: 1,
+    sampleRate: 48000,
+    onsinkchange: null as (() => void) | null,
+    createOscillator: () => tone,
+    createGain: vi.fn(() => envelope).mockReturnValueOnce(master),
+    setSinkId: vi.fn(async (id: string) => {
+      ctx.sinkId = id
+      ctx.onsinkchange?.()
+    }),
+    close: vi.fn(async () => {})
+  }
+  const engine = new MusicEngine(vi.fn(), () => ctx as unknown as AudioContext)
+  return { engine, ctx, tone, master, envelope }
+}
+
+it('connects only after the requested output is ready and keeps it after a rejected switch', async () => {
+  const { engine, ctx, master } = outputSetup()
+  const before = Promise.withResolvers<void>()
+  ctx.setSinkId.mockImplementationOnce(async (id) => {
+    await before.promise
+    ctx.sinkId = id
+  })
+  const opening = engine.enable('usb')
+  expect(master.connect).not.toHaveBeenCalled()
+  expect(await engine.testOutput()).toBe(false)
+  expect(await engine.setOutput('other')).toBe(false)
+  before.resolve()
+  await opening
+  expect(master.connect).toHaveBeenCalledOnce()
+  expect(engine.sampleRate()).toBe(48000)
+  ctx.setSinkId.mockRejectedValueOnce(new Error())
+  expect(await engine.setOutput('other')).toBe(false)
+  expect(engine.snapshot()).toMatchObject({ enabled: true, error: 'outputFailed' })
+  expect(ctx.sinkId).toBe('usb')
+  expect(await engine.setOutput('')).toBe(true)
+  expect(ctx.sinkId).toBe('')
+})
+
+it.each(['unsupported', 'denied'])(
+  'never connects to default when a sink is %s',
+  async (reason) => {
+    const { engine, ctx, master } = outputSetup()
+    if (reason === 'unsupported') Reflect.deleteProperty(ctx, 'setSinkId')
+    else ctx.setSinkId.mockRejectedValue(new Error())
+    await engine.enable('usb')
+    await engine.enable()
+    expect(ctx.close).toHaveBeenCalledTimes(2)
+    expect(master.connect).not.toHaveBeenCalled()
+    expect(engine.snapshot().enabled).toBe(false)
+  }
+)
+
+it('drops a late output switch after panic and keeps the new context independent', async () => {
+  const { engine, ctx } = outputSetup()
+  await engine.enable()
+  const wait = Promise.withResolvers<void>()
+  ctx.setSinkId.mockReturnValueOnce(wait.promise)
+  const switching = engine.setOutput('usb')
+  engine.panic()
+  expect(ctx.close).toHaveBeenCalledOnce()
+  await engine.enable('other')
+  wait.resolve()
+  expect(await switching).toBe(false)
+  expect(engine.snapshot()).toMatchObject({ enabled: true, switchingOutput: false })
+  expect(ctx.sinkId).toBe('other')
+})
+
+it('routes a short quiet test through master and disconnects on panic or unexpected sink change', async () => {
+  const { engine, ctx, master, envelope, tone } = outputSetup()
+  await engine.enable('usb')
+  expect(await engine.testOutput()).toBe(true)
+  expect(envelope.gain.linearRampToValueAtTime).toHaveBeenCalledWith(0.04, 1.01)
+  expect(envelope.connect).toHaveBeenCalledWith(master)
+  expect(tone.stop).toHaveBeenCalledWith(1.4)
+  expect(await engine.setOutput('')).toBe(false)
+  engine.panic()
+  expect(tone.disconnect).toHaveBeenCalledOnce()
+  expect(engine.snapshot().testing).toBe(false)
+  await engine.testOutput()
+  ctx.sinkId = ''
+  ctx.onsinkchange?.()
+  expect(ctx.close).toHaveBeenCalledOnce()
+  expect(engine.snapshot()).toMatchObject({ enabled: false, testing: false, error: 'outputLost' })
+  expect(ctx.setSinkId).toHaveBeenCalledOnce()
+})
+
+it('blocks output changes and test tones during playback and pending sections', async () => {
+  const { engine, ctx } = await setup()
+  engine.launch([pad], true, [], 'Intro', 1)
+  expect(await engine.setOutput('usb')).toBe(false)
+  expect(engine.snapshot().error).toBe('outputBusy')
+  ctx.currentTime = 2
+  engine.trackStatus(0)
+  expect(await engine.testOutput()).toBe(false)
+  expect(engine.snapshot().error).toBe('outputBusy')
+})

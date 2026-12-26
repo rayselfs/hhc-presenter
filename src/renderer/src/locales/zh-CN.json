@@ -1031,6 +1031,7 @@
   "preferences": {
     "title": "偏好设置",
     "categories": {
+      "audio": "音频",
       "general": "常规",
       "timer": "计时器",
       "media": "多媒体",
@@ -1540,6 +1541,20 @@
     "keyFailed": "请检查密钥格式和安全存储是否可用。"
   },
   "music": {
+    "outputDevice": "输出设备",
+    "selectedOutput": "指定输出",
+    "systemOutput": "系统默认",
+    "checkOutput": "检查输出",
+    "outputLost": "输出设备已断开，音乐已停止。请选择输出后手动播放。",
+    "outputFailed": "无法使用此输出，请检查设备和权限。",
+    "outputUnsupported": "此环境仅支持系统默认输出。",
+    "outputBusy": "请先停止播放并关闭监听，再切换或测试设备。",
+    "testTone": "测试音",
+    "audioScope": "伴奏、Pad 和试听共用此输出。变更后请先应用再测试。",
+    "audioAccess": "临时允许麦克风以列出设备",
+    "audioDenied": "无法列出设备。请检查麦克风权限，或使用系统默认输出。",
+    "deviceMissing": "设备不可用",
+    "applyAudio": "应用",
     "title": "音乐与 Pad",
     "main": "主输出",
     "panic": "音乐急停",

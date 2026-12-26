@@ -1,6 +1,7 @@
 import type { ShortcutConfig } from '@renderer/lib/shortcut-config'
 
 export const SHORTCUTS = {
+  PREFERENCES: { OPEN: { code: 'Comma', metaOrCtrl: true } },
   MUSIC: { PANIC: { code: 'Period', metaOrCtrl: true, shift: true } },
   PROJECTION: {
     START: { code: 'F5', mac: { code: 'Enter', meta: true, shift: true } }

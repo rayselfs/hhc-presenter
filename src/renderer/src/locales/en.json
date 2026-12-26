@@ -1031,6 +1031,7 @@
   "preferences": {
     "title": "Preferences",
     "categories": {
+      "audio": "Audio",
       "general": "General",
       "timer": "Timer",
       "media": "Media",
@@ -1540,6 +1541,20 @@
     "keyFailed": "Check the key format and secure storage availability."
   },
   "music": {
+    "outputDevice": "Audio output device",
+    "selectedOutput": "Selected output",
+    "systemOutput": "System default",
+    "checkOutput": "Check output",
+    "outputLost": "Audio output disconnected. Music stopped. Select an output and restart manually.",
+    "outputFailed": "Could not use this output. Check the device and permissions.",
+    "outputUnsupported": "Only system default output is available here.",
+    "outputBusy": "Stop playback and monitoring before changing devices or testing.",
+    "testTone": "Test tone",
+    "audioScope": "Backing, pads and preview use this output. Apply changes before testing.",
+    "audioAccess": "Show devices using brief microphone access",
+    "audioDenied": "Cannot list devices. Check microphone access or use the system output.",
+    "deviceMissing": "Unavailable device",
+    "applyAudio": "Apply",
     "title": "Music & Pads",
     "main": "Main",
     "panic": "Stop music",
