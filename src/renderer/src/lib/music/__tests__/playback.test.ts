@@ -486,3 +486,291 @@ it.each(['gate', 'repeat'] as const)(
     engine.panic()
   }
 )
+
+function outputSetup(): {
+  engine: MusicEngine
+  ctx: {
+    sinkId: string
+    setSinkId: Mock<(id: string) => Promise<void>>
+    onsinkchange: (() => void) | null
+    close: Mock
+  }
+  tone: Source
+  master: ReturnType<typeof gainNode>
+  envelope: ReturnType<typeof gainNode>
+} {
+  vi.stubGlobal('api', {})
+  vi.stubGlobal('navigator', {
+    mediaDevices: {
+      enumerateDevices: async () =>
+        ['usb', 'other'].map((deviceId) => ({ kind: 'audiooutput', deviceId }))
+    }
+  })
+  const tone = source()
+  const master = gainNode()
+  const envelope = gainNode()
+  const ctx = {
+    state: 'running',
+    sinkId: '',
+    currentTime: 1,
+    sampleRate: 48000,
+    onsinkchange: null as (() => void) | null,
+    createOscillator: () => tone,
+    createGain: vi.fn(() => envelope).mockReturnValueOnce(master),
+    setSinkId: vi.fn(async (id: string) => {
+      ctx.sinkId = id
+      ctx.onsinkchange?.()
+    }),
+    close: vi.fn(async () => {})
+  }
+  const engine = new MusicEngine(vi.fn(), () => ctx as unknown as AudioContext)
+  return { engine, ctx, tone, master, envelope }
+}
+
+it('connects only after the requested output is ready and keeps it after a rejected switch', async () => {
+  const { engine, ctx, master } = outputSetup()
+  const before = Promise.withResolvers<void>()
+  ctx.setSinkId.mockImplementationOnce(async (id) => {
+    await before.promise
+    ctx.sinkId = id
+  })
+  const opening = engine.enable('usb')
+  expect(master.connect).not.toHaveBeenCalled()
+  expect(await engine.testOutput()).toBe(false)
+  expect(await engine.setOutput('other')).toBe(false)
+  before.resolve()
+  await opening
+  expect(master.connect).toHaveBeenCalledOnce()
+  expect(engine.sampleRate()).toBe(48000)
+  ctx.setSinkId.mockRejectedValueOnce(new Error())
+  expect(await engine.setOutput('other')).toBe(false)
+  expect(engine.snapshot()).toMatchObject({ enabled: true, error: 'outputFailed' })
+  expect(ctx.sinkId).toBe('usb')
+  expect(await engine.setOutput('')).toBe(true)
+  expect(ctx.sinkId).toBe('')
+})
+
+it.each(['unsupported', 'denied'])(
+  'never connects to default when a sink is %s',
+  async (reason) => {
+    const { engine, ctx, master } = outputSetup()
+    if (reason === 'unsupported') Reflect.deleteProperty(ctx, 'setSinkId')
+    else ctx.setSinkId.mockRejectedValue(new Error())
+    await engine.enable('usb')
+    await engine.enable()
+    expect(ctx.close).toHaveBeenCalledTimes(2)
+    expect(master.connect).not.toHaveBeenCalled()
+    expect(engine.snapshot().enabled).toBe(false)
+  }
+)
+
+it('drops a late output switch after panic and keeps the new context independent', async () => {
+  const { engine, ctx } = outputSetup()
+  await engine.enable()
+  const wait = Promise.withResolvers<void>()
+  ctx.setSinkId.mockReturnValueOnce(wait.promise)
+  const switching = engine.setOutput('usb')
+  engine.panic()
+  expect(ctx.close).toHaveBeenCalledOnce()
+  await engine.enable('other')
+  wait.resolve()
+  expect(await switching).toBe(false)
+  expect(engine.snapshot()).toMatchObject({ enabled: true, switchingOutput: false })
+  expect(ctx.sinkId).toBe('other')
+})
+
+it('routes a short quiet test through master and disconnects on panic or unexpected sink change', async () => {
+  const { engine, ctx, master, envelope, tone } = outputSetup()
+  await engine.enable('usb')
+  expect(await engine.testOutput()).toBe(true)
+  expect(envelope.gain.linearRampToValueAtTime).toHaveBeenCalledWith(0.04, 1.01)
+  expect(envelope.connect).toHaveBeenCalledWith(master)
+  expect(tone.stop).toHaveBeenCalledWith(1.4)
+  expect(await engine.setOutput('')).toBe(false)
+  engine.panic()
+  expect(tone.disconnect).toHaveBeenCalledOnce()
+  expect(engine.snapshot().testing).toBe(false)
+  await engine.testOutput()
+  ctx.sinkId = ''
+  ctx.onsinkchange?.()
+  expect(ctx.close).toHaveBeenCalledOnce()
+  expect(engine.snapshot()).toMatchObject({ enabled: false, testing: false, error: 'outputLost' })
+  expect(ctx.setSinkId).toHaveBeenCalledOnce()
+})
+
+it('blocks output changes and test tones during playback and pending sections', async () => {
+  const { engine, ctx } = await setup()
+  engine.launch([pad], true, [], 'Intro', 1)
+  expect(await engine.setOutput('usb')).toBe(false)
+  expect(engine.snapshot().error).toBe('outputBusy')
+  ctx.currentTime = 2
+  engine.trackStatus(0)
+  expect(await engine.testOutput()).toBe(false)
+  expect(engine.snapshot().error).toBe('outputBusy')
+})
+
+function microphone(ctx: object): {
+  request: Mock
+  stream: { getTracks: () => object[]; getAudioTracks: () => object[] }
+  track: { onended: (() => void) | null; stop: Mock }
+  input: Source
+  analyser: { getFloatTimeDomainData: Mock }
+} {
+  const input = source()
+  const analyser = {
+    fftSize: 32,
+    getFloatTimeDomainData: vi.fn((samples: Float32Array) => samples.set([0.1, -0.75]))
+  }
+  Object.assign(ctx, {
+    createMediaStreamSource: () => input,
+    createAnalyser: () => analyser,
+    close: vi.fn(async () => {})
+  })
+  const track = { stop: vi.fn(), onended: null as (() => void) | null }
+  const stream = { getTracks: () => [track], getAudioTracks: () => [track] }
+  const request = vi.fn().mockResolvedValue(stream)
+  vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: request } })
+  return { request, stream, track, input, analyser }
+}
+
+it('meters only the selected input after activation and releases it when a pad starts', async () => {
+  const { engine, ctx } = await setup()
+  const { request, track, input, analyser } = microphone(ctx)
+  expect(await engine.startInput('', 'test')).toBe(false)
+  expect(request).not.toHaveBeenCalled()
+  expect(await engine.startInput('usb', 'test')).toBe(true)
+  expect(request).toHaveBeenCalledWith({ audio: { deviceId: { exact: 'usb' } } })
+  expect(input.connect).toHaveBeenCalledExactlyOnceWith(analyser)
+  expect(engine.inputLevel()).toBe(0.75)
+  analyser.getFloatTimeDomainData.mockImplementationOnce((samples: Float32Array) =>
+    samples.set([1.2])
+  )
+  expect(engine.inputLevel()).toBe(1)
+  engine.press(pad, 'key')
+  expect(track.stop).toHaveBeenCalledOnce()
+  expect(engine.inputLevel()).toBe(0)
+  expect(await engine.startInput('usb', 'test')).toBe(false)
+  expect(engine.snapshot().error).toBe('inputBusy')
+  expect(request).toHaveBeenCalledOnce()
+})
+
+it('routes only explicit monitoring through master and leaves playback running on track loss', async () => {
+  const { engine, ctx, gains } = await setup()
+  const { request, track, input } = microphone(ctx)
+  await engine.prepare('song', 'song')
+  await engine.playSong('song')
+  expect(await engine.startInput('default', 'monitor')).toBe(true)
+  expect(request).toHaveBeenCalledWith({ audio: true })
+  expect(input.connect.mock.calls[1][0].gain).toBe(gains[0])
+  engine.press(pad, 'key')
+  expect(engine.snapshot()).toMatchObject({ inputMode: 'monitor', active: [pad], song: 'song' })
+  track.onended?.()
+  expect(input.disconnect).toHaveBeenCalledOnce()
+  expect(track.stop).toHaveBeenCalledOnce()
+  expect(engine.snapshot()).toMatchObject({
+    inputId: undefined,
+    error: 'inputLost',
+    enabled: true,
+    active: [pad],
+    song: 'song'
+  })
+})
+
+it.each(['stopInput', 'panic', 'shutdown', 'dispose', 'inputLost', 'fade'] as const)(
+  'stops a late microphone grant after %s without creating a monitor',
+  async (stop) => {
+    const { engine, ctx } = await setup()
+    const { request, stream, track, input } = microphone(ctx)
+    const wait = Promise.withResolvers<typeof stream>()
+    request.mockReturnValueOnce(wait.promise)
+    const pending = engine.startInput('usb', 'monitor')
+    expect(engine.snapshot()).toMatchObject({
+      inputPending: true,
+      inputId: 'usb',
+      inputMode: undefined
+    })
+    if (stop === 'fade') engine.fade(2)
+    else engine[stop]()
+    wait.resolve(stream)
+    expect(await pending).toBe(false)
+    expect(track.stop).toHaveBeenCalledOnce()
+    expect(input.connect).not.toHaveBeenCalled()
+    expect(engine.snapshot()).toMatchObject({ inputPending: false, inputId: undefined })
+    if (stop === 'inputLost') expect(engine.snapshot().error).toBe('inputLost')
+    if (stop === 'fade') engine.panic()
+  }
+)
+
+it('requires a ready output and releases previous and failed streams on re-entry', async () => {
+  const { engine, ctx } = outputSetup()
+  const first = microphone(ctx)
+  expect(await engine.startInput('usb', 'monitor')).toBe(false)
+  expect(first.request).not.toHaveBeenCalled()
+  await engine.enable()
+  expect(await engine.startInput('usb', 'monitor')).toBe(true)
+  expect(await engine.setOutput('speaker')).toBe(false)
+  expect(await engine.testOutput()).toBe(false)
+  expect(ctx.setSinkId).not.toHaveBeenCalled()
+  const next = microphone(ctx)
+  next.input.connect.mockImplementationOnce(() => {
+    throw new Error('graph')
+  })
+  expect(await engine.startInput('new', 'test')).toBe(false)
+  expect(first.track.stop).toHaveBeenCalledOnce()
+  expect(next.track.stop).toHaveBeenCalledOnce()
+  expect(engine.snapshot()).toMatchObject({ inputId: undefined, error: 'inputFailed' })
+  next.request.mockRejectedValueOnce(new Error('denied'))
+  expect(await engine.startInput('new', 'monitor')).toBe(false)
+  expect(engine.snapshot()).toMatchObject({ inputPending: false, error: 'inputFailed' })
+})
+
+it('rejects a mismatched device and never revives a replaced request', async () => {
+  const { engine, ctx } = await setup()
+  const old = microphone(ctx)
+  Object.assign(old.track, { getSettings: () => ({ deviceId: 'other' }) })
+  expect(await engine.startInput('usb', 'monitor')).toBe(false)
+  expect(old.track.stop).toHaveBeenCalledOnce()
+  expect(old.input.connect).not.toHaveBeenCalled()
+
+  const delayed = microphone(ctx)
+  const wait = Promise.withResolvers<typeof delayed.stream>()
+  delayed.request.mockReturnValueOnce(wait.promise)
+  const opening = engine.startInput('usb', 'monitor')
+  const current = microphone(ctx)
+  expect(await engine.startInput('current', 'test')).toBe(true)
+  wait.resolve(delayed.stream)
+  expect(await opening).toBe(false)
+  expect(delayed.track.stop).toHaveBeenCalledOnce()
+  expect(engine.snapshot()).toMatchObject({ inputId: 'current', inputMode: 'test' })
+  engine.panic()
+  expect(current.track.stop).toHaveBeenCalledOnce()
+})
+
+it('does not activate a removed sink when switching outlasts the only removal event', async () => {
+  const { engine, ctx, master } = outputSetup()
+  const switching = Promise.withResolvers<void>()
+  ctx.setSinkId.mockImplementationOnce(async (id) => {
+    await switching.promise
+    ctx.sinkId = id
+  })
+  const result = engine.setOutput('usb')
+  vi.stubGlobal('navigator', { mediaDevices: { enumerateDevices: async () => [] } })
+  switching.resolve()
+  expect(await result).toBe(false)
+  expect(master.connect).not.toHaveBeenCalled()
+  expect(ctx.close).toHaveBeenCalledOnce()
+  expect(engine.snapshot()).toMatchObject({ enabled: false, error: 'outputLost' })
+})
+
+it('stops if the previous output disappeared during a rejected switch', async () => {
+  const { engine, ctx } = outputSetup()
+  await engine.enable('usb')
+  const switching = Promise.withResolvers<void>()
+  ctx.setSinkId.mockReturnValueOnce(switching.promise)
+  const result = engine.setOutput('other')
+  vi.stubGlobal('navigator', { mediaDevices: { enumerateDevices: async () => [] } })
+  switching.reject(new Error('unavailable'))
+  expect(await result).toBe(false)
+  expect(ctx.close).toHaveBeenCalledOnce()
+  expect(engine.snapshot()).toMatchObject({ enabled: false, error: 'outputLost' })
+})

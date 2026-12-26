@@ -4,6 +4,7 @@ import { CameraSessionProvider } from '@renderer/contexts/CameraSessionContext'
 import { Outlet, useLocation } from 'react-router-dom'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import AppInitializationScreen from '@renderer/components/Control/AppInitializationScreen'
+import PreferencesHost from './UserMenu/PreferencesHost'
 import Sidebar from '@renderer/components/Control/Sidebar'
 import Header from '@renderer/components/Control/Header/Header'
 import PresentationWorkspaceHeader from '@renderer/components/Control/Header/PresentationWorkspaceHeader'
@@ -152,6 +153,7 @@ export default function Layout(): React.JSX.Element {
                       )}
                       {!fullWorkspace && <FloatingTimer />}
                     </div>
+                    <PreferencesHost music={music || musicOverlay} />
                     <ConfirmDialog />
 
                     <PresentationNavigationGuard />

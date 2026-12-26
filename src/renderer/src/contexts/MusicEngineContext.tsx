@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState } from 'react'
+import { refreshAudioDevices, useAudioDevices, useAudioPreferences } from '../stores/audio-devices'
 import { MidiInput } from '../lib/music/midi-input'
 import { MusicEngine } from '../lib/music/engine'
 import { useMusicRuntime, useMusicStore } from '../stores/music'
@@ -23,6 +24,29 @@ export function MusicEngineProvider({
   useEffect(() => {
     const engine = new MusicEngine((snapshot) => useMusicRuntime.setState(snapshot, true))
     const midi = new MidiInput(engine)
+    const media = navigator.mediaDevices
+    const unwatch = useAudioDevices.subscribe(({ list, failed }) => {
+      const { output } = useAudioPreferences.getState()
+      const live = engine.snapshot()
+      if (
+        output &&
+        live.enabled &&
+        !live.switchingOutput &&
+        !failed &&
+        !list.some((d) => d.kind === 'audiooutput' && d.deviceId === output)
+      )
+        engine.outputLost()
+      else if (
+        live.inputId &&
+        live.inputId !== 'default' &&
+        !failed &&
+        !list.some((d) => d.kind === 'audioinput' && d.deviceId === live.inputId)
+      )
+        engine.inputLost()
+    })
+    if (useAudioPreferences.getState().output || useAudioPreferences.getState().input)
+      void refreshAudioDevices()
+    media?.addEventListener?.('devicechange', refreshAudioDevices)
     const sync = (): void => {
       const { config } = useMusicStore.getState()
       engine.master(config.master)
@@ -43,12 +67,19 @@ export function MusicEngineProvider({
       if (s.items !== old.items || s.folders !== old.folders) refresh()
     })
     const blur = (): void => engine.releaseAll('ui:')
+    const onVisibility = (): void => {
+      if (document.hidden) engine.stopInput()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
     const hide = (): void => {
       midi.dispose()
       engine.shutdown()
     }
     const panic = (e: KeyboardEvent): void => {
-      if (matchesConfig(e, SHORTCUTS.MUSIC.PANIC) && engine.snapshot().enabled) {
+      if (
+        matchesConfig(e, SHORTCUTS.MUSIC.PANIC) &&
+        (engine.snapshot().enabled || engine.snapshot().switchingOutput)
+      ) {
         e.preventDefault()
         engine.panic()
       }
@@ -67,6 +98,9 @@ export function MusicEngineProvider({
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setService({ engine, midi })
     return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      unwatch()
+      media?.removeEventListener?.('devicechange', refreshAudioDevices)
       unmix()
       files()
       clearTimeout(timerId)

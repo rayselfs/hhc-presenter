@@ -41,6 +41,9 @@ import { localAudio, type AssetStamp } from '../lib/music/assets'
 import { classifyFile } from '../lib/media-capabilities'
 import type { FileItemRecord } from '@shared/types/folder'
 import TransportControls from '../components/Control/Music/TransportControls'
+import InputMonitor from '../components/Control/Music/InputMonitor'
+import AudioButton from '../components/Control/Music/AudioButton'
+import { useAudioPreferences } from '../stores/audio-devices'
 import MidiPanel from '../components/Control/Music/MidiPanel'
 import SessionGrid from '../components/Control/Music/SessionGrid'
 import { colors } from '../components/Control/Music/colors'
@@ -406,6 +409,8 @@ export default function MusicPage(): React.JSX.Element | null {
         </strong>
         {modeButtons}
         <TransportControls />
+        <AudioButton />
+        <InputMonitor />
         <MidiPanel pad={pad} editing={editing} />
         <span className="mp-spacer" />
         <div className="mp-time">
@@ -687,7 +692,7 @@ export default function MusicPage(): React.JSX.Element | null {
               <button
                 data-testid="music-enable"
                 className="mp-primary"
-                onClick={() => void engine.enable()}
+                onClick={() => void engine.enable(useAudioPreferences.getState().output)}
               >
                 <Power size={14} />
                 {tr('enable')}

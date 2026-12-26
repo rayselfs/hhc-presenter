@@ -4,6 +4,7 @@ import { describe, it, expect } from 'vitest'
 import '@renderer/i18n'
 import i18n from '@renderer/i18n'
 import Sidebar from '../Sidebar'
+import PreferencesHost from '../UserMenu/PreferencesHost'
 import { ThemeProvider } from '@renderer/contexts/ThemeContext'
 import { ConfirmDialogProvider } from '@renderer/contexts/ConfirmDialogContext'
 import { PresentationCloseDecisionProvider } from '@renderer/contexts/PresentationCloseDecisionContext'
@@ -43,6 +44,7 @@ function renderWithRouter(initialEntries: string[] = ['/']): ReturnType<typeof r
           <PresentationSessionRegistryProvider>
             <PresentationCloseDecisionProvider>
               <RouterProvider router={router} />
+              <PreferencesHost music={false} />
             </PresentationCloseDecisionProvider>
           </PresentationSessionRegistryProvider>
         </ConfirmDialogProvider>
