@@ -520,7 +520,11 @@ test('previews paper without taking over, keeps an authorized page on 503 and ex
   await expect(easy).toHaveCSS('font-size', '18px')
   await expect(easy).toHaveCSS('line-height', '32.4px')
   await expect(easy.locator('[data-reading-kind="title"]')).toHaveCSS('font-size', '28.008px')
-  await expect(easy.locator('[data-slot-id="slot-0-0"]')).toHaveCSS('width', '664px')
+  const topic = easy.locator('[data-slot-id="slot-0-0"]')
+  await expect(topic).toHaveAttribute('data-reading-kind', 'framed')
+  await expect(topic).toHaveCSS('border-top-width', '1px')
+  await expect(topic).toHaveCSS('font-size', '21.006px')
+  expect(await topic.evaluate((el) => el.clientWidth)).toBeLessThan(664)
   await expect
     .poll(() =>
       easy.evaluate(async (el) => {
@@ -568,7 +572,35 @@ test('previews paper without taking over, keeps an authorized page on 503 and ex
   await page.getByRole('button', { name: 'Fit width' }).click()
   await expect(projection.locator('[data-bulletin-layout="width"]')).toBeVisible()
   await page.getByRole('button', { name: 'Reading', exact: true }).click()
-  await expect(projection.locator('[data-bulletin-layout="reading"]')).toBeVisible()
+  const audience = projection.locator('[data-bulletin-layout="reading"]')
+  await expect(audience).toBeVisible()
+  await expect(easy.locator('[data-slot-id="slot-1-0"]')).toHaveCSS('width', '664px')
+  for (const width of [1280, 1920, 3840]) {
+    await projection.setViewportSize({ width, height: (width * 9) / 16 })
+    await expect
+      .poll(() =>
+        audience.evaluate((el) => {
+          const parent = el.parentElement!
+          return [
+            el.clientWidth,
+            el.getBoundingClientRect().width > el.clientWidth,
+            parent.scrollWidth === parent.clientWidth
+          ]
+        })
+      )
+      .toEqual([664, true, true])
+  }
+  await easy.evaluate((el) => {
+    el.parentElement!.scrollTop = el.parentElement!.scrollHeight
+  })
+  await expect
+    .poll(() =>
+      audience.evaluate((el) => {
+        const parent = el.parentElement!
+        return Math.abs(parent.scrollHeight - parent.clientHeight - parent.scrollTop)
+      })
+    )
+    .toBeLessThan(2)
   const access = 'https://www.alive.org.tw/api/operations/me/access'
   await context.route(access, (r) => r.fulfill({ status: 503, json: {} }))
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))

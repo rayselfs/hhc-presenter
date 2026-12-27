@@ -16,6 +16,24 @@
   line-gap-override: 0%;
   font-display: swap;
 }
+/* Match the website's easy edition. Keep print geometry and operator chrome independent. */
+@font-face {
+  font-family: 'Presenter Weekly Serif SC';
+  src: url('./fonts/body-sc-400.woff2') format('woff2');
+  ascent-override: 88%;
+  descent-override: 12%;
+  line-gap-override: 0%;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Presenter Weekly Serif SC';
+  src: url('./fonts/body-sc-700.woff2') format('woff2');
+  font-weight: 700;
+  ascent-override: 88%;
+  descent-override: 12%;
+  line-gap-override: 0%;
+  font-display: swap;
+}
 @font-face {
   font-family: 'Presenter Weekly Scripture';
   src: url('./fonts/scripture.woff2') format('woff2');
@@ -41,13 +59,16 @@
   padding: 36px calc(clamp(12px, 4cqw, 32px) + 20px);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+  font-synthesis: none;
   line-height: 1.8;
   font-family: var(--reader-serif);
   text-rendering: geometricPrecision;
   letter-spacing: normal;
 }
 .bulletin-reading:lang(zh-Hans) {
-  --reader-serif: 'Presenter Weekly Serif', 'Noto Serif CJK SC', 'Songti SC', 'SimSun', serif;
+  --reader-serif:
+    'Presenter Weekly Serif SC', 'Presenter Weekly Serif', 'Noto Serif CJK SC', 'Songti SC',
+    'SimSun', serif;
 }
 @media (width < 1024px) {
   .bulletin-reading {
@@ -63,7 +84,21 @@
   max-inline-size: 42.667em;
   padding: 1em min(2.889em, 5cqw);
 }
-.bulletin-reading [data-font-role='scripture'] {
+/* Scale the composed reading column uniformly so larger screens retain its line breaks. */
+@supports (transform: scale(calc(1px / 1px))) {
+  @container (width >= 738px) {
+    .bulletin-reading[data-audience] {
+      --audience-size: 18px;
+      width: 664px;
+      max-inline-size: none;
+      padding: 1em 0;
+      transform-origin: center top;
+      transform: scale(min(calc(90cqw / 664px), calc(56 / 18)));
+    }
+  }
+}
+.bulletin-reading [data-font-role='scripture'],
+.bulletin-reading [data-reading-kind='contact'] [data-bulletin-sentence] {
   font: inherit;
   font-family: 'Presenter Weekly Scripture', 'Kaiti TC', 'KaiTi', 'DFKai-SB', serif;
   font-size: calc(1em + 1px);
@@ -77,7 +112,7 @@
 .bulletin-reading [data-reading-kind='heading'] {
   font-size: 1.333em;
   line-height: 1.5;
-  margin-block: 1.125em 0.5em;
+  margin-block: calc(1.5em / 1.333) 0.5em;
   font-weight: 700;
 }
 .bulletin-reading [data-reading-kind='masthead'] {
@@ -120,38 +155,99 @@
   margin-block-start: var(--divider-gap, 1.5em);
 }
 .bulletin-reading [data-reading-kind='heading'][data-divider] {
-  --divider-gap: 1.125em;
+  --divider-gap: calc(1.5em / 1.333);
 }
+
 .bulletin-reading [data-reading-kind='contact'] {
   border-block-start: 1px solid;
   font-size: 0.9em;
+  margin-block-start: calc(1.5em / 0.9);
 }
 .bulletin-reading [data-reading-kind='topic'] {
   margin-block: 1.5em 0.8em;
 }
-.bulletin-reading [data-reading-kind='topic'] h2 {
-  display: inline;
+.bulletin-reading [data-reading-kind='topic'] h2,
+.bulletin-reading [data-reading-kind='song'] h2 {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.35em;
   font-weight: 400;
 }
-.bulletin-reading .bulletin-topic-title {
-  display: inline-block;
+.bulletin-reading .bulletin-topic-title,
+.bulletin-reading [data-reading-kind='framed'] {
   max-width: 100%;
   font-size: 1.167em;
   border: 1px solid;
   padding: 0.1em 0.25em;
   line-height: 1.5;
-  margin-inline-end: 0.35em;
+}
+.bulletin-reading [data-reading-kind='framed'] {
+  width: fit-content;
+  margin-block: 1.2em 0;
 }
 .bulletin-reading [data-reading-kind='song'] {
+  margin-block: 1.5em 0.8em;
+}
+.bulletin-reading .bulletin-song-title {
   font-size: 1.167em;
   line-height: 1.5;
   text-decoration: underline;
   text-underline-offset: 0.25em;
-  margin-block-end: 0.686em;
 }
 .bulletin-reading [data-reading-kind='lyrics'] {
   margin-block: 0;
 }
 .bulletin-reading [data-verse-gap] {
   padding-block-start: 1em;
+}
+.bulletin-reading [data-reading-kind='masthead'] [data-bulletin-sentence] {
+  font-weight: 400;
+}
+.bulletin-reading
+  :is(
+    [data-reading-kind='subtitle'],
+    [data-reading-kind='issueNumber'],
+    [data-reading-kind='date'],
+    [data-reading-kind^='vision']
+  ) {
+  font-weight: 700;
+}
+.bulletin-reading [data-fixed='welcomeLabel'] {
+  padding-block-start: calc(3em / 1.333);
+}
+.bulletin-reading
+  :is(
+    [data-fixed='hymnLabel'],
+    [data-fixed='summaryLabel'],
+    [data-fixed='announcementsLabel'],
+    [data-fixed='prayersLabel']
+  ) {
+  font-weight: 400;
+  margin-block-end: 0;
+}
+/* Chapter transition: section margins, two reader insets and a double rule. */
+.bulletin-reading [data-fixed='hymnLabel']:not(:first-child) {
+  border-block-start: 3px double currentColor;
+  margin-block-start: calc(1.5em / 1.333 + 36px);
+  padding-block-start: calc(1.5em / 1.333 + 36px);
+}
+.bulletin-reading [data-font-role='scripture'][data-emphasis] {
+  font-synthesis: weight;
+}
+
+.bulletin-reading :is([data-reading-kind='title'], [data-reading-kind='masthead']) h2 {
+  font-family: serif;
+}
+.bulletin-reading
+  :is([data-reading-kind='title'], [data-reading-kind='masthead'])
+  [data-bulletin-sentence] {
+  font-family: var(--reader-serif);
+}
+.bulletin-reading [data-verse-gap='line'] {
+  padding-block-start: 1.8em;
+}
+
+.bulletin-reading [data-reading-kind='song'] h2 > span:not(.bulletin-song-title) {
+  white-space: normal;
 }

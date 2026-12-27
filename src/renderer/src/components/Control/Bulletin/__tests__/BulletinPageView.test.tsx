@@ -239,3 +239,67 @@ it('uses paragraph indents and stanza spacing independently of the printed line 
   })
   expect(container.querySelector('[data-slot-id="c"]')).toHaveAttribute('data-verse-gap')
 })
+
+it('keeps frames, plain announcements and song sections separate from the original paper styles', () => {
+  const paragraph = { ...page.blocks[0], kind: 'paragraph' as const }
+  const strong = { sentenceId: 'strong', start: 0, text: 'ABC', role: 'emphasis' as const }
+  const song = { kind: 'lyrics' as const, box: { x: 0, y: 0.3, width: 0.1, height: 0.02 } }
+  const edition: BulletinPage = {
+    ...page,
+    blocks: [
+      { ...paragraph, readingRole: 'framed' },
+      { ...paragraph, id: 'plain', readingRole: 'plain', fragments: [strong] },
+      { ...song, id: 'number', fragments: [{ sentenceId: 'no', start: 0, text: '1' }] },
+      {
+        ...song,
+        id: 'name',
+        kind: 'heading',
+        fragments: [{ sentenceId: 'title', start: 0, text: 'Test' }]
+      },
+      { ...song, id: 'label', fragments: [{ sentenceId: 'source', start: 0, text: 'Ref' }] },
+      {
+        ...song,
+        id: 'line',
+        box: { ...song.box, y: 0.35 },
+        sourceBlockId: 'a',
+        fragments: [{ sentenceId: 'line', start: 0, text: 'A' }]
+      },
+      {
+        ...song,
+        id: 'gap',
+        sourceBlockId: 'a',
+        box: { ...song.box, y: 0.5 },
+        fragments: [{ sentenceId: 'line', start: 1, text: 'B' }]
+      },
+      {
+        ...song,
+        id: 'next',
+        sourceBlockId: 'b',
+        readingRole: 'stanza',
+        box: { ...song.box, y: 0.52 },
+        fragments: [{ sentenceId: 'second', start: 0, text: 'C' }]
+      }
+    ]
+  }
+  const { container } = render(
+    <BulletinPageView
+      page={edition}
+      layout="reading"
+      fontScale={1}
+      highlights={[{ sentenceId: 'strong', start: 1, end: 2 }]}
+    />
+  )
+  expect(container.querySelector('[data-reading-kind="framed"] h3')).toHaveTextContent('甲😀乙')
+  expect(container.querySelector('[data-bulletin-sentence="strong"]')).toHaveAttribute(
+    'data-font-role',
+    'body'
+  )
+  expect(container.querySelector('mark')).toHaveTextContent('B')
+  expect(edition.blocks[1].fragments[0].role).toBe('emphasis')
+  expect(container.querySelector('.bulletin-song-title')).toHaveTextContent('Test')
+  expect(container.querySelector('[data-slot-id="gap"]')).toHaveAttribute('data-verse-gap', 'line')
+  expect(container.querySelector('[data-slot-id="next"]')).toHaveAttribute(
+    'data-verse-gap',
+    'stanza'
+  )
+})

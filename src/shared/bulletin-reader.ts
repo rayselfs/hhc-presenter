@@ -28,6 +28,7 @@ export interface BulletinFragment {
 
 export interface BulletinBlock {
   sourceBlockId?: string
+  readingRole?: 'framed' | 'plain' | 'stanza'
   box?: BulletinBox
   typography?: BulletinTypography
   /** The original paragraph style, before paper slot and continuation overrides. */

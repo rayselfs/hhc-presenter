@@ -30,11 +30,15 @@ function contact(simplified: boolean): string {
   ].join('\n')
 }
 
-export function readingBlocks(page: BulletinPage): BulletinBlock[] {
+export interface ReadingBlock extends BulletinBlock {
+  songParts?: BulletinBlock[]
+}
+
+export function readingBlocks(page: BulletinPage): ReadingBlock[] {
   const cover = page.blocks.some((block) => fixed(block) === 'masthead')
   const back =
     page.label === '封底' && page.blocks.some((block) => fixed(block) === 'announcementsLabel')
-  const result: BulletinBlock[] = []
+  const result: ReadingBlock[] = []
   const hasByline = page.blocks.some((b) => fixed(b) === 'speakerSeparator')
   if (cover) {
     for (const key of coverOrder) {
@@ -51,11 +55,20 @@ export function readingBlocks(page: BulletinPage): BulletinBlock[] {
   }
   if (back && !page.blocks.some((block) => fixed(block) === 'summaryLabel'))
     result.push(label('canonical-summaryLabel', '信息摘要', 'heading'))
-  for (const block of page.blocks) {
+  for (let block of page.blocks) {
     const key = fixed(block)
     if (block.decoration || key === 'titleLabel' || (cover && coverOrder.includes(key))) continue
     if (!cover && (key === 'title' || key === 'subtitle') && hasByline) continue
     const previous = result.at(-1)
+    if (block.readingRole === 'plain') {
+      block = {
+        ...block,
+        kind: 'paragraph',
+        fragments: block.fragments.map((f) =>
+          f.role === 'symbol' ? f : { ...f, role: 'body', readingScripture: false }
+        )
+      }
+    }
     // A paper line can split a paragraph and even a highlighted sentence.
     const continuation =
       block.sourceBlockId &&
@@ -74,6 +87,7 @@ export function readingBlocks(page: BulletinPage): BulletinBlock[] {
       result[result.length - 1] = {
         ...previous,
         kind: songTitle ? 'heading' : previous.kind,
+        ...(songTitle ? { songParts: [...(previous.songParts ?? [previous]), block] } : {}),
         fragments: [...previous.fragments, ...block.fragments]
       }
     } else result.push(block)
@@ -90,7 +104,9 @@ export function readingBlocks(page: BulletinPage): BulletinBlock[] {
 }
 
 // Classify the merged block, not the paper line, to preserve the original selection anchors.
-export function readingKind(block: BulletinBlock, next?: BulletinBlock): string {
+export function readingKind(block: ReadingBlock, next?: BulletinBlock): string {
+  if (block.readingRole === 'framed') return 'framed'
+  if (block.songParts) return 'song'
   const key = fixed(block)
   if (coverOrder.includes(key) || key === 'contact') return key
   if (block.kind === 'heading' && !key) {
@@ -100,22 +116,31 @@ export function readingKind(block: BulletinBlock, next?: BulletinBlock): string 
 }
 
 export function readingStyle(block: BulletinBlock): React.CSSProperties | undefined {
-  if (block.kind !== 'paragraph' || fixed(block)) return
+  const lyrics = block.kind === 'lyrics'
+  if ((!lyrics && block.kind !== 'paragraph') || fixed(block) || block.readingRole === 'framed')
+    return
   const style = block.readingTypography ?? block.typography
-  if (!style) return { textAlign: 'justify' }
+  if (!style) return lyrics ? undefined : { textAlign: 'justify' }
   // Hanging indents must never escape the start of the reading column.
   const indent = Math.min(2, style.indent)
+  const firstLine = lyrics && block.fragments[0]?.start !== 0 ? 0 : style.firstLineIndent
   return {
     textAlign: style.align,
     paddingInlineStart: indent + 'em',
-    textIndent: Math.max(-indent, Math.min(2, style.firstLineIndent)) + 'em',
-    marginBlockStart: Math.max(0, Math.min(2, style.spaceBefore)) + 'em',
-    marginBlockEnd: Math.max(0.6, Math.min(2, style.spaceAfter)) + 'em'
+    textIndent: Math.max(-indent, Math.min(2, firstLine)) + 'em',
+    marginBlockStart: lyrics ? undefined : Math.max(0, Math.min(2, style.spaceBefore)) + 'em',
+    marginBlockEnd: lyrics ? undefined : Math.max(0.6, Math.min(2, style.spaceAfter)) + 'em'
   }
 }
 
-export function hasStanzaGap(previous: BulletinBlock | undefined, block: BulletinBlock): boolean {
-  if (previous?.kind !== 'lyrics' || block.kind !== 'lyrics' || !previous.box || !block.box)
-    return false
-  return block.box.y - previous.box.y > 2 * Math.max(block.box.height, previous.box.height)
+export function verseGap(
+  previous: BulletinBlock | undefined,
+  block: BulletinBlock
+): 'line' | 'stanza' | undefined {
+  if (previous?.kind !== 'lyrics' || block.kind !== 'lyrics') return
+  if (block.readingRole === 'stanza') return 'stanza'
+  if (!previous.box || !block.box) return
+  const distance = block.box.y - previous.box.y
+  if (distance <= 2 * Math.max(block.box.height, previous.box.height)) return
+  return block.sourceBlockId && block.sourceBlockId === previous.sourceBlockId ? 'line' : 'stanza'
 }

@@ -7,7 +7,13 @@ import type {
   BulletinPosition
 } from '@shared/bulletin-reader'
 import './reading.css'
-import { readingBlocks, readingKind, readingStyle, hasStanzaGap } from './reading-blocks'
+import {
+  type ReadingBlock,
+  readingBlocks,
+  readingKind,
+  readingStyle,
+  verseGap
+} from './reading-blocks'
 import { followPosition, highlightRuns, readPosition, selectedHighlights } from './bulletin-text'
 
 interface Props {
@@ -62,7 +68,10 @@ export default function BulletinPageView({
   onHighlight
 }: Props): React.JSX.Element {
   const paper = layout === 'reading' ? undefined : page.paper
-  const blocks = useMemo(() => (paper ? page.blocks : readingBlocks(page)), [page, paper])
+  const blocks = useMemo<ReadingBlock[]>(
+    () => (paper ? page.blocks : readingBlocks(page)),
+    [page, paper]
+  )
   const scroller = useRef<HTMLDivElement>(null)
   const anchor = useRef<BulletinPosition | null>(null)
   const frame = useRef<number | null>(null)
@@ -159,7 +168,7 @@ export default function BulletinPageView({
               }
             : {
                 fontSize: audience
-                  ? `calc(clamp(18px, 2.45cqw, 56px) * ${fontScale})`
+                  ? `calc(var(--audience-size, clamp(18px, 2.45cqw, 56px)) * ${fontScale})`
                   : 18 * fontScale
               }
         }
@@ -177,7 +186,7 @@ export default function BulletinPageView({
             ].includes(fixedId) ||
               kind === 'visionMission' ||
               (kind === 'song' && blocks[index - 1]?.kind === 'lyrics'))
-          const Tag = block.kind === 'heading' ? 'h2' : 'p'
+          const Tag = kind === 'framed' ? 'h3' : block.kind === 'heading' ? 'h2' : 'p'
           const byline =
             kind === 'topic'
               ? block.fragments.findIndex((f) => f.sentenceId === 'canonical-speakerSeparator')
@@ -188,6 +197,7 @@ export default function BulletinPageView({
                 key={JSON.stringify([fragment.sentenceId, fragment.start])}
                 data-bulletin-sentence={fragment.sentenceId}
                 data-start={fragment.start}
+                data-emphasis={(!paper && fragment.role === 'emphasis') || undefined}
                 data-font-role={!paper && fragment.readingScripture ? 'scripture' : fragment.role}
                 style={{
                   fontWeight: fragment.role === 'emphasis' ? 700 : undefined,
@@ -217,8 +227,11 @@ export default function BulletinPageView({
               key={block.id}
               data-slot-id={block.id}
               data-reading-kind={kind}
+              data-fixed={
+                !paper && fixedId?.startsWith('canonical-') ? fixedId.slice(10) : undefined
+              }
               data-divider={divider || undefined}
-              data-verse-gap={(!paper && hasStanzaGap(blocks[index - 1], block)) || undefined}
+              data-verse-gap={paper ? undefined : verseGap(blocks[index - 1], block)}
               style={paper ? paperStyle(block, paper.width) : readingStyle(block)}
             >
               {block.image && block.image.src.startsWith('data:image/png;base64,') && (
@@ -242,8 +255,22 @@ export default function BulletinPageView({
                         byline < 0 ? block.fragments : block.fragments.slice(0, byline)
                       )}
                     </span>
-                    {byline >= 0 && renderFragments(block.fragments.slice(byline))}
+                    {byline >= 0 && (
+                      <span>
+                        {renderFragments(block.fragments.slice(byline, byline + 1))}{' '}
+                        {renderFragments(block.fragments.slice(byline + 1))}
+                      </span>
+                    )}
                   </>
+                ) : kind === 'song' && block.songParts ? (
+                  block.songParts.map((part) => (
+                    <span
+                      key={part.id}
+                      className={part.kind === 'heading' ? 'bulletin-song-title' : undefined}
+                    >
+                      {renderFragments(part.fragments)}
+                    </span>
+                  ))
                 ) : (
                   renderFragments(block.fragments)
                 )}

@@ -79,6 +79,10 @@ export function isBulletinView(value: unknown): value is BulletinProjectionView 
         record(block) &&
         typeof block.id === 'string' &&
         (block.sourceBlockId === undefined || typeof block.sourceBlockId === 'string') &&
+        (block.readingRole === undefined ||
+          block.readingRole === 'framed' ||
+          block.readingRole === 'plain' ||
+          block.readingRole === 'stanza') &&
         (block.box === undefined || isPaperBox(block.box)) &&
         (block.typography === undefined || isPaperType(block.typography)) &&
         (block.readingTypography === undefined || isPaperType(block.readingTypography)) &&

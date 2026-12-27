@@ -189,7 +189,7 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
-Presenter Weekly Serif regular and bold, Latin and punctuation subsets of HHC Weekly Serif.
+Presenter Weekly Serif and Presenter Weekly Serif SC regular and bold, Latin and punctuation subsets of HHC Weekly Serif and HHC Weekly Serif SC.
 (c) 2017-2024 Adobe (http://www.adobe.com/).
 Copyright 2012 Google Inc. All Rights Reserved.
 

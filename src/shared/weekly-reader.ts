@@ -344,6 +344,8 @@ export function parseWeeklyDocument(
     { length: number; spans: BulletinFragment[]; kind: BulletinBlock['kind']; style: unknown }
   >()
   const pictures: Record<string, unknown>[] = []
+  const topics = new Set(array(content.topicBlockIds ?? []))
+  const stanzas = new Set<string>()
   function index(node: unknown, kind: BulletinBlock['kind'] | 'scripture'): void {
     if (Array.isArray(node)) {
       node.forEach((child) => index(child, kind))
@@ -351,7 +353,15 @@ export function parseWeeklyDocument(
     }
     if (node === null || typeof node !== 'object') return
     const item = object(node)
+    if (kind === 'lyrics' && Array.isArray(item.sections)) {
+      for (const section of item.sections.slice(1)) {
+        const lines = array(object(section).lines)
+        if (lines.length) stanzas.add(string(object(lines[0]).id))
+      }
+    }
     if (Array.isArray(item.sentences)) {
+      const source = item.sentences[0]?.source
+      if (source?.framedTopic === true) topics.add(item.id)
       for (const raw of item.sentences) {
         const sentence = object(raw)
         const key = string(sentence.id)
@@ -459,8 +469,16 @@ export function parseWeeklyDocument(
           return text ? [{ ...span, start: from, text }] : []
         })
       })
+      const component = componentTypes.get(slot.componentId)
+      let readingRole: BulletinBlock['readingRole']
+      if (component === 'announcements' || component === 'victoriesAndPrayers')
+        readingRole = 'plain'
+      else if (component === 'bodySection' && topics.has(slot.blockId)) readingRole = 'framed'
+      else if (typeof slot.blockId === 'string' && stanzas.delete(slot.blockId))
+        readingRole = 'stanza'
       blocks.push({
         id: string(slot.id),
+        ...(readingRole ? { readingRole } : {}),
         ...(typeof slot.blockId === 'string' ? { sourceBlockId: slot.blockId } : {}),
         kind,
         fragments,

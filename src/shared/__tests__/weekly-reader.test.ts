@@ -311,3 +311,67 @@ describe('weekly reader contract', () => {
     expect(() => parseWeeklyDocument(invalid, issue, 'subject')).toThrow()
   })
 })
+
+it('carries topic, announcement and stanza roles across the projection boundary', () => {
+  const data = fixture('v13')
+  const block = (
+    id: string
+  ): { id: string; sentences: { id: string; spans: { text: string }[] }[] } => ({
+    id,
+    sentences: [{ id, spans: [{ text: 'AB' }] }]
+  })
+  const slots = ['topic', 'source', 'notice', 'first', 'second', 'second'].map((id, index) => ({
+    id: 'line-' + index,
+    componentId: index < 2 ? 'body' : index === 2 ? 'back' : 'songs',
+    blockId: id,
+    box: { x: 0, y: index / 10 },
+    fragments: [{ sentenceId: id, start: index === 5 ? 1 : 0, end: index === 5 ? 2 : 1 }]
+  }))
+  data.document.content = {
+    schemaVersion: '1',
+    pages: [{ id: 'p' }],
+    layoutManifest: { rendererVersion: 'v13', pages: [{ pageId: 'p', slots }] },
+    topicBlockIds: ['topic'],
+    components: [
+      {
+        type: 'bodySection',
+        id: 'body',
+        blocks: [
+          block('topic'),
+          {
+            id: 'source',
+            sentences: [
+              {
+                ...block('source').sentences[0],
+                source: { framedTopic: true }
+              }
+            ]
+          }
+        ]
+      },
+      { type: 'announcements', id: 'back', blocks: [block('notice')] },
+      {
+        type: 'hymnLyrics',
+        id: 'songs',
+        sections: [{ lines: [block('first')] }, { lines: [block('second')] }]
+      }
+    ]
+  }
+  const page = parseWeeklyDocument(data, issue, 'subject').pages[0]
+  expect(page.blocks.map((b) => b.readingRole)).toEqual([
+    'framed',
+    'framed',
+    'plain',
+    undefined,
+    'stanza',
+    undefined
+  ])
+  const view = { page, traceCode: 'test', fontScale: 1, position: null, highlights: [] }
+  expect(isBulletinView(view)).toBe(true)
+  expect(
+    isBulletinView({
+      ...view,
+      page: { ...page, blocks: [{ ...page.blocks[0], readingRole: 'unknown' }] }
+    })
+  ).toBe(false)
+})
