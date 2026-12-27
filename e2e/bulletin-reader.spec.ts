@@ -49,7 +49,7 @@ function documentFixture(paper = false): Record<string, unknown> {
       ...issue,
       contentLocale: issue.locale,
       canonicalMetadata: {
-        title: issue.title,
+        title: paper ? 'Heading one\nHeading two' : issue.title,
         issueNumber: issue.issueNumber,
         subtitle: '',
         date: issue.issueDate
@@ -64,11 +64,37 @@ function documentFixture(paper = false): Record<string, unknown> {
           rendererVersion: 'v13',
           pages: pages.map((paragraphs, p) => ({
             pageId: 'paper-' + p,
+            fixedSlots: paper
+              ? [
+                  {
+                    id: 'heading',
+                    element: 'title',
+                    box: { x: 0.05, y: 0, width: 0.9, height: 0.06 },
+                    style: { fontSize: 12, lineHeight: 17 }
+                  },
+                  {
+                    id: 'date',
+                    element: 'date',
+                    box: { x: 0.05, y: 0.06, width: 0.9, height: 0.025 },
+                    style: { fontSize: 9, lineHeight: 11 }
+                  },
+                  {
+                    id: 'line',
+                    element: 'topRule',
+                    box: { x: 0.05, y: 0.085, width: 0.9, height: 0.002 }
+                  }
+                ]
+              : [],
             slots: paragraphs.map((text, i) => ({
               id: 'slot-' + p + '-' + i,
               blockId: 'block-' + p + '-' + i,
               componentId: 'body',
-              box: { x: 0.05, y: i / paragraphs.length, width: 0.9, height: 0.015 },
+              box: {
+                x: 0.05,
+                y: paper ? 0.1 + (0.9 * i) / paragraphs.length : i / paragraphs.length,
+                width: 0.9,
+                height: 0.015
+              },
               fragments: [
                 { sentenceId: 'p' + p + '-s' + i, start: 0, end: Array.from(text).length }
               ]
@@ -500,13 +526,23 @@ test('previews paper without taking over, keeps an authorized page on 503 and ex
   for (const article of [paper, projected]) {
     const geometry = await article.evaluate((element) => {
       const page = element.getBoundingClientRect()
-      const child = element.querySelector('[data-slot-id]')!.getBoundingClientRect()
+      const child = element.querySelector('[data-slot-id="slot-1-0"]')!.getBoundingClientRect()
+      const title = element.querySelector('[data-slot-id="heading"] h2')!
+      const date = element.querySelector('[data-slot-id="date"]')!.getBoundingClientRect()
+      const rule = element.querySelector('[data-slot-id="line"]')!.getBoundingClientRect()
       return {
+        headingHeight: (title.getBoundingClientRect().height * 600) / page.height,
+        separate:
+          title.getBoundingClientRect().bottom <= date.top &&
+          date.bottom <= rule.top &&
+          rule.bottom <= child.top,
         aspect: page.width / page.height,
         x: (child.left - page.left) / page.width,
         w: child.width / page.width
       }
     })
+    expect(geometry.headingHeight).toBeCloseTo(34, 0)
+    expect(geometry.separate).toBe(true)
     expect(geometry.aspect).toBeCloseTo(0.7)
     expect(geometry.x).toBeCloseTo(0.05)
     expect(geometry.w).toBeCloseTo(0.9)

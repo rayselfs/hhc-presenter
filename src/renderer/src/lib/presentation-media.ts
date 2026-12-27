@@ -67,12 +67,16 @@ export function canAccessPresentation(
       !folder.deletedAt &&
       folder.sharedRecipientId === userId
     ) {
-      if (folder.syncLink)
-        return (
-          folder.syncLink.providerType === 'hhc-share' &&
-          folder.syncLink.status === 'active' &&
-          (!folder.syncLink.sourceControl || folder.syncLink.sourceControl.state === 'active')
-        )
+      const link = folder.syncLink
+      if (
+        link &&
+        (link.providerType !== 'hhc-share' ||
+          link.providerConnectionId !== 'hhc-share:' + userId ||
+          (link.status !== undefined && link.status !== 'active') ||
+          (link.sourceControl && link.sourceControl.state !== 'active'))
+      )
+        return false
+      if (folder.parentId === 'hhc-share-root:' + userId) return link?.status === 'active'
       visited.add(folder.id)
       folder = folder.parentId ? catalog.folders[folder.parentId] : undefined
     }

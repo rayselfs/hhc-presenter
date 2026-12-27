@@ -171,7 +171,7 @@ export default function BulletinPageView({
                 />
               )}
               <Tag
-                className={`${paper ? '[white-space:inherit]' : 'whitespace-pre-wrap'} ${block.kind === 'heading' ? 'font-bold leading-snug' : ''}`}
+                className={`${paper ? '[white-space:inherit]' : 'whitespace-pre-wrap'} ${block.kind === 'heading' ? (paper ? 'font-bold' : 'font-bold leading-snug') : ''}`}
               >
                 {block.fragments.map((fragment) => (
                   <span

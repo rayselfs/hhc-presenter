@@ -406,6 +406,22 @@ test('VLC production matrix', async ({ browserName: _browserName }, testInfo) =>
       expect(confirmedVolume).toBeCloseTo(0.4, 1)
     })
 
+    await test.step('seek from the end and resume at the chosen position', async () => {
+      await seekCurrentVideo(control, 10)
+      await expect.poll(async () => (await latestState(control))?.isEnded).toBe(true)
+      await seekCurrentVideo(control, -5)
+      await expect
+        .poll(async () => {
+          const state = await latestState(control)
+          return state?.phase === 'paused' && state.currentTime > 2 && state.currentTime < 4
+        })
+        .toBe(true)
+      await startCurrentVideo(control)
+      const resumed = await expectPlayingState(control, healthyMkvItemId)
+      expect(resumed.currentTime).toBeGreaterThan(2)
+      expect(resumed.currentTime).toBeLessThan(6)
+    })
+
     const cache = join(userDataPath, 'video-remux-cache')
     await expect
       .poll(

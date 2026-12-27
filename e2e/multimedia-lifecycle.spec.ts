@@ -132,18 +132,120 @@ test('LINE cached images to custom local folder', async ({ page }) => {
     })
   await expect.poll(read).toMatchObject({ decoded: [120, 120, 120], thumbs: 3, images: 3 })
   await page.goto('/#/files')
+  await page.evaluate(async () => {
+    const open = (name: string): Promise<IDBDatabase> =>
+      new Promise((resolve) => {
+        const request = indexedDB.open(name)
+        request.onsuccess = () => resolve(request.result)
+      })
+    const db = await open('hhc-file-explorer')
+    const media = await open('hhc-media-work')
+    const tx = db.transaction(['folder-items', 'file-blobs'], 'readwrite')
+    const copies = await new Promise<Array<{ url: string; parentId: string }>>((resolve) => {
+      const req = tx.objectStore('folder-items').getAll()
+      req.onsuccess = () => resolve(req.result.filter((row) => row.parentId === 'dest'))
+    })
+    for (let i = 0; i < 3; i++) {
+      tx.objectStore('folder-items').delete('img-' + i)
+      tx.objectStore('file-blobs').delete('img-' + i)
+    }
+    const cache = media.transaction('derived-assets', 'readwrite')
+    const assets = cache.objectStore('derived-assets')
+    const request = assets.getAll()
+    request.onsuccess = () => {
+      const asset = request.result.find((asset) => asset.sourceBlobId === copies[0].url.slice(5))
+      assets.put({ ...asset, blob: new Blob(['corrupt'], { type: 'image/jpeg' }) })
+    }
+    await Promise.all(
+      [tx, cache].map(
+        (transaction) =>
+          new Promise((resolve, reject) => {
+            transaction.oncomplete = resolve
+            transaction.onabort = reject
+          })
+      )
+    )
+    db.close()
+    media.close()
+  })
   await page.reload()
   await row('dest').dblclick()
   await expect(page.getByText(/^img-\d.png$/)).toHaveCount(3)
   await expect.poll(read).toMatchObject({ decoded: [120, 120, 120], thumbs: 3, images: 3 })
+  const channel = (locator: Locator): Promise<number> =>
+    locator
+      .evaluate(async (node) => {
+        const img = node as HTMLImageElement
+        await img.decode()
+        const ctx = document.createElement('canvas').getContext('2d')!
+        ctx.drawImage(img, 0, 0, 1, 1)
+        const rgb = Array.from(ctx.getImageData(0, 0, 1, 1).data).slice(0, 3)
+        return rgb.indexOf(Math.max(...rgb))
+      })
+      .catch(() => -1)
+  for (let i = 0; i < 3; i++) {
+    const image = page.locator('[data-item-id] img[alt="img-' + i + '.png"]').first()
+    await expect.poll(() => channel(image), { timeout: 10_000 }).toBe(i)
+  }
   const next = page.context().waitForEvent('page')
   await page.getByText('img-0.png', { exact: true }).first().dblclick()
   const screen = await next
+  for (let i = 0; i < 3; i++) {
+    if (i) await page.keyboard.press('ArrowRight')
+    await expect.poll(() => channel(screen.locator('img:visible').first())).toBe(i)
+  }
+
+  await page.getByTestId('media-back-to-files').click()
+  await page.goto('/#/files')
+  await page.reload()
+  if (!(await row('dest').isVisible()))
+    await page.locator('nav[aria-label="Folder path"] button').first().click()
+  await row('dest').click()
+  await page.keyboard.press('Delete')
+  const dialog = page.getByRole('alertdialog')
+  await dialog.getByRole('button', { name: 'Move to trash', exact: true }).click()
+  await expect(row('dest')).toHaveCount(0)
+  await page.goto('/#/trash')
+  await row('dest').click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Delete Permanently' }).click()
+  await expect(dialog).toContainText('3 entries')
+  await dialog.getByRole('button', { name: 'Confirm' }).click()
+  await expect(row('dest')).toHaveCount(0)
+  await page.reload()
   await expect
-    .poll(() =>
-      screen.evaluate(() => Array.from(document.images).some((i) => i.naturalWidth === 120))
+    .poll(async () =>
+      page.evaluate(async () => {
+        const count = async (name: string, stores: string[]): Promise<number[]> => {
+          const db = await new Promise<IDBDatabase>((resolve) => {
+            const req = indexedDB.open(name)
+            req.onsuccess = () => resolve(req.result)
+          })
+          const result = await Promise.all(
+            stores.map(
+              (store) =>
+                new Promise<number>((resolve) => {
+                  const req = db.transaction(store).objectStore(store).getAll()
+                  req.onsuccess = () =>
+                    resolve(
+                      req.result.filter((row) => !row.sourceBlobId?.startsWith('img-')).length
+                    )
+                })
+            )
+          )
+          db.close()
+          return result
+        }
+        return [
+          ...(await count('hhc-file-explorer', [
+            'folder-items',
+            'file-blobs',
+            'resource-cleanup-journal'
+          ])),
+          ...(await count('hhc-media-work', ['derived-assets']))
+        ]
+      })
     )
-    .toBe(true)
+    .toEqual([0, 0, 0, 0])
 })
 test('trash and expiry on startup', async ({ page }) => {
   await page.route('https://**/*', (r) => r.abort())

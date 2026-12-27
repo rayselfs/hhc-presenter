@@ -102,7 +102,18 @@ export function useThumbnails(
         )
       try {
         if (!isCurrent()) return
-        const url = await getThumbnail(item.id, sourceBlobId)
+        let url = await getThumbnail(item.id, sourceBlobId)
+        // A ready cache record may contain truncated bytes. Keep decoding under the same concurrency limit.
+        if (url && isCurrent() && typeof Image.prototype.decode === 'function') {
+          const image = new Image()
+          image.src = url
+          try {
+            await image.decode()
+          } catch {
+            revokeIfBlobUrl(url)
+            url = null
+          }
+        }
         if (!isCurrent()) {
           revokeIfBlobUrl(url)
           return

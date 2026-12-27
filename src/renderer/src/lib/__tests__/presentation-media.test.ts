@@ -38,7 +38,7 @@ describe('presentation media helpers', () => {
     const item = makeItem({ sharedRecipientId: 'a', mimeType: EDITABLE_PRESENTATION_MIME_TYPE })
     const root = {
       id: 'file-root',
-      parentId: null,
+      parentId: 'hhc-share-root:a',
       name: 'Share',
       createdAt: 1,
       expiresAt: null,
@@ -54,6 +54,29 @@ describe('presentation media helpers', () => {
     const catalog = { items: { [item.id]: item }, folders: { [root.id]: root } }
     expect(isPresentationWorkspaceItem(item)).toBe(false)
     expect(canAccessPresentation(item, 'a', catalog)).toBe(true)
+    const nested = { ...item, parentId: 'grandchild' }
+    const child = {
+      ...root,
+      id: 'child',
+      parentId: root.id,
+      syncLink: { ...root.syncLink, status: undefined }
+    }
+    const grandchild = { ...child, id: 'grandchild', parentId: child.id }
+    const folders = { ...catalog.folders, child, grandchild }
+    const items = { [nested.id]: nested }
+    expect(canAccessPresentation(nested, 'a', { folders, items })).toBe(true)
+    expect(
+      canAccessPresentation(nested, 'a', {
+        folders: { ...folders, [root.id]: { ...root, parentId: null } },
+        items
+      })
+    ).toBe(false)
+    expect(
+      canAccessPresentation(nested, 'a', {
+        folders: { ...folders, [root.id]: { ...root, deletedAt: 2 } },
+        items
+      })
+    ).toBe(false)
     expect(canAccessPresentation(item, 'b', catalog)).toBe(false)
     expect(canAccessPresentation(item, 'a', { ...catalog, folders: {} })).toBe(false)
     expect(canAccessPresentation({ ...item, url: 'changed' }, 'a', catalog)).toBe(false)

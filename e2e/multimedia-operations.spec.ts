@@ -103,54 +103,65 @@ test('selected search result and actual projection target', async ({ page, conte
     .poll(() => screen.evaluate(() => Array.from(document.images).map((i) => i.naturalWidth)))
     .toContain(222)
 })
-test('project folder before and after opening it', async ({ page }) => {
-  await prepare(page)
-  await page.evaluate(async () => {
-    const db = await new Promise<IDBDatabase>((resolve) => {
-      const r = indexedDB.open('hhc-file-explorer')
-      r.onsuccess = () => resolve(r.result)
+for (const opened of [false, true])
+  test('project folder with contents previously opened: ' + opened, async ({ page, context }) => {
+    await prepare(page)
+    await page.evaluate(async () => {
+      const db = await new Promise<IDBDatabase>((resolve) => {
+        const r = indexedDB.open('hhc-file-explorer')
+        r.onsuccess = () => resolve(r.result)
+      })
+      const t = db.transaction(['folder-items', 'file-blobs'], 'readwrite')
+      const id = 'photo'
+      const bytes = Uint8Array.from(
+        atob(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+        ),
+        (c) => c.charCodeAt(0)
+      )
+      t.objectStore('folder-items').put({
+        id,
+        parentId: 'box',
+        type: 'file',
+        name: 'Sample.png',
+        mimeType: 'image/png',
+        url: 'blob:photo',
+        size: bytes.length,
+        sortIndex: 0,
+        createdAt: 1,
+        expiresAt: null
+      })
+      t.objectStore('file-blobs').put({
+        id,
+        blob: new Blob([bytes], { type: 'image/png' }),
+        refCount: 1
+      })
+      await new Promise((resolve) => (t.oncomplete = resolve))
+      db.close()
     })
-    const t = db.transaction(['folder-items', 'file-blobs'], 'readwrite')
-    const id = 'photo'
-    const bytes = Uint8Array.from(
-      atob(
-        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
-      ),
-      (c) => c.charCodeAt(0)
-    )
-    t.objectStore('folder-items').put({
-      id,
-      parentId: 'box',
-      type: 'file',
-      name: 'Sample.png',
-      mimeType: 'image/png',
-      url: 'blob:photo',
-      size: bytes.length,
-      sortIndex: 0,
-      createdAt: 1,
-      expiresAt: null
-    })
-    t.objectStore('file-blobs').put({
-      id,
-      blob: new Blob([bytes], { type: 'image/png' }),
-      refCount: 1
-    })
-    await new Promise((resolve) => (t.oncomplete = resolve))
-    db.close()
+    await page.reload()
+    const row = page.locator('[data-item-id="box"]').first()
+    const project = page.getByRole('menuitem', { name: 'Project', exact: true })
+    if (opened) {
+      await row.dblclick()
+      await expect(page.getByText('Sample.png', { exact: true }).first()).toBeVisible()
+      await page.locator('nav[aria-label="Folder path"] button').first().click()
+    }
+    await row.click({ button: 'right' })
+    await expect(project).toBeVisible()
+    const ready = context.waitForEvent('page', { timeout: 7000 })
+    await project.click()
+    const screen = await ready
+    await expect
+      .poll(() =>
+        screen.evaluate(() =>
+          Array.from(document.images).some(
+            (img) => img.naturalWidth === 1 && img.naturalHeight === 1
+          )
+        )
+      )
+      .toBe(true)
   })
-  await page.reload()
-  const row = page.locator('[data-item-id="box"]').first()
-  const project = page.getByRole('menuitem', { name: 'Project', exact: true })
-  await row.click({ button: 'right' })
-  await expect(page.getByRole('menuitem').first()).toBeVisible()
-  await expect(project).toBeVisible()
-  await page.keyboard.press('Escape')
-  await row.dblclick()
-  await expect(page.getByText('Sample.png', { exact: true }).first()).toBeVisible()
-  await page.locator('nav[aria-label="Folder path"] button').first().click()
-  await row.click({ button: 'right' })
-  await expect(project).toBeVisible()
-})
 test('local presentation edited in a copy', async ({ page }) => {
   await page.context().route('https://**/*', (r) => r.abort())
   await page.goto('/')
