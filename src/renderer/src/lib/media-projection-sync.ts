@@ -223,7 +223,9 @@ export function useMediaProjectionSync(options: MediaProjectionSyncOptions = {})
       const item = state.currentItem()
       const failLineDeck = (): void => {
         if (!item || !isLinePresentation(item) || !isCurrent()) return
-        stopCurrentMedia(item.id)
+        // Web opens the popup during the click, before the first slide can own it.
+        if (startSession && !isElectron() && !getProjectionSnapshot()) void stopProjection()
+        else stopCurrentMedia(item.id)
         useMediaProjectionStore.getState().endLiveSession()
         toast.danger(i18n.t('presentationWorkspace.loadFailed'))
       }

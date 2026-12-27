@@ -32,7 +32,11 @@ const remoteMocks = vi.hoisted(() => ({
   ensurePersistent: vi.fn()
 }))
 const payloadMocks = vi.hoisted(() => ({ fallback: vi.fn() }))
-const projectionState = { activeOwner: 'media' as 'media' | 'timer' | 'bible', intentRevision: 0 }
+const projectionState = {
+  empty: false,
+  activeOwner: 'media' as 'media' | 'timer' | 'bible',
+  intentRevision: 0
+}
 
 vi.mock('@renderer/contexts/ProjectionContext', () => ({
   useProjection: () => ({
@@ -40,10 +44,13 @@ vi.mock('@renderer/contexts/ProjectionContext', () => ({
     startProjection: mockStartProjection,
     stopProjection: mockStopProjection,
     getProjectionIntentRevision: () => projectionState.intentRevision,
-    getProjectionSnapshot: () => ({
-      owner: projectionState.activeOwner,
-      media: { show: { itemId: useMediaProjectionStore.getState().currentItem()?.id } }
-    }),
+    getProjectionSnapshot: () =>
+      projectionState.empty
+        ? null
+        : {
+            owner: projectionState.activeOwner,
+            media: { show: { itemId: useMediaProjectionStore.getState().currentItem()?.id } }
+          },
     activeOwner: projectionState.activeOwner
   })
 }))
@@ -164,6 +171,7 @@ beforeEach(() => {
   registryMocks.finalizeAndFlush.mockReset()
   Object.defineProperty(window, 'api', { configurable: true, value: undefined })
   projectionState.activeOwner = 'media'
+  projectionState.empty = false
   projectionState.intentRevision = 0
   registryMocks.get.mockReturnValue(undefined)
   registryMocks.finalizeAndFlush.mockResolvedValue(null)
@@ -212,9 +220,11 @@ describe('LINE deck projection access', () => {
       if (stage === 'download')
         remoteMocks.prepare.mockRejectedValueOnce(new HhcAssetApiError('retryable', 503))
       else payloadMocks.fallback.mockRejectedValueOnce(new Error('Invalid document'))
+      projectionState.empty = true
       renderSync({ auth })
       await waitFor(() => expect(mockLoadFailed).toHaveBeenCalledOnce())
       expect(useMediaProjectionStore.getState().currentItem()).toBeNull()
+      expect(mockStopProjection).toHaveBeenCalledOnce()
       expect(mockStartProjection).not.toHaveBeenCalled()
     }
   )
