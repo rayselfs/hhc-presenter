@@ -321,8 +321,14 @@ export function PptxDocumentView({
 }): React.JSX.Element {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const { session, getAccessToken, getAuthGeneration, refreshAfterUnauthorized, endSession } =
-    useHhcAuth()
+  const {
+    status: authStatus,
+    session,
+    getAccessToken,
+    getAuthGeneration,
+    refreshAfterUnauthorized,
+    endSession
+  } = useHhcAuth()
   const hhcAuth = useMemo<HhcLineCloudAuth>(
     () => ({
       getSession: () => session,
@@ -376,6 +382,9 @@ export function PptxDocumentView({
         const sourceItem = await getPresentationSourceItem(deckItemId)
         if (lifetime.isDisposed()) return
         if (isLinePresentation(sourceItem)) {
+          if (authStatus === 'loading' && !hhcAuth.getSession()) return
+          await useFileExplorerStore.getState().ensureItemsLoaded(sourceItem.parentId)
+          if (lifetime.isDisposed()) return
           const checkAccess = (): void => {
             if (
               !canAccessPresentation(
@@ -428,7 +437,7 @@ export function PptxDocumentView({
       lifetime.dispose()
       viewerRef.current = null
     }
-  }, [deckItemId, deckUrl, hhcAuth, setActiveSlideId, setSlideCount])
+  }, [authStatus, deckItemId, deckUrl, hhcAuth, setActiveSlideId, setSlideCount])
 
   useEffect(() => {
     const current = viewerRef.current

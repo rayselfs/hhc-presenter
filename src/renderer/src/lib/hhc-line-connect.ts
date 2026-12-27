@@ -196,6 +196,11 @@ export async function prepareHhcLinePresentationSource(
     )
     try {
       assertCurrentAccount(auth, session.userId)
+      if (
+        lineDeck &&
+        (source.kind === 'ticket' ? undefined : source.sourceExpiresAt) !== item.sourceExpiresAt
+      )
+        throw new HhcAssetApiError('retryable', 503, 'dependency-unavailable')
     } catch (error) {
       if (source.kind === 'browser-lease') releaseHhcBrowserLease(source.url)
       if (source.kind === 'native-lease') {

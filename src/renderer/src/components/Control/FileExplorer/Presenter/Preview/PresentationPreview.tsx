@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Spinner } from '@heroui/react/spinner'
 import EditableSlideSurface from '@renderer/components/Common/EditableSlideSurface'
 import PptxSlideSurface from '@renderer/components/Common/PptxSlideSurface'
@@ -113,6 +114,8 @@ function DurableEditablePresentationPreview({
   onReady: (info: { slideCount: number }) => void
   onError?: (error: Error) => void
 }): React.JSX.Element {
+  const { t } = useTranslation()
+  const [failed, setFailed] = useState(false)
   const [document, setDocument] = useState<EditablePresentationDocument | null>(null)
 
   useEffect(() => {
@@ -120,19 +123,21 @@ function DurableEditablePresentationPreview({
     void loadEditablePresentation(item, entry)
       .then((loadedDocument) => {
         if (cancelled) return
+        setFailed(false)
         setDocument(loadedDocument)
         onReady({ slideCount: loadedDocument.slideOrder.length })
       })
       .catch((error: unknown) => {
         if (cancelled) return
-        if (!onError) throw error
-        onError(error instanceof Error ? error : new Error(String(error)))
+        setFailed(true)
+        onError?.(error instanceof Error ? error : new Error(String(error)))
       })
     return () => {
       cancelled = true
     }
   }, [item, entry, onReady, onError])
 
+  if (failed) return <p role="alert">{t('presentationWorkspace.loadFailed')}</p>
   return <EditablePresentationSurface document={document} slideIndex={slideIndex} />
 }
 

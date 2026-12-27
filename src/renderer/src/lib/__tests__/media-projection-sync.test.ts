@@ -20,6 +20,8 @@ const registryMocks = vi.hoisted(() => ({
   get: vi.fn(),
   finalizeAndFlush: vi.fn()
 }))
+const mockLoadFailed = vi.hoisted(() => vi.fn())
+vi.mock('@heroui/react/toast', () => ({ toast: { danger: mockLoadFailed } }))
 const mockProject = vi.fn()
 const mockStartProjection = vi.fn<
   (owner: string, messages: Array<['file:show', ProjectionPayload<'file:show'>]>) => Promise<void>
@@ -196,6 +198,50 @@ describe('LINE deck projection access', () => {
     refreshAfterUnauthorized: vi.fn(),
     endSession: vi.fn()
   }
+
+  it.each(['download', 'parse'])(
+    'returns to files after a LINE LPDECK %s failure',
+    async (stage) => {
+      const root = makeLinePresentationRoot()
+      const item = {
+        ...setRemotePresentationItem('deck.lpdeck', EDITABLE_PRESENTATION_MIME_TYPE),
+        parentId: root.id
+      }
+      useMediaProjectionStore.setState({ playlist: [item] })
+      useFileExplorerStore.setState({ folders: { [root.id]: root }, items: { [item.id]: item } })
+      if (stage === 'download')
+        remoteMocks.prepare.mockRejectedValueOnce(new HhcAssetApiError('retryable', 503))
+      else payloadMocks.fallback.mockRejectedValueOnce(new Error('Invalid document'))
+      renderSync({ auth })
+      await waitFor(() => expect(mockLoadFailed).toHaveBeenCalledOnce())
+      expect(useMediaProjectionStore.getState().currentItem()).toBeNull()
+      expect(mockStartProjection).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(['media', 'timer', 'bible'] as const)(
+    'ends a pending LINE deck on logout while %s owns projection',
+    async (owner) => {
+      const root = makeLinePresentationRoot()
+      const item = {
+        ...setRemotePresentationItem('deck.lpdeck', EDITABLE_PRESENTATION_MIME_TYPE),
+        parentId: root.id
+      }
+      useMediaProjectionStore.setState({ playlist: [item] })
+      useFileExplorerStore.setState({ folders: { [root.id]: root }, items: { [item.id]: item } })
+      remoteMocks.prepare.mockReturnValueOnce(deferred<null>().promise)
+      let loggedIn = true
+      const view = renderSync({
+        auth: { ...auth, getSession: () => (loggedIn ? auth.getSession() : null) }
+      })
+      await waitFor(() => expect(remoteMocks.prepare).toHaveBeenCalledOnce())
+      projectionState.activeOwner = owner
+      loggedIn = false
+      view.rerender()
+      expect(mockStopProjection).toHaveBeenCalledTimes(owner === 'media' ? 1 : 0)
+      expect(useMediaProjectionStore.getState().currentItem()).toBeNull()
+    }
+  )
 
   it('tracks only the active LINE deck deadline after switching files', () => {
     vi.useFakeTimers()

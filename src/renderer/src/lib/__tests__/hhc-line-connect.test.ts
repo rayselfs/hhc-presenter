@@ -343,6 +343,48 @@ describe('HHC LINE collection connection', () => {
     })
   })
 
+  it('releases a LINE deck lease with an inconsistent source deadline', async () => {
+    const currentAuth = auth({ current: { userId: 'user-1', displayName: 'Ada', roles: [] } })
+    const root = makeLinePresentationRoot()
+    const item = { ...makeEditableItem(), parentId: root.id, sourceExpiresAt: Date.now() + 60000 }
+    await putProviderConnection({
+      id: 'hhc-line:user-1',
+      providerType: 'hhc-line',
+      displayName: 'HHC LINE',
+      accountUserId: 'user-1'
+    })
+    await putSyncEntry({
+      providerConnectionId: 'hhc-line:user-1',
+      remoteItemId: 'asset-1',
+      parentRemoteItemId: 'collection-1',
+      kind: 'file',
+      name: item.name,
+      itemId: item.id,
+      mimeType: item.mimeType,
+      status: 'remote-only',
+      sourceExpiresAt: item.sourceExpiresAt
+    })
+    mocks.electron = true
+    const releaseContentLease = vi.fn(async () => undefined)
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: { hhcAssets: { releaseContentLease } }
+    })
+    mocks.api = api({
+      getRemoteContentSource: async () => ({
+        kind: 'native-lease',
+        url: 'hhc-media://lease/1',
+        leaseId: 'lease-1',
+        etag: 'etag-1',
+        sourceExpiresAt: Date.now() + 5000
+      })
+    })
+    await expect(prepareHhcLinePresentationSource(currentAuth, item)).rejects.toMatchObject({
+      classification: 'retryable'
+    })
+    expect(releaseContentLease).toHaveBeenCalledWith('lease-1')
+  })
+
   it('leaves local media inert when there is no HHC session', async () => {
     await expect(
       prepareHhcLinePresentationSource(auth({ current: null }), {
