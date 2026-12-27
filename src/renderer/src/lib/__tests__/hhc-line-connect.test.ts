@@ -1,3 +1,11 @@
+import { makeLinePresentationRoot, makeEditableItem } from '@renderer/test/presentation-fixtures'
+import { projectHhcAssetChangePage } from '@shared/hhc-assets'
+import { isFileItem } from '@shared/types/folder'
+import { MEDIA_CAPABILITIES } from '../media-capabilities'
+import { analyzePresentationReadiness } from '../presentation-readiness'
+import { getProjectionPlaylist } from '../presentability'
+import { isPresentationWorkspaceItem } from '../presentation-media'
+import formats from './fixtures/presenter-media-formats.json'
 import { useFileExplorerStore } from '@renderer/stores/file-explorer'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import 'fake-indexeddb/auto'
@@ -141,6 +149,90 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+describe('HHC LINE media parity', () => {
+  const supported = MEDIA_CAPABILITIES.filter(
+    (capability) => capability.web !== 'unsupported' || capability.electron !== 'unsupported'
+  ).flatMap((capability) => capability.extensions.map((extension) => ({ extension, capability })))
+
+  it('keeps the shared extension and MIME fixture in sync with Presenter', () => {
+    expect(formats).toEqual(
+      Object.fromEntries(
+        supported.map(({ extension, capability }) => [extension, capability.canonicalMimeType])
+      )
+    )
+  })
+
+  it.each(['web', 'electron'] as const)(
+    'imports each registered format on %s',
+    async (platform) => {
+      mocks.electron = platform === 'electron'
+      const collectionId = 'collection-1'
+      const sourceExpiresAt = new Date(Date.now() + 60_000).toISOString()
+      const items = Object.entries(formats).map(([extension, mimeType]) => ({
+        id: extension,
+        collectionId,
+        remoteItemId: `source-${extension}`,
+        displayName: `sample.${extension}`,
+        mimeType,
+        sourceRevision: 'revision-1',
+        createdRevision: 1,
+        createdAt: '2026-08-17T00:00:00Z',
+        sourceExpiresAt
+      }))
+      const changes = resetChanges(items)
+      mocks.api = api({
+        getCollectionChanges: async (id, cursor) =>
+          projectHhcAssetChangePage(await changes(id, cursor))
+      })
+      const result = await importHhcLineCollection(
+        auth({ current: { userId: 'user-1', displayName: 'Ada', roles: [] } }),
+        { remoteItemId: collectionId, name: 'Sunday', parentRemoteItemId: null }
+      )
+      const db = await openFileExplorerDB()
+      const files = (await db.getAll('folder-items')).filter(isFileItem)
+      expect(files).toHaveLength(supported.length)
+      expect(result.disabledCount).toBe(
+        supported.filter(({ capability }) => capability[platform] === 'unsupported').length
+      )
+      vi.stubGlobal('api', { projectionVlc: { getInfo: async () => ({ status: 'ready' }) } })
+      try {
+        for (const { extension, capability } of supported) {
+          const file = files.find((item) => item.name === `sample.${extension}`)!
+          const support = capability[platform]
+          const disabled = support === 'unsupported'
+          expect(file, extension).toMatchObject({
+            parentId: result.rootFolderId,
+            mimeType: capability.canonicalMimeType,
+            sourceExpiresAt: Date.parse(sourceExpiresAt)
+          })
+          expect(getProjectionPlaylist(files, file, platform).includes(file), extension).toBe(
+            !disabled
+          )
+          expect(isPresentationWorkspaceItem(file), extension).toBe(extension === 'pptx')
+          const report = await analyzePresentationReadiness([file], platform)
+          expect(report.items[0], extension).toMatchObject(
+            disabled
+              ? { status: 'unsupported' }
+              : {
+                  status: 'ready',
+                  support,
+                  playbackMode: support === 'desktop-engine' ? 'vlc-embedded' : 'native',
+                  remoteItem: { remoteItemId: extension },
+                  ...(extension === 'mkv' && mocks.electron
+                    ? { playbackVariant: 'matroska-remux' }
+                    : {})
+                }
+          )
+        }
+      } finally {
+        vi.unstubAllGlobals()
+      }
+      expect(mocks.api.downloadContent).not.toHaveBeenCalled()
+      expect(await db.count('file-blobs')).toBe(0)
+    }
+  )
+})
+
 describe('HHC LINE collection connection', () => {
   it('routes a list 403 through the current account access owner', async () => {
     const sessionRef = {
@@ -218,6 +310,79 @@ describe('HHC LINE collection connection', () => {
       classification: 'auth-required'
     })
     expect(currentAuth.endSession).toHaveBeenCalledOnce()
+  })
+
+  it('allows fallback only for a linked LINE deck with its own available offline blob', async () => {
+    const currentAuth = auth({ current: { userId: 'user-1', displayName: 'Ada', roles: [] } })
+    const root = makeLinePresentationRoot()
+    const item = { ...makeEditableItem(), parentId: root.id }
+    await expect(prepareHhcLinePresentationSource(currentAuth, item)).rejects.toThrow('unavailable')
+    await putProviderConnection({
+      id: 'hhc-line:user-1',
+      providerType: 'hhc-line',
+      displayName: 'HHC LINE',
+      accountUserId: 'user-1'
+    })
+    await putSyncEntry({
+      providerConnectionId: 'hhc-line:user-1',
+      remoteItemId: 'asset-1',
+      parentRemoteItemId: 'collection-1',
+      kind: 'file',
+      name: item.name,
+      itemId: item.id,
+      blobId: item.id,
+      mimeType: item.mimeType,
+      status: 'available-offline'
+    })
+    await expect(prepareHhcLinePresentationSource(currentAuth, item)).rejects.toThrow('missing')
+    await (await openFileExplorerDB()).put('file-blobs', { id: item.id, blob: new Blob(['deck']) })
+    await expect(prepareHhcLinePresentationSource(currentAuth, item)).resolves.toBeNull()
+    vi.mocked(isHhcLineRootAuthorized).mockResolvedValueOnce(false)
+    await expect(prepareHhcLinePresentationSource(currentAuth, item)).rejects.toMatchObject({
+      outcome: 'collection-paused'
+    })
+  })
+
+  it('releases a LINE deck lease with an inconsistent source deadline', async () => {
+    const currentAuth = auth({ current: { userId: 'user-1', displayName: 'Ada', roles: [] } })
+    const root = makeLinePresentationRoot()
+    const item = { ...makeEditableItem(), parentId: root.id, sourceExpiresAt: Date.now() + 60000 }
+    await putProviderConnection({
+      id: 'hhc-line:user-1',
+      providerType: 'hhc-line',
+      displayName: 'HHC LINE',
+      accountUserId: 'user-1'
+    })
+    await putSyncEntry({
+      providerConnectionId: 'hhc-line:user-1',
+      remoteItemId: 'asset-1',
+      parentRemoteItemId: 'collection-1',
+      kind: 'file',
+      name: item.name,
+      itemId: item.id,
+      mimeType: item.mimeType,
+      status: 'remote-only',
+      sourceExpiresAt: item.sourceExpiresAt
+    })
+    mocks.electron = true
+    const releaseContentLease = vi.fn(async () => undefined)
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: { hhcAssets: { releaseContentLease } }
+    })
+    mocks.api = api({
+      getRemoteContentSource: async () => ({
+        kind: 'native-lease',
+        url: 'hhc-media://lease/1',
+        leaseId: 'lease-1',
+        etag: 'etag-1',
+        sourceExpiresAt: Date.now() + 5000
+      })
+    })
+    await expect(prepareHhcLinePresentationSource(currentAuth, item)).rejects.toMatchObject({
+      classification: 'retryable'
+    })
+    expect(releaseContentLease).toHaveBeenCalledWith('lease-1')
   })
 
   it('leaves local media inert when there is no HHC session', async () => {

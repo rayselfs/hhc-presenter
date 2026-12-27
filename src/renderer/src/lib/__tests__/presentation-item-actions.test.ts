@@ -48,3 +48,25 @@ it('shows the same located reason from the file context menu and keeps navigatio
   expect(message).not.toContain('Private')
   expect(navigate).not.toHaveBeenCalled()
 })
+
+it('only offers to open a LINE PPTX, leaving edit-copy to the authorized workspace', () => {
+  const actions = buildPresentationItemActions({
+    item: {
+      id: 'source',
+      type: 'file',
+      name: 'Sunday.pptx',
+      url: 'blob:source',
+      parentId: 'hhc-line:user-1:collection:collection-1',
+      mimeType: PPTX_MIME_TYPE,
+      size: 1,
+      sortIndex: 0,
+      createdAt: 1,
+      expiresAt: null
+    },
+    openLabel: 'Open',
+    convertLabel: 'Edit a copy',
+    openIcon: null,
+    navigate: vi.fn()
+  })
+  expect(actions).toEqual(['separator', expect.objectContaining({ id: 'open-presentation' })])
+})

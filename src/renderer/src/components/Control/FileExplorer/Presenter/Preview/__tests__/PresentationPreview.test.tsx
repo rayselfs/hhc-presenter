@@ -143,6 +143,12 @@ describe('PresentationPreview', () => {
     expect(mockSetTypeState).not.toHaveBeenCalled()
   })
 
+  it('shows a load failure in the main preview without an error handler', async () => {
+    mockLoadEditablePresentation.mockRejectedValue(new Error('Invalid deck'))
+    render(<PresentationPreview item={makeItem()} />)
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+  })
+
   it('reports a failed editable-deck preview so its caller can retain the cover', async () => {
     const onError = vi.fn()
     mockLoadEditablePresentation.mockRejectedValue(new Error('Source unavailable'))

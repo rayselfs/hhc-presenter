@@ -9,7 +9,10 @@ import {
   prepareMediaProjection,
   type MediaProjectionPreflightResult
 } from '@renderer/lib/media-projection-preflight'
-import { isEditablePresentationMimeType } from '@renderer/lib/presentation-media'
+import {
+  isEditablePresentationMimeType,
+  isLinePresentation
+} from '@renderer/lib/presentation-media'
 import {
   analyzePresentationReadiness,
   createPresentationSnapshot,
@@ -235,7 +238,7 @@ function editablePreflightItems(
     (item, index, values): item is FileItemRecord =>
       item !== null &&
       item !== undefined &&
-      isEditablePresentationMimeType(item.mimeType) &&
+      (isEditablePresentationMimeType(item.mimeType) || isLinePresentation(item)) &&
       values.indexOf(item) === index
   )
 }

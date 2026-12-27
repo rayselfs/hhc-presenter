@@ -899,6 +899,7 @@ describe('FileProjection copied media identity', () => {
 
   it.each([
     ['image/png', 'photo.png', 'img'],
+    ['image/svg+xml', 'diagram.svg', 'img'],
     ['audio/mpeg', 'sermon.mp3', 'audio'],
     ['video/mp4', 'clip.mp4', 'video'],
     ['application/pdf', 'bulletin.pdf', 'pdf'],

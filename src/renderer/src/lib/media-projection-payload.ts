@@ -92,7 +92,11 @@ export function buildFileProjectionPayload({
     seekable: snapshotEntry?.seekable,
     durationMs: snapshotEntry?.durationMs
   }
-  if (snapshotEntry?.sourceUrl && snapshotEntry.sourceUrl !== item.url) {
+  if (
+    snapshotEntry?.sourceUrl &&
+    snapshotEntry.sourceUrl !== item.url &&
+    !isEditablePresentationMimeType(item.mimeType)
+  ) {
     payload.streamUrl = snapshotEntry.sourceUrl
   }
   if (item.mimeType === 'application/pdf') {
@@ -114,7 +118,8 @@ export async function buildFileProjectionPayloadWithEditableSlide(
   const item = input.playlist[input.currentIndex]
   if (!payload || !item || !isEditablePresentationMimeType(item.mimeType)) return payload
 
-  const document = await loadEditablePresentation(item)
+  const entry = input.snapshot?.entries.find((candidate) => candidate.itemId === item.id)
+  const document = await loadEditablePresentation(item, entry)
   const requestedIndex = payload.presentation?.slideIndex ?? 0
   const slideIndex = Math.max(
     0,

@@ -818,6 +818,20 @@ describe('editable presentation documents', () => {
     expect(refreshed.name).toBe('Revision two')
   })
 
+  it('blocks cached LINE decks when the offline source expires', async () => {
+    const source = { id: 'line-deck', name: 'Sunday.lpdeck', url: 'blob:line-deck' }
+    const db = await openFileExplorerDB()
+    const record = {
+      id: source.id,
+      blob: createStoredBlob(JSON.stringify(createBlankEditablePresentationDocument('Sunday'))),
+      sourceExpiresAt: Date.now() + 60_000
+    }
+    await db.put('file-blobs', record)
+    await expect(loadEditablePresentation(source)).resolves.toMatchObject({ id: source.id })
+    await db.put('file-blobs', { ...record, sourceExpiresAt: Date.now() - 1 })
+    await expect(loadEditablePresentation(source)).rejects.toThrow('source is missing')
+  })
+
   it('loads the document and persisted revision from one source snapshot', async () => {
     const document = createBlankEditablePresentationDocument(
       'Sunday',

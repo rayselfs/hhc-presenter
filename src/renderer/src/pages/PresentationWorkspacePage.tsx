@@ -9,6 +9,7 @@ import {
   resolvePresetShapeGeometry
 } from '@renderer/lib/presentation-shape-geometry'
 import { formatPptxCompatibilityError } from '@renderer/lib/pptx-compatibility-message'
+import { watchHhcSourceDeadline } from '@shared/hhc-assets'
 import { getPresentationItem } from '@renderer/lib/presentation-drafts'
 import React, {
   useCallback,
@@ -104,6 +105,7 @@ import {
   normalizeTextParagraphs
 } from '@renderer/lib/presentation-rich-text'
 import type { HhcLineCloudAuth } from '@renderer/lib/cloud-provider'
+import { releaseHhcBrowserLease } from '@renderer/lib/hhc-content-lease'
 import { prepareHhcLinePresentationSource } from '@renderer/lib/hhc-line-connect'
 import {
   alignElements,
@@ -140,7 +142,12 @@ import { useKeyboardShortcuts } from '@renderer/hooks/useKeyboardShortcuts'
 import { readPresentationArrayBuffer } from '@renderer/lib/presentation-source'
 import type { PptxViewerHandle } from '@renderer/lib/pptx-renderer-service'
 import { createPptxViewerLifetime } from '@renderer/lib/pptx-viewer-lifetime'
-import { getPresentationWorkspacePath, isPresentationItem } from '@renderer/lib/presentation-media'
+import {
+  canAccessPresentation,
+  isLinePresentation,
+  getPresentationWorkspacePath,
+  isPresentationWorkspaceItem
+} from '@renderer/lib/presentation-media'
 import {
   usePresentationWorkspaceStore,
   type PresentationWorkspaceDocument
@@ -298,6 +305,7 @@ async function withPresentationSource<T>(
   try {
     return await consumeSource(prepared ? { ...item, url: prepared.source.url } : item)
   } finally {
+    if (prepared?.source.kind === 'browser-lease') releaseHhcBrowserLease(prepared.source.url)
     if (prepared?.source.kind === 'native-lease') {
       await window.api?.hhcAssets
         ?.releaseContentLease(prepared.source.leaseId)
@@ -313,8 +321,14 @@ export function PptxDocumentView({
 }): React.JSX.Element {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const { session, getAccessToken, getAuthGeneration, refreshAfterUnauthorized, endSession } =
-    useHhcAuth()
+  const {
+    status: authStatus,
+    session,
+    getAccessToken,
+    getAuthGeneration,
+    refreshAfterUnauthorized,
+    endSession
+  } = useHhcAuth()
   const hhcAuth = useMemo<HhcLineCloudAuth>(
     () => ({
       getSession: () => session,
@@ -348,6 +362,16 @@ export function PptxDocumentView({
     viewerRef.current?.destroy()
     viewerRef.current = null
 
+    let unsubscribe = (): void => undefined
+    let cancelDeadline = (): void => undefined
+    const closeUnavailable = (): void => {
+      if (lifetime.isDisposed()) return
+      lifetime.dispose()
+      viewerRef.current = null
+      setViewer(null)
+      usePresentationWorkspaceStore.getState().closeDocument(deckItemId)
+    }
+
     async function open(): Promise<void> {
       await Promise.resolve()
       if (lifetime.isDisposed()) return
@@ -356,6 +380,27 @@ export function PptxDocumentView({
       setError(null)
       try {
         const sourceItem = await getPresentationSourceItem(deckItemId)
+        if (lifetime.isDisposed()) return
+        if (isLinePresentation(sourceItem)) {
+          if (authStatus === 'loading' && !hhcAuth.getSession()) return
+          await useFileExplorerStore.getState().ensureItemsLoaded(sourceItem.parentId)
+          if (lifetime.isDisposed()) return
+          const checkAccess = (): void => {
+            if (
+              !canAccessPresentation(
+                sourceItem,
+                hhcAuth.getSession()?.userId,
+                useFileExplorerStore.getState()
+              )
+            )
+              closeUnavailable()
+          }
+          unsubscribe = useFileExplorerStore.subscribe(checkAccess)
+          checkAccess()
+          if (lifetime.isDisposed()) return
+          if (sourceItem.sourceExpiresAt !== undefined)
+            cancelDeadline = watchHhcSourceDeadline(sourceItem.sourceExpiresAt, closeUnavailable)
+        }
         const buffer = await withPresentationSource(
           hhcAuth,
           sourceItem,
@@ -387,10 +432,12 @@ export function PptxDocumentView({
 
     void open()
     return () => {
+      unsubscribe()
+      cancelDeadline()
       lifetime.dispose()
       viewerRef.current = null
     }
-  }, [deckItemId, deckUrl, hhcAuth, setActiveSlideId, setSlideCount])
+  }, [authStatus, deckItemId, deckUrl, hhcAuth, setActiveSlideId, setSlideCount])
 
   useEffect(() => {
     const current = viewerRef.current
@@ -2904,7 +2951,7 @@ export default function PresentationWorkspacePage(): React.JSX.Element {
     async function loadRouteDocument(): Promise<void> {
       await useFileExplorerStore.getState().initialize()
       const item = await getPresentationItem(routeItemId)
-      if (cancelled || !item || !isFileItem(item) || !isPresentationItem(item)) return
+      if (cancelled || !item || !isFileItem(item) || !isPresentationWorkspaceItem(item)) return
       openDocument(item)
     }
     void loadRouteDocument()

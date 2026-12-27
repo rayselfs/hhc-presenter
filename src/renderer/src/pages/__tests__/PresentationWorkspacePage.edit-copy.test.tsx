@@ -13,7 +13,8 @@ import { EDITABLE_PRESENTATION_MIME_TYPE, PPTX_MIME_TYPE } from '@renderer/lib/p
 import { PresentationSessionRegistryProvider } from '@renderer/contexts/PresentationSessionRegistryContext'
 import { useFileExplorerStore } from '@renderer/stores/file-explorer'
 import { usePresentationWorkspaceStore } from '@renderer/stores/presentation-workspace'
-import type { FileItemRecord } from '@shared/types/folder'
+import { makeLinePresentationRoot } from '@renderer/test/presentation-fixtures'
+import type { FileItemRecord, FolderRecord } from '@shared/types/folder'
 
 const mocks = vi.hoisted(() => ({
   convertPptxToEditablePresentation: vi.fn(),
@@ -100,9 +101,12 @@ function makeFile(overrides: Partial<FileItemRecord> = {}): FileItemRecord {
   }
 }
 
-function renderReadOnlyDeck(sourceItem: FileItemRecord): ReturnType<typeof render> {
+function renderReadOnlyDeck(
+  sourceItem: FileItemRecord,
+  root?: FolderRecord
+): ReturnType<typeof render> {
   useFileExplorerStore.setState({
-    folders: {},
+    folders: root ? { [root.id]: root } : {},
     items: { [sourceItem.id]: sourceItem },
     _foldersArray: [],
     _itemsArray: [sourceItem],
@@ -310,6 +314,91 @@ describe('PresentationWorkspacePage read-only PPTX edit copy', () => {
     })
     expect(mocks.navigate).toHaveBeenCalledWith('/presentations/editable-1')
     expect(mocks.toastDanger).not.toHaveBeenCalled()
+  })
+
+  it.each(['paused', 'revoked', 'unlinked', 'removed', 'session'] as const)(
+    'retires the open LINE PPTX on %s',
+    async (reason) => {
+      const root = makeLinePresentationRoot()
+      const destroy = vi.fn()
+      mocks.session = { userId: 'user-1', displayName: 'Ada', roles: [] }
+      mocks.openPptxViewer.mockResolvedValueOnce({
+        slideCount: 1,
+        destroy,
+        viewer: { renderSlide: vi.fn(async () => undefined), renderThumbnailToContainer: vi.fn() }
+      })
+      const view = renderReadOnlyDeck(makeFile({ parentId: root.id }), root)
+      await waitFor(() =>
+        expect(usePresentationWorkspaceStore.getState().documents[0]?.slideCount).toBe(1)
+      )
+      if (reason === 'session') {
+        mocks.session = null
+        view.rerender(
+          <PptxDocumentView deck={usePresentationWorkspaceStore.getState().documents[0]} />
+        )
+      } else {
+        act(() => {
+          if (reason === 'removed') useFileExplorerStore.setState({ items: {} })
+          else if (reason === 'unlinked') useFileExplorerStore.setState({ folders: {} })
+          else
+            useFileExplorerStore.setState({
+              folders: {
+                [root.id]:
+                  reason === 'paused'
+                    ? makeLinePresentationRoot('paused')
+                    : { ...root, syncLink: { ...root.syncLink!, status: 'access-revoked' } }
+              }
+            })
+        })
+      }
+      await waitFor(() => expect(usePresentationWorkspaceStore.getState().documents).toEqual([]))
+      expect(destroy).toHaveBeenCalledOnce()
+    }
+  )
+
+  it('expires a LINE browser source during a pending PPTX read without opening it', async () => {
+    vi.useFakeTimers()
+    try {
+      const root = makeLinePresentationRoot()
+      mocks.session = { userId: 'user-1', displayName: 'Ada', roles: [] }
+      mocks.prepareHhcLinePresentationSource.mockResolvedValue({
+        source: { kind: 'ticket', url: 'https://www.alive.org.tw/api/assets/content?ticket=test' }
+      })
+      let resolve!: (buffer: ArrayBuffer) => void
+      mocks.readPresentationArrayBuffer.mockReturnValueOnce(
+        new Promise<ArrayBuffer>((done) => {
+          resolve = done
+        })
+      )
+      renderReadOnlyDeck(makeFile({ parentId: root.id, sourceExpiresAt: Date.now() + 1000 }), root)
+      await act(async () => vi.advanceTimersByTimeAsync(1001))
+      expect(usePresentationWorkspaceStore.getState().documents).toEqual([])
+      await act(async () => resolve(new ArrayBuffer(8)))
+      expect(mocks.openPptxViewer).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('releases a LINE browser lease even when reading the PPTX fails', async () => {
+    const url = `blob:${window.location.origin}/123e4567-e89b-12d3-a456-426614174000`
+    const revokeObjectURL = vi.fn()
+    vi.stubGlobal(
+      'URL',
+      class extends URL {
+        static revokeObjectURL = revokeObjectURL
+      }
+    )
+    try {
+      mocks.prepareHhcLinePresentationSource.mockResolvedValue({
+        source: { kind: 'browser-lease', url }
+      })
+      mocks.readPresentationArrayBuffer.mockRejectedValueOnce(new Error('Unavailable'))
+      renderReadOnlyDeck(makeFile())
+      await waitFor(() => expect(revokeObjectURL).toHaveBeenCalledWith(url))
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('loads an online LINE PPTX through its ephemeral source', async () => {

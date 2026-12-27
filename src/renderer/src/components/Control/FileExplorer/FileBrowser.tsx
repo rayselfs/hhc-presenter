@@ -81,7 +81,10 @@ import { buildFolderViewItem } from '@renderer/lib/file-view-item'
 import { getSourceMediaMetadata } from '@renderer/lib/media-metadata'
 import { getBlobId } from '@renderer/lib/blob-identity'
 import { isWeb } from '@renderer/lib/env'
-import { getPresentationWorkspacePath, isPresentationItem } from '@renderer/lib/presentation-media'
+import {
+  getPresentationWorkspacePath,
+  isPresentationWorkspaceItem
+} from '@renderer/lib/presentation-media'
 import { usePresentationWorkspaceStore } from '@renderer/stores/presentation-workspace'
 import { listMediaJobs, subscribeMediaJobs } from '@renderer/lib/media-work-db'
 import { buildMediaJobViewState, type MediaJobViewState } from '@renderer/lib/media-job-view-state'
@@ -885,7 +888,7 @@ export function FileBrowser({
         return
       }
       const file = fileItems.find((entry) => entry.id === itemId)
-      if (file && isPresentationItem(file)) {
+      if (file && isPresentationWorkspaceItem(file)) {
         openPresentationDocument(file)
         navigate(getPresentationWorkspacePath(file.id))
         return
@@ -1331,7 +1334,7 @@ export function FileBrowser({
 
   if (searchQuery.trim()) {
     const handleSearchFileClick = (result: SearchResult & { kind: 'file' }): void => {
-      if (isPresentationItem(result.item)) {
+      if (isPresentationWorkspaceItem(result.item)) {
         openPresentationDocument(result.item)
         navigate(getPresentationWorkspacePath(result.item.id))
         setSearchQuery('')

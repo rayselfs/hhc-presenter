@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   buildEditableSlideProjectionPayload,
+  buildFileProjectionPayloadWithEditableSlide,
   buildFileProjectionPayload
 } from '../media-projection-payload'
 import {
@@ -127,6 +128,86 @@ describe('buildFileProjectionPayload', () => {
       itemId: 'deck-id',
       presentation: { slideIndex: 3, slideCount: 12 }
     })
+  })
+
+  it('projects a validated LINE deck from memory without forwarding its ticket', async () => {
+    const item = {
+      ...makeFile('remote'),
+      sourceExpiresAt: Date.now() + 60_000,
+      name: 'slides.lpdeck',
+      mimeType: EDITABLE_PRESENTATION_MIME_TYPE
+    }
+    const document = createBlankEditablePresentationDocument('Sunday')
+    const sourceUrl = 'https://www.alive.org.tw/api/assets/content?ticket=private'
+    const remoteSource = {
+      providerConnectionId: 'hhc-line:user',
+      rootRemoteFolderId: 'root',
+      remoteItemId: 'deck',
+      expiresAt: Date.now() + 30_000,
+      etag: 'v1'
+    }
+    const entry = {
+      index: 0,
+      itemId: item.id,
+      blobId: item.id,
+      name: item.name,
+      mimeType: item.mimeType,
+      sourceUrl,
+      remoteSource
+    }
+    const input = {
+      playlist: [item],
+      currentIndex: 0,
+      snapshot: { id: 'snapshot', createdAt: 1, entries: [entry] }
+    }
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json(document))
+    try {
+      const payload = await buildFileProjectionPayloadWithEditableSlide(input)
+      expect(payload?.editablePresentation?.slide.id).toBe(document.slideOrder[0])
+      expect(payload).not.toHaveProperty('streamUrl')
+      expect(item.url).toBe('blob:remote')
+      await buildFileProjectionPayloadWithEditableSlide(input)
+      expect(fetcher).toHaveBeenCalledTimes(1)
+      await expect(
+        buildFileProjectionPayloadWithEditableSlide({
+          ...input,
+          playlist: [{ ...item, sourceExpiresAt: Date.now() - 1 }]
+        })
+      ).rejects.toThrow('expired')
+      const now = vi.spyOn(Date, 'now')
+      try {
+        now.mockReturnValue(remoteSource.expiresAt)
+        await expect(buildFileProjectionPayloadWithEditableSlide(input)).rejects.toThrow('expired')
+        now.mockReturnValue(remoteSource.expiresAt - 1)
+        input.snapshot.entries = [{ ...entry }]
+        fetcher.mockImplementationOnce(async () => {
+          now.mockReturnValue(remoteSource.expiresAt)
+          return Response.json(document)
+        })
+        await expect(buildFileProjectionPayloadWithEditableSlide(input)).rejects.toThrow('expired')
+      } finally {
+        now.mockRestore()
+      }
+      fetcher.mockResolvedValueOnce(
+        Response.json({
+          ...document,
+          assets: {
+            bad: {
+              id: 'bad',
+              name: 'x',
+              mimeType: 'image/png',
+              dataUrl: 'https://example.invalid/track'
+            }
+          }
+        })
+      )
+      input.snapshot.entries = [{ ...entry, remoteSource: { ...remoteSource, etag: 'v2' } }]
+      await expect(buildFileProjectionPayloadWithEditableSlide(input)).rejects.toThrow(
+        'Invalid portable presentation'
+      )
+    } finally {
+      fetcher.mockRestore()
+    }
   })
 
   it('includes active editable slide text and image content for projection', async () => {

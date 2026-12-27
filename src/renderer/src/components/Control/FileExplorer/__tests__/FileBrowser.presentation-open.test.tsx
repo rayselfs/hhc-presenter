@@ -139,10 +139,21 @@ describe('FileBrowser presentation open behavior', () => {
   })
 
   it.each([
+    {
+      kind: 'LINE deck',
+      name: 'Sunday.lpdeck',
+      mimeType: EDITABLE_PRESENTATION_MIME_TYPE,
+      parentId: 'hhc-line:user-1:collection:group-1'
+    },
     { kind: 'image', name: 'Photo.png', mimeType: 'image/png' },
     { kind: 'video', name: 'Clip.mp4', mimeType: 'video/mp4' }
   ])('starts a ready $kind projection and enters Media when double-clicked', async (media) => {
-    const item = makeFile({ id: `${media.kind}-1`, name: media.name, mimeType: media.mimeType })
+    const item = makeFile({
+      id: `${media.kind}-1`,
+      parentId: media.parentId ?? FILE_EXPLORER_ROOT_ID,
+      name: media.name,
+      mimeType: media.mimeType
+    })
     mocks.startMediaProjection.mockResolvedValue({
       summary: { ready: 1, preparing: 0, unsupported: 0, missing: 0, failed: 0 },
       items: [
@@ -156,6 +167,7 @@ describe('FileBrowser presentation open behavior', () => {
       ]
     })
     await renderWithItems([item])
+    expect(mocks.startMediaProjection).not.toHaveBeenCalled()
 
     await act(async () => {
       fireEvent.doubleClick(screen.getByText(media.name))

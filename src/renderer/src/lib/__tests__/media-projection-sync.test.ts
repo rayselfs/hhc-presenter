@@ -5,7 +5,8 @@ import {
   createBlankEditablePresentationDocument,
   createTextElement
 } from '@renderer/lib/editable-presentation'
-import { EDITABLE_PRESENTATION_MIME_TYPE } from '@renderer/lib/presentation-media'
+import { makeLinePresentationRoot } from '@renderer/test/presentation-fixtures'
+import { EDITABLE_PRESENTATION_MIME_TYPE, PPTX_MIME_TYPE } from '@renderer/lib/presentation-media'
 import type { PresentationEditorSession } from '@renderer/lib/presentation-editor-session'
 import { useMediaProjectionStore } from '@renderer/stores/media-projection'
 import { useFileExplorerStore } from '@renderer/stores/file-explorer'
@@ -19,6 +20,8 @@ const registryMocks = vi.hoisted(() => ({
   get: vi.fn(),
   finalizeAndFlush: vi.fn()
 }))
+const mockLoadFailed = vi.hoisted(() => vi.fn())
+vi.mock('@heroui/react/toast', () => ({ toast: { danger: mockLoadFailed } }))
 const mockProject = vi.fn()
 const mockStartProjection = vi.fn<
   (owner: string, messages: Array<['file:show', ProjectionPayload<'file:show'>]>) => Promise<void>
@@ -29,7 +32,11 @@ const remoteMocks = vi.hoisted(() => ({
   ensurePersistent: vi.fn()
 }))
 const payloadMocks = vi.hoisted(() => ({ fallback: vi.fn() }))
-const projectionState = { activeOwner: 'media' as 'media' | 'timer' | 'bible', intentRevision: 0 }
+const projectionState = {
+  empty: false,
+  activeOwner: 'media' as 'media' | 'timer' | 'bible',
+  intentRevision: 0
+}
 
 vi.mock('@renderer/contexts/ProjectionContext', () => ({
   useProjection: () => ({
@@ -37,10 +44,13 @@ vi.mock('@renderer/contexts/ProjectionContext', () => ({
     startProjection: mockStartProjection,
     stopProjection: mockStopProjection,
     getProjectionIntentRevision: () => projectionState.intentRevision,
-    getProjectionSnapshot: () => ({
-      owner: projectionState.activeOwner,
-      media: { show: { itemId: useMediaProjectionStore.getState().currentItem()?.id } }
-    }),
+    getProjectionSnapshot: () =>
+      projectionState.empty
+        ? null
+        : {
+            owner: projectionState.activeOwner,
+            media: { show: { itemId: useMediaProjectionStore.getState().currentItem()?.id } }
+          },
     activeOwner: projectionState.activeOwner
   })
 }))
@@ -161,6 +171,7 @@ beforeEach(() => {
   registryMocks.finalizeAndFlush.mockReset()
   Object.defineProperty(window, 'api', { configurable: true, value: undefined })
   projectionState.activeOwner = 'media'
+  projectionState.empty = false
   projectionState.intentRevision = 0
   registryMocks.get.mockReturnValue(undefined)
   registryMocks.finalizeAndFlush.mockResolvedValue(null)
@@ -186,6 +197,120 @@ afterEach(() => {
   cleanup()
   vi.useRealTimers()
   resetMediaProjectionPreflightForTests()
+})
+
+describe('LINE deck projection access', () => {
+  const auth = {
+    getSession: () => ({ userId: 'user-1', displayName: 'Ada', roles: [] }),
+    getAccessToken: vi.fn(),
+    refreshAfterUnauthorized: vi.fn(),
+    endSession: vi.fn()
+  }
+
+  it.each(['download', 'parse'])(
+    'returns to files after a LINE LPDECK %s failure',
+    async (stage) => {
+      const root = makeLinePresentationRoot()
+      const item = {
+        ...setRemotePresentationItem('deck.lpdeck', EDITABLE_PRESENTATION_MIME_TYPE),
+        parentId: root.id
+      }
+      useMediaProjectionStore.setState({ playlist: [item] })
+      useFileExplorerStore.setState({ folders: { [root.id]: root }, items: { [item.id]: item } })
+      if (stage === 'download')
+        remoteMocks.prepare.mockRejectedValueOnce(new HhcAssetApiError('retryable', 503))
+      else payloadMocks.fallback.mockRejectedValueOnce(new Error('Invalid document'))
+      projectionState.empty = true
+      renderSync({ auth })
+      await waitFor(() => expect(mockLoadFailed).toHaveBeenCalledOnce())
+      expect(useMediaProjectionStore.getState().currentItem()).toBeNull()
+      expect(mockStopProjection).toHaveBeenCalledOnce()
+      expect(mockStartProjection).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(['media', 'timer', 'bible'] as const)(
+    'ends a pending LINE deck on logout while %s owns projection',
+    async (owner) => {
+      const root = makeLinePresentationRoot()
+      const item = {
+        ...setRemotePresentationItem('deck.lpdeck', EDITABLE_PRESENTATION_MIME_TYPE),
+        parentId: root.id
+      }
+      useMediaProjectionStore.setState({ playlist: [item] })
+      useFileExplorerStore.setState({ folders: { [root.id]: root }, items: { [item.id]: item } })
+      remoteMocks.prepare.mockReturnValueOnce(deferred<null>().promise)
+      let loggedIn = true
+      const view = renderSync({
+        auth: { ...auth, getSession: () => (loggedIn ? auth.getSession() : null) }
+      })
+      await waitFor(() => expect(remoteMocks.prepare).toHaveBeenCalledOnce())
+      projectionState.activeOwner = owner
+      loggedIn = false
+      view.rerender()
+      expect(mockStopProjection).toHaveBeenCalledTimes(owner === 'media' ? 1 : 0)
+      expect(useMediaProjectionStore.getState().currentItem()).toBeNull()
+    }
+  )
+
+  it('tracks only the active LINE deck deadline after switching files', () => {
+    vi.useFakeTimers()
+    const root = makeLinePresentationRoot()
+    const a = {
+      ...makeFile('a', 'a.pptx', PPTX_MIME_TYPE),
+      parentId: root.id,
+      sourceExpiresAt: Date.now() + 1000
+    }
+    const b = { ...a, id: 'b', url: 'blob:b', sourceExpiresAt: Date.now() + 2000 }
+    useFileExplorerStore.setState({ folders: { [root.id]: root }, items: { a, b } })
+    useMediaProjectionStore.setState({ playlist: [a] })
+    renderSync({ auth })
+    act(() => useMediaProjectionStore.setState({ playlist: [b] }))
+    act(() => vi.advanceTimersByTime(1000))
+    expect(useMediaProjectionStore.getState().currentItem()?.id).toBe('b')
+    act(() => vi.advanceTimersByTime(1000))
+    expect(useMediaProjectionStore.getState().currentItem()).toBeNull()
+  })
+
+  it.each([
+    ['Sunday.pptx', PPTX_MIME_TYPE],
+    ['Sunday.lpdeck', EDITABLE_PRESENTATION_MIME_TYPE]
+  ])('blocks offline LINE %s when the folder is already paused', async (name, mimeType) => {
+    const root = makeLinePresentationRoot('paused')
+    const item = {
+      ...makeFile('deck', name, mimeType),
+      parentId: root.id
+    }
+    useFileExplorerStore.setState({ folders: { [root.id]: root }, items: { [item.id]: item } })
+    useMediaProjectionStore.setState({ isPresenting: false })
+    renderSync({ auth })
+    await act(async () => {
+      expect(await useMediaProjectionStore.getState().startPresentation([item], 0)).toEqual({
+        status: 'blocked'
+      })
+    })
+    expect(payloadMocks.fallback).not.toHaveBeenCalled()
+    expect(mockStartProjection).not.toHaveBeenCalled()
+  })
+
+  it('clears the remote marker after a LINE deck becomes available offline', async () => {
+    const root = makeLinePresentationRoot()
+    const item = { ...setRemotePresentationItem('Sunday.pptx', PPTX_MIME_TYPE), parentId: root.id }
+    useMediaProjectionStore.setState({ playlist: [item] })
+    useFileExplorerStore.setState({ folders: { [root.id]: root }, items: { [item.id]: item } })
+    remoteMocks.prepare.mockResolvedValueOnce(null)
+    renderSync({ auth })
+    await waitFor(() => expect(mockStartProjection).toHaveBeenCalledOnce())
+    const entry = useMediaProjectionStore.getState().snapshot!.entries[0]
+    expect(entry.sourceUrl).toBe(item.url)
+    expect(entry).not.toHaveProperty('remoteItem')
+    expect(entry).not.toHaveProperty('remoteSource')
+    act(() =>
+      useFileExplorerStore.setState({ folders: { [root.id]: makeLinePresentationRoot('paused') } })
+    )
+    expect(mockStopProjection).toHaveBeenCalledOnce()
+    expect(useMediaProjectionStore.getState().currentItem()).toBeNull()
+  })
 })
 
 describe('media projection sync', () => {

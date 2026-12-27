@@ -6,7 +6,10 @@ import { useNavigate } from 'react-router-dom'
 import MediaPresenter from '@renderer/components/Control/FileExplorer/Presenter/MediaPresenter'
 import { useProjection } from '@renderer/contexts/ProjectionContext'
 import { closeProjectionAndMediaSession } from '@renderer/lib/projection-actions'
-import { getPresentationWorkspacePath, isPresentationItem } from '@renderer/lib/presentation-media'
+import {
+  getPresentationWorkspacePath,
+  isPresentationWorkspaceItem
+} from '@renderer/lib/presentation-media'
 import { useMediaProjectionStore } from '@renderer/stores/media-projection'
 
 export default function MediaWorkspacePage(): React.JSX.Element {
@@ -25,7 +28,7 @@ export default function MediaWorkspacePage(): React.JSX.Element {
   useEffect(() => {
     if (isPresenting) {
       returnPathRef.current =
-        currentItem && isPresentationItem(currentItem)
+        currentItem && isPresentationWorkspaceItem(currentItem)
           ? getPresentationWorkspacePath(currentItem.id)
           : filesPath
     } else {
