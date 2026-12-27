@@ -379,6 +379,15 @@ it('rejects an oversized image before replacing the saved revision', async () =>
   expect((await (await openFileExplorerDB()).get('file-blobs', 'deck-source'))?.revision).toBe(1)
 })
 
+it('persists a draft without changing the source identity', async () => {
+  const db = await openFileExplorerDB()
+  await db.put('presentation-drafts', { id: item.id, item, document: initialDocument, revision: 1 })
+  const saved = await persistEditablePresentationRevision(createWrite())
+  expect(saved).toEqual({ revision: 4, mirrorWarnings: [] })
+  expect(await db.get('presentation-drafts', item.id)).toMatchObject({ revision: 4 })
+  expect(await db.get('folder-items', item.id)).toBeUndefined()
+})
+
 it('keeps a recoverable draft unchanged when an image cannot be reloaded', async () => {
   const db = await openFileExplorerDB()
   await db.put('presentation-drafts', { id: item.id, item, document: initialDocument, revision: 1 })

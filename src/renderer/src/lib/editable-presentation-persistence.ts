@@ -50,7 +50,7 @@ export async function persistEditablePresentationRevision(
 ): Promise<EditablePresentationRevisionResult> {
   const body = serializePortablePresentation(write.document)
   if (await persistDraftRevision(write.itemId, write.document, write.revision, write.catalogName))
-    return { revision: write.revision, mirrorWarnings: [], detached: catalog }
+    return { revision: write.revision, mirrorWarnings: [] }
   await validatePptxSource(write.document)
   validatePortablePresentation(write.document)
   const dependencies = { ...defaultDependencies, ...overrides }
