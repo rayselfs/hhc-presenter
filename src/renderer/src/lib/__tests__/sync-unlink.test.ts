@@ -8,6 +8,7 @@ import {
   unlinkSyncConnectionFromApp,
   unlinkSyncRootFolderFromApp
 } from '../sync-unlink'
+import { clearUnpinnedSyncCache } from '../media-storage-cleanup'
 import { openFileExplorerDB, resetFileExplorerDBForTests } from '../file-explorer-db'
 import {
   getProviderConnection,
@@ -152,6 +153,10 @@ describe('sync unlink', () => {
       expect(
         await getSyncEntryByRemoteItem(entry.providerConnectionId, entry.remoteItemId)
       ).toMatchObject({ status: 'deleted-pending-release' })
+      expect((await clearUnpinnedSyncCache()).deletedSyncBlobIds).toEqual([])
+      await expect(
+        putSyncEntry({ ...entry, status: 'remote-only', blobId: undefined }, entry)
+      ).rejects.toThrow('changed during cleanup')
       if (reauthorized) await putSyncEntry({ ...entry, etag: 'new' })
       mockCleanupFileResources.mockClear()
       await recoverPendingSyncResourceCleanups()

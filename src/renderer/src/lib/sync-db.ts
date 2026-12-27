@@ -334,12 +334,23 @@ export async function putSyncEntry(
     id?: string
     createdAt?: number
     updatedAt?: number
-  }
+  },
+  expected?: SyncEntryRecord
 ): Promise<SyncEntryRecord> {
   const db = await getSyncDB()
   const tx = db.transaction('sync-entries', 'readwrite')
   const remoteLookupKey = createRemoteKey(record.providerConnectionId, record.remoteItemId)
   const existing = await tx.store.index('by-remote-item').get(remoteLookupKey)
+  if (
+    expected &&
+    (existing?.id !== expected.id ||
+      existing.updatedAt !== expected.updatedAt ||
+      existing.status !== expected.status ||
+      existing.blobId !== expected.blobId)
+  ) {
+    await tx.done
+    throw new Error('Sync entry changed during cleanup')
+  }
   const now = Date.now()
   const value = {
     ...record,

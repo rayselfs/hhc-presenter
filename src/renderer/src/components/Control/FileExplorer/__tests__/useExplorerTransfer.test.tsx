@@ -137,6 +137,13 @@ it.each(['cancel', 'account', 'clipboard', 'complete'] as const)(
       await blocked
     })
     load.mockRestore()
+    if (action === 'clipboard') {
+      await waitFor(() => expect(useExplorerView.getState().transfer).toBeNull())
+      expect(await db.getAll('folder-items')).toHaveLength(4)
+      expect(useExplorerView.getState().clipboard).toBe(next)
+      expect(clearSelection).not.toHaveBeenCalled()
+      return
+    }
     if (action === 'complete') {
       await waitFor(() => expect(clearSelection).toHaveBeenCalledTimes(1))
       expect(await db.getAll('folder-records')).toHaveLength(3)
@@ -155,3 +162,26 @@ it.each(['cancel', 'account', 'clipboard', 'complete'] as const)(
     }
   }
 )
+
+it('finishes the original batch after the clipboard changes following the first commit', async () => {
+  const db = await openFileExplorerDB()
+  await db.put('file-blobs', { ...blob, id: 'second' })
+  const next = copy()
+  useExplorerView.getState().setClipboard({ mode: 'copy', itemIds: new Set(['first', 'second']) })
+  const stop = useFileExplorerStore.subscribe((state) => {
+    if (state._itemsArray.length === 3) {
+      stop()
+      useExplorerView.getState().setClipboard(next)
+    }
+  })
+  try {
+    render(<Explorer />)
+    await userEvent.click(screen.getByText('Paste'))
+    await waitFor(() => expect(useExplorerView.getState().transfer).toBeNull())
+    expect(useExplorerView.getState().clipboard).toBe(next)
+    expect(await db.getAll('folder-items')).toHaveLength(4)
+    expect(clearSelection).not.toHaveBeenCalled()
+  } finally {
+    stop()
+  }
+})

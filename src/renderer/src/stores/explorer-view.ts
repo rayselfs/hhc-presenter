@@ -47,7 +47,7 @@ export const useExplorerView = create<ExplorerRuntime>((set) => ({
   setClipboard: (action) =>
     set((state) => {
       const clipboard = typeof action === 'function' ? action(state.clipboard) : action
-      return clipboard === state.clipboard ? state : { clipboard, transfer: null }
+      return clipboard === state.clipboard ? state : { clipboard }
     })
 }))
 

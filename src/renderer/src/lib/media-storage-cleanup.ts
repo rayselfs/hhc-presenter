@@ -71,7 +71,8 @@ export async function clearUnpinnedSyncCache(): Promise<MediaStorageCleanupResul
 
   for (const entry of entries) {
     if (!entry.blobId) continue
-    if (!['available-offline', 'outdated', 'deleted-pending-release'].includes(entry.status)) {
+    // Revocation owns pending releases. Changing their status would cancel recovery on restart.
+    if (!['available-offline', 'outdated'].includes(entry.status)) {
       continue
     }
     if (isMediaResourceLocked(entry.blobId)) continue
@@ -83,7 +84,12 @@ export async function clearUnpinnedSyncCache(): Promise<MediaStorageCleanupResul
           entry.providerConnectionId,
           entry.remoteItemId
         )
-        if (!current || current.blobId !== entry.blobId || current.updatedAt !== entry.updatedAt)
+        if (
+          !current ||
+          current.status !== entry.status ||
+          current.blobId !== entry.blobId ||
+          current.updatedAt !== entry.updatedAt
+        )
           return
         const preference = await getSyncEntryPreference(
           current.providerConnectionId,
@@ -104,12 +110,15 @@ export async function clearUnpinnedSyncCache(): Promise<MediaStorageCleanupResul
         )
           return
         await deleteFileBlob(db, entry.blobId!)
-        await putSyncEntry({
-          ...current,
-          blobId: undefined,
-          size: undefined,
-          status: 'remote-only'
-        })
+        await putSyncEntry(
+          {
+            ...current,
+            blobId: undefined,
+            size: undefined,
+            status: 'remote-only'
+          },
+          current
+        )
         deletedSyncBlobIds.push(entry.blobId!)
       },
       { defer: false }

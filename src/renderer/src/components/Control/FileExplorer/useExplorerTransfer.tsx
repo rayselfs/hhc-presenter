@@ -20,7 +20,7 @@ import {
 import { isFolderReadOnlyBySyncLink, isPersonalRootFolder } from '@renderer/lib/sync-readonly'
 import type { ClipboardState } from '@renderer/lib/createFolderContextMenu'
 
-// A transfer belongs to the current clipboard/account, even while FilesPage is unmounted.
+// A running transfer belongs to the account, even after navigation or copying a new selection.
 let running: AbortController | null = null
 useExplorerView.subscribe((state, previous) => {
   if (previous.transfer && !state.transfer) {
@@ -55,7 +55,7 @@ export function useExplorerTransfer(clearSelection: () => void): {
         return
       }
 
-      const previous = useExplorerView.getState().transfer
+      const { transfer: previous, clipboard: startingClipboard } = useExplorerView.getState()
       const completed =
         previous?.retrySource === source && previous.destination === destination
           ? previous.completed
@@ -145,9 +145,10 @@ export function useExplorerTransfer(clearSelection: () => void): {
       } catch {
         if (!controller.signal.aborted) toast.danger(t('fileExplorer.catalogError'))
       } finally {
-        // An account switch or an explicit new clipboard supersedes late completions.
+        // An account switch supersedes late completions.
         if (running === controller) {
           running = null
+          const sameClipboard = startingClipboard === useExplorerView.getState().clipboard
           const retrySource = { ...source, itemIds: remaining }
           useExplorerView.setState(({ clipboard }) => ({
             transfer: remaining.size ? { ...result, retrySource, active: null } : null,
@@ -162,6 +163,7 @@ export function useExplorerTransfer(clearSelection: () => void): {
           }))
           if (
             !remaining.size &&
+            sameClipboard &&
             useFileExplorerStore.getState().currentFolderId === initial.currentFolderId
           )
             clearSelection()
