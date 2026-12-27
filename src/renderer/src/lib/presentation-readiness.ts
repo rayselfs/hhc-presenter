@@ -188,6 +188,11 @@ async function analyzePresentationItem(
   ) {
     return { itemId: item.id, blobId, status: 'missing', reason: 'missing-source', support: null }
   }
+  if (
+    item.sourceExpiresAt !== undefined &&
+    (!Number.isFinite(item.sourceExpiresAt) || item.sourceExpiresAt <= Date.now())
+  )
+    return { itemId: item.id, blobId, status: 'failed', reason: 'auth-required', support: null }
   if (syncEntry && syncEntry.status !== 'available-offline') {
     if (
       (connection?.providerType === 'hhc-line' || connection?.providerType === 'hhc-share') &&

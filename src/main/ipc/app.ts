@@ -5,6 +5,8 @@ import path from 'path'
 import fs from 'fs'
 import type { WindowManager } from '../windowManager'
 import type { HhcAuthService } from './hhc-auth'
+import { stopVlc } from './projection-vlc'
+import { resetVideoStorage } from './video-remux'
 import { isMainWindow } from './validate'
 
 async function clearMainProcessUserData(
@@ -15,6 +17,9 @@ async function clearMainProcessUserData(
   const userData = app.getPath('userData')
   for (const entry of [
     'native-files',
+    'video-remux-cache',
+    'hhc-asset-leases',
+    'hhc-source-policies',
     'local-sync-connections.json',
     'openai-speech-key.enc',
     'speech-api-key-azure.enc',
@@ -48,7 +53,9 @@ export function registerAppIpc(
 
   ipcMain.handle('app:clear-user-data', async (event) => {
     if (!isMainWindow(wm, event)) return
-    await clearMainProcessUserData(hhcAuthService, oneDriveService)
+    wm.closeProjection()
+    await stopVlc({ force: true })
+    await resetVideoStorage(() => clearMainProcessUserData(hhcAuthService, oneDriveService))
   })
 
   ipcMain.handle('app:select-directory', async (event) => {

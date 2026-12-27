@@ -1,6 +1,7 @@
 import type { FileItemRecord, FolderRecord } from '@shared/types/folder'
 import type { SharedFolderRoot } from '@shared/personal-cloud'
-import type { HhcLineCloudAuth } from './cloud-provider'
+import { createSyncRefreshGuard } from './sync-refresh-lifetime'
+import type { CloudRefreshSummary, HhcLineCloudAuth } from './cloud-provider'
 import { createPersonalCloudProvider } from './personal-cloud-provider'
 import {
   PersonalShareProvider,
@@ -10,7 +11,11 @@ import {
 import { useFileExplorerStore } from '@renderer/stores/file-explorer'
 import { useSettingsStore } from '@renderer/stores/settings'
 import { isElectron } from './env'
-import { collectAvailableFileBlobIds, openFileExplorerDB } from './file-explorer-db'
+import {
+  collectAvailableFileBlobIds,
+  isFileBlobAvailable,
+  openFileExplorerDB
+} from './file-explorer-db'
 import {
   getSyncCursor,
   getProviderConnection,
@@ -18,16 +23,22 @@ import {
   deletePendingShareLeave,
   listPendingShareLeaves,
   listSyncEntriesByProviderConnection,
+  listSyncOfflinePolicyOverrides,
   putPendingShareLeave,
   putSyncCursor,
   putSyncEntry
 } from './sync-db'
-import { applySyncRefreshPlan, buildSyncRefreshPlan, collectSyncChangePages } from './sync-refresh'
+import {
+  applySyncRefreshPlan,
+  buildSyncRefreshPlan,
+  buildSyncDeltaRefreshPlan,
+  collectSyncChangePages
+} from './sync-refresh'
 import { dispatchPlannedSyncDownloads } from './sync-transfer-dispatch'
 import { refreshImportedMediaAssets } from './sync-media-preparation'
 import { unlinkSyncRootFolderFromApp } from './sync-unlink'
 import { getBlobId } from './blob-identity'
-import { enqueueSyncDownload } from './sync-download-queue'
+import { cancelSyncDownloadsAndWait, enqueueSyncDownload } from './sync-download-queue'
 
 export function personalShareContainerId(recipientId: string): string {
   return `hhc-share-root:${recipientId}`
@@ -94,14 +105,17 @@ async function importOrRefresh(
   auth: HhcLineCloudAuth,
   recipientId: string,
   shared: SharedFolderRoot,
-  index: number
-): Promise<Set<string>> {
+  index: number,
+  forceRetry = false
+): Promise<{ reachable: string[]; summary: CloudRefreshSummary }> {
+  const generation = auth.getAuthGeneration?.()
+  const isCurrent = (): boolean =>
+    auth.getSession()?.userId === recipientId && auth.getAuthGeneration?.() === generation
   const connectionId = personalShareConnectionId(recipientId)
   const rootRemoteFolderId = personalShareRemoteId(shared.grantId, shared.root.id)
   const rootId = localRootId(recipientId, shared.grantId)
   const db = await openFileExplorerDB()
-  const current = useFileExplorerStore.getState()
-  const existing = current.folders[rootId]
+  const existing = await db.get('folder-records', rootId)
   const offlinePolicy = useSettingsStore.getState().defaultSyncOfflinePolicy
   const root: FolderRecord = {
     ...(existing ?? { id: rootId, createdAt: Date.now(), expiresAt: null }),
@@ -120,21 +134,22 @@ async function importOrRefresh(
   const provider = await createPersonalShareProvider(auth, recipientId)
   await provider.connect()
   const cursor = await getSyncCursor(connectionId, rootRemoteFolderId)
-  const scan = await collectSyncChangePages(
+  // Rebuild pre-v2 cursors once. Older clients may have discarded an unchanged snapshot.
+  let scan = await collectSyncChangePages(
     provider,
     connectionId,
     rootRemoteFolderId,
-    cursor?.cursor
+    existing && cursor?.cursor.startsWith('v2:steady:') ? cursor.cursor.slice(3) : undefined
   )
   if (auth.getSession()?.userId !== recipientId) throw new Error('HHC account changed')
-  const [folders, items, entries, blobs] = await Promise.all([
+  const [folders, items, entries] = await Promise.all([
     db.getAll('folder-records'),
     db.getAll('folder-items'),
-    listSyncEntriesByProviderConnection(connectionId),
-    db.getAll('file-blobs')
+    listSyncEntriesByProviderConnection(connectionId)
   ])
   const rootEntries = entries.filter((entry) => entry.remoteItemId.startsWith(`${shared.grantId}:`))
-  const plan = buildSyncRefreshPlan({
+  const input: Parameters<typeof buildSyncRefreshPlan>[0] = {
+    forceRetry,
     providerConnectionId: connectionId,
     providerType: 'hhc-share',
     rootFolder: root,
@@ -144,9 +159,23 @@ async function importOrRefresh(
     existingFolders: folders,
     existingItems: items.filter((item): item is FileItemRecord => item.type === 'file'),
     existingEntries: rootEntries,
-    existingBlobIds: await collectAvailableFileBlobIds(blobs),
+    offlinePolicyOverrides: await listSyncOfflinePolicyOverrides(connectionId),
+    existingBlobIds: await collectAvailableFileBlobIds(rootEntries),
     remoteItems: scan.remoteItems
-  })
+  }
+  const delta = scan.usedCursor ? buildSyncDeltaRefreshPlan(input) : null
+  if (delta?.needsFullScan) {
+    scan = await collectSyncChangePages(provider, connectionId, rootRemoteFolderId)
+    input.remoteItems = scan.remoteItems
+  }
+  const plan = delta && !delta.needsFullScan ? delta : buildSyncRefreshPlan(input)
+  for (const entry of plan.removedEntries) {
+    await cancelSyncDownloadsAndWait({
+      providerConnectionId: connectionId,
+      remoteItemId: entry.remoteItemId
+    })
+  }
+  if (!isCurrent()) throw new Error('HHC account changed')
   plan.folders = plan.folders.map((folder) => ({ ...folder, sharedRecipientId: recipientId }))
   plan.items = plan.items.map((item) => ({ ...item, sharedRecipientId: recipientId }))
   await putSyncEntry({
@@ -158,17 +187,20 @@ async function importOrRefresh(
     folderId: root.id,
     status: 'remote-only'
   })
-  await applySyncRefreshPlan(plan)
+  await applySyncRefreshPlan(plan, [], existing)
+  if (!isCurrent()) throw new Error('HHC account changed')
   if (scan.nextCursor) {
     await putSyncCursor({
       providerConnectionId: connectionId,
       remoteFolderId: rootRemoteFolderId,
-      cursor: scan.nextCursor,
+      cursor: `v2:${scan.nextCursor}`,
       updatedAt: Date.now()
     })
   }
   await db.put('folder-records', root)
+  if (!isCurrent()) throw new Error('HHC account changed')
   publish(root)
+  const active = createSyncRefreshGuard(root)
   dispatchPlannedSyncDownloads({
     provider,
     providerConnectionId: connectionId,
@@ -177,12 +209,30 @@ async function importOrRefresh(
     plan,
     remoteItems: scan.remoteItems,
     existingEntries: rootEntries,
-    canCommit: () => auth.getSession()?.userId === recipientId,
+    canCommit: () => isCurrent() && active(),
     onDownloaded: (item, canCommit) => refreshImportedMediaAssets([item], canCommit)
   })
-  return new Set(
-    scan.remoteItems.map((item) => item.remoteItemId.slice(item.remoteItemId.indexOf(':') + 1))
-  )
+  const visible = scan.usedCursor
+    ? rootEntries.filter((entry) => entry.status !== 'deleted-pending-release')
+    : scan.remoteItems
+  return {
+    reachable: visible.map((item) => item.remoteItemId.slice(shared.grantId.length + 1)),
+    summary: {
+      connectionId,
+      rootFolderId: rootId,
+      updatedItemCount: plan.items.length,
+      removedItemCount: plan.removedItemIds.length,
+      removedFolderCount: plan.removedFolderIds.length,
+      downloadedCount: 0,
+      failedFileCount: plan.syncEntries.filter(
+        (entry) => entry.status === 'failed' || entry.status === 'insufficient-storage'
+      ).length,
+      disabledFileCount: plan.disabledCount,
+      pendingFileCount: plan.fileTransfers.length,
+      changedCount: plan.items.length + plan.folders.length + plan.removedEntries.length,
+      usedCursor: scan.usedCursor
+    }
+  }
 }
 
 async function suppressCoveredRoot(folder: FolderRecord): Promise<void> {
@@ -206,6 +256,32 @@ async function suppressCoveredRoot(folder: FolderRecord): Promise<void> {
 
 export async function reconcilePersonalShares(auth: HhcLineCloudAuth): Promise<string> {
   const recipientId = requireSession(auth).userId
+  await navigator.locks.request(personalShareConnectionId(recipientId), () =>
+    reconcile(auth, recipientId)
+  )
+  return personalShareContainerId(recipientId)
+}
+
+export async function refreshPersonalShareFolder(
+  auth: HhcLineCloudAuth,
+  rootFolderId: string,
+  options: { forceRetry?: boolean } = {}
+): Promise<CloudRefreshSummary> {
+  const recipientId = requireSession(auth).userId
+  const summary = await navigator.locks.request(personalShareConnectionId(recipientId), () =>
+    reconcile(auth, recipientId, rootFolderId, options.forceRetry)
+  )
+  if (!summary) throw new Error('Shared folder is unavailable')
+  return summary
+}
+
+async function reconcile(
+  auth: HhcLineCloudAuth,
+  recipientId: string,
+  rootFolderId?: string,
+  forceRetry = false
+): Promise<CloudRefreshSummary | undefined> {
+  if (auth.getSession()?.userId !== recipientId) throw new Error('HHC account changed')
   const cloud = createPersonalCloudProvider(auth, recipientId)
   for (const pending of await listPendingShareLeaves(recipientId)) {
     await cloud.leaveSharedFolder(pending.grantId)
@@ -228,7 +304,7 @@ export async function reconcilePersonalShares(auth: HhcLineCloudAuth): Promise<s
   await db.put('folder-records', container)
   publish(container)
   const active = new Set(roots.map((root) => localRootId(recipientId, root.grantId)))
-  const stale = Object.values(useFileExplorerStore.getState().folders).filter(
+  const stale = (await db.getAll('folder-records')).filter(
     (folder) =>
       folder.sharedRecipientId === recipientId &&
       folder.id.startsWith(`hhc-share-folder:${recipientId}:`) &&
@@ -236,18 +312,56 @@ export async function reconcilePersonalShares(auth: HhcLineCloudAuth): Promise<s
       !active.has(folder.id)
   )
   const reachable = new Set<string>()
+  let summary: CloudRefreshSummary | undefined
+  let failure: unknown
   for (const [index, root] of roots.entries()) {
-    for (const itemId of await importOrRefresh(auth, recipientId, root, index)) {
-      reachable.add(itemId)
+    const id = localRootId(recipientId, root.grantId)
+    if (rootFolderId && active.has(rootFolderId) && id !== rootFolderId) continue
+    try {
+      const result = await importOrRefresh(
+        auth,
+        recipientId,
+        root,
+        index,
+        forceRetry && id === rootFolderId
+      )
+      if (id === rootFolderId) summary = result.summary
+      for (const itemId of result.reachable) reachable.add(itemId)
+    } catch (error) {
+      if (auth.getSession()?.userId !== recipientId) throw error
+      if (
+        error &&
+        typeof error === 'object' &&
+        'classification' in error &&
+        error.classification === 'access-revoked'
+      ) {
+        const revoked = useFileExplorerStore.getState().folders[id]
+        if (revoked) await unlinkSyncRootFolderFromApp(revoked)
+      }
+      const cached = await listSyncEntriesByProviderConnection(
+        personalShareConnectionId(recipientId)
+      )
+      for (const entry of cached) {
+        if (
+          entry.status !== 'deleted-pending-release' &&
+          entry.remoteItemId.startsWith(`${root.grantId}:`)
+        ) {
+          reachable.add(entry.remoteItemId.slice(root.grantId.length + 1))
+        }
+      }
+      failure ??= error
     }
   }
   for (const folder of stale) {
+    if (rootFolderId && folder.id !== rootFolderId) continue
+    if (auth.getSession()?.userId !== recipientId) throw new Error('HHC account changed')
     const remoteRootId = folder.syncLink!.remoteFolderId
     const itemId = remoteRootId.slice(remoteRootId.indexOf(':') + 1)
     if (reachable.has(itemId)) await suppressCoveredRoot(folder)
     else await unlinkSyncRootFolderFromApp(folder)
   }
-  return containerId
+  if (failure) throw failure
+  return summary
 }
 
 export async function leavePersonalShare(
@@ -258,18 +372,22 @@ export async function leavePersonalShare(
   if (folder.sharedRecipientId !== recipientId || folder.syncLink?.providerType !== 'hhc-share') {
     throw new Error('Shared folder is unavailable')
   }
-  const grantId = folder.syncLink.remoteFolderId.split(':', 1)[0]
-  try {
-    await createPersonalCloudProvider(auth, recipientId).leaveSharedFolder(grantId)
-  } catch (error) {
-    if (
-      !(error instanceof TypeError) &&
-      !(error && typeof error === 'object' && 'status' in error && error.status === 0)
-    )
-      throw error
-    await putPendingShareLeave(recipientId, grantId)
-  }
-  await unlinkSyncRootFolderFromApp(folder)
+  await navigator.locks.request(personalShareConnectionId(recipientId), async () => {
+    if (auth.getSession()?.userId !== recipientId || !folder.syncLink)
+      throw new Error('HHC account changed')
+    const grantId = folder.syncLink.remoteFolderId.split(':', 1)[0]
+    try {
+      await createPersonalCloudProvider(auth, recipientId).leaveSharedFolder(grantId)
+    } catch (error) {
+      if (
+        !(error instanceof TypeError) &&
+        !(error && typeof error === 'object' && 'status' in error && error.status === 0)
+      )
+        throw error
+      await putPendingShareLeave(recipientId, grantId)
+    }
+    await unlinkSyncRootFolderFromApp(folder)
+  })
 }
 
 export async function ensurePersonalShareItemAvailableForPresentation(
@@ -280,15 +398,44 @@ export async function ensurePersonalShareItemAvailableForPresentation(
   if (!entry) return null
   const connection = await getProviderConnection(entry.providerConnectionId)
   if (connection?.providerType !== 'hhc-share') return null
-  if (entry.status === 'available-offline') return true
   const recipientId = requireSession(auth).userId
-  if (connection.accountUserId !== recipientId || !entry.parentRemoteItemId) return false
+  if (
+    connection.accountUserId !== recipientId ||
+    item.sharedRecipientId !== recipientId ||
+    !entry.parentRemoteItemId ||
+    entry.status === 'deleted-pending-release'
+  )
+    return false
+  const grantId = entry.remoteItemId.split(':', 1)[0]
+  const db = await openFileExplorerDB()
+  const root = await db.get('folder-records', localRootId(recipientId, grantId))
+  if (!root?.syncLink || root.parentId !== personalShareContainerId(recipientId)) return false
+  const active = createSyncRefreshGuard(root)
+  const generation = auth.getAuthGeneration?.()
+  const canCommit = async (): Promise<boolean> => {
+    if (!(await active())) return false
+    const current = await db.get('folder-items', item.id)
+    return (
+      current?.type === 'file' &&
+      current.sharedRecipientId === recipientId &&
+      !current.deletedAt &&
+      current.url === item.url &&
+      auth.getSession()?.userId === recipientId &&
+      auth.getAuthGeneration?.() === generation
+    )
+  }
+  if (
+    entry.status === 'available-offline' &&
+    entry.blobId === getBlobId(item) &&
+    (await isFileBlobAvailable(entry.blobId))
+  )
+    return canCommit()
   const provider = await createPersonalShareProvider(auth, recipientId)
   const result = await enqueueSyncDownload({
     provider,
     request: {
       providerConnectionId: connection.id,
-      rootRemoteFolderId: entry.parentRemoteItemId,
+      rootRemoteFolderId: root.syncLink.remoteFolderId,
       remoteItemId: entry.remoteItemId,
       targetBlobId: getBlobId(item),
       offlinePolicy: 'on-demand'
@@ -307,7 +454,7 @@ export async function ensurePersonalShareItemAvailableForPresentation(
     },
     previousEntry: entry,
     priority: 'presentation',
-    canCommit: () => auth.getSession()?.userId === recipientId,
+    canCommit,
     onDownloaded: (_result, canCommit) => refreshImportedMediaAssets([item], canCommit)
   })
   return Boolean(result)

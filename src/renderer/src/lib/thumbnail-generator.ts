@@ -104,6 +104,13 @@ export async function generateThumbnail(
     if (canonicalMimeType.startsWith('image/') || canonicalMimeType === 'application/pdf') {
       return await renderCoverThumbnail(file, canonicalMimeType)
     }
+    if (canonicalMimeType === 'application/vnd.hhc.presenter+json') {
+      const { parseEditablePresentation, generateEditablePresentationThumbnail } =
+        await import('./editable-presentation')
+      return generateEditablePresentationThumbnail(
+        await parseEditablePresentation(await file.text())
+      )
+    }
     if (canonicalMimeType.startsWith('video/')) return await generateVideoThumbnail(file)
     if (
       canonicalMimeType ===

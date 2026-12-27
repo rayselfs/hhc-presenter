@@ -1,9 +1,9 @@
-import { useSettingsStore } from '@renderer/stores/settings'
-import { useCurrentFolderDisplay } from '@renderer/stores/file-explorer'
+import { useExplorerView } from '@renderer/stores/explorer-view'
+import { useFileExplorerSearch, useCurrentFolderDisplay } from '@renderer/stores/file-explorer'
 import { useTranslation } from 'react-i18next'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useProjection } from '@renderer/contexts/ProjectionContext'
-import { useCallback } from 'react'
+import { useCallback, useMemo } from 'react'
 import { ButtonGroup } from '@heroui/react/button-group'
 import { Switch } from '@heroui/react/switch'
 import { Label } from '@heroui/react/label'
@@ -30,7 +30,6 @@ import {
 import { EVENTS } from '@renderer/config/events'
 import { useTimerStore } from '@renderer/stores/timer'
 import {
-  useFileExplorerCustomOrder,
   useFileExplorerStore,
   useFavoritesExplorerSettings,
   useTrashExplorerSettings
@@ -85,11 +84,23 @@ export default function Header(): React.JSX.Element {
   const showFavoritesControls = isFavoritesRoute(location.pathname)
   const showTrashControls = isTrashRoute(location.pathname)
   const showExplorerControls = showFilesControls || showFavoritesControls || showTrashControls
-  useSettingsStore((state) => state.timezone)
-  useFileExplorerCustomOrder((state) => state.orders[currentFolderId])
-  const presentableItems = getExplorerProjectionPlaylist(
-    fileItems.filter((item) => item.parentId === currentFolderId && !item.deletedAt)
-  )
+  const view = useExplorerView((state) => state.view)
+  const query = useFileExplorerSearch((state) => state.searchQuery.trim())
+  const presentableItems = useMemo(() => {
+    if (!showFilesControls) return []
+    if (view) return view.folderId === currentFolderId && view.query === query ? view.playlist : []
+    const folder = useFileExplorerStore.getState().folders[currentFolderId]
+    if (
+      query ||
+      folder?.sharedRecipientId ||
+      folder?.personalOwnerId ||
+      location.pathname !== '/files'
+    )
+      return []
+    return getExplorerProjectionPlaylist(
+      fileItems.filter((item) => item.parentId === currentFolderId && !item.deletedAt)
+    )
+  }, [currentFolderId, fileItems, location.pathname, query, showFilesControls, view])
   const projectionHeaderState = getProjectionHeaderState({
     cameraReady,
     pathname: location.pathname,
@@ -133,7 +144,11 @@ export default function Header(): React.JSX.Element {
       biblePayloads,
       presentableItems,
       startMediaPresentation: (items, startIndex) =>
-        useMediaProjectionStore.getState().startPresentationWithReadiness(items, startIndex),
+        view?.selectedIds.length
+          ? useMediaProjectionStore
+              .getState()
+              .startPresentationWithReadiness(items, view.startIndex, { prioritizeStartItem: true })
+          : useMediaProjectionStore.getState().startPresentationWithReadiness(items, startIndex),
       onNoProjectableFiles: () => toast.warning(t('fileExplorer.noProjectableFiles'))
     })
     if (started && isFilesRoute(location.pathname)) navigate('/media')
@@ -144,6 +159,7 @@ export default function Header(): React.JSX.Element {
     location.pathname,
     presentableItems,
     projectionHeaderState.disabled,
+    view,
     navigate,
     startProjection,
     t
@@ -179,6 +195,7 @@ export default function Header(): React.JSX.Element {
   }
 
   const handleBreadcrumbNavigate = (folderId: string | null): void => {
+    useFileExplorerSearch.getState().setSearchQuery('')
     if (folderId === null) {
       navigateToRoot()
     } else {

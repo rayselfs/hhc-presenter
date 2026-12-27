@@ -213,6 +213,7 @@ function reduceReplayableMessage(
           : {
               itemId: show.itemId,
               ...DEFAULT_MEDIA_REPLAY_STATE,
+              volume: show.initialVolume ?? DEFAULT_MEDIA_REPLAY_STATE.volume,
               pan: { ...DEFAULT_MEDIA_REPLAY_STATE.pan }
             }
       return {
@@ -304,6 +305,7 @@ export function createProjectionSessionCoordinator(
   let contentRevision = 0
   let replayedGeneration = 0
   let pendingFileControls: ProjectionPendingFileControls | null = null
+  let seekDeadline = 0
   let disposed = false
   let readyTimer: ReturnType<typeof setTimeout> | null = null
   let waiter: {
@@ -315,6 +317,11 @@ export function createProjectionSessionCoordinator(
 
   const sendReplay = (generation: number): void => {
     if (!snapshot) return
+    if (pendingFileControls?.seekSeconds !== undefined && performance.now() >= seekDeadline) {
+      delete pendingFileControls.seekSeconds
+      if (pendingFileControls.volume === undefined && !pendingFileControls.transport)
+        pendingFileControls = null
+    }
     send('__system:replay', {
       generation,
       snapshot,
@@ -461,6 +468,7 @@ export function createProjectionSessionCoordinator(
               pendingFileControls = { ...pending, transport: 'pause' }
               break
             case 'seek':
+              seekDeadline = performance.now() + 3000
               pendingFileControls = { ...pending, seekSeconds: control.value }
               break
             case 'volume':

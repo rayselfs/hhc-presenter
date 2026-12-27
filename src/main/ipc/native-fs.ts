@@ -2,6 +2,7 @@ import { readNativeSourceDeadline } from '../lib/native-source-policy'
 import { watchHhcSourceDeadline } from '@shared/hhc-assets'
 import { getNativeFilePath, getNativeFsDir } from '../lib/native-storage'
 import { app, ipcMain, protocol } from 'electron'
+import { constants } from 'node:fs'
 import { randomUUID } from 'crypto'
 import { createReadStream, promises as fs } from 'fs'
 import { isAbsolute, join, resolve } from 'path'
@@ -177,6 +178,34 @@ async function createNativeMediaResponse(
 }
 
 export function registerNativeFsHandlers(wm: WindowManager): void {
+  ipcMain.handle('native-fs:copy-file', async (event, sourceId: unknown, targetId: unknown) => {
+    if (!isMainWindow(wm, event)) throw new Error('Unauthorized native file copy')
+    if (!isValidNativeFileId(sourceId) || !isValidNativeFileId(targetId) || sourceId === targetId)
+      throw new Error('Invalid native copy target')
+    const source = getNativeFilePath(sourceId)
+    const destination = getNativeFilePath(targetId)
+    await readNativeSourceDeadline(sourceId)
+    const before = await fs.stat(source)
+    if (!before.isFile()) throw new Error('Invalid native copy source')
+    // The renderer journals the fresh ID before this call and publishes only verified bytes.
+    await fs.copyFile(source, destination, constants.COPYFILE_EXCL)
+    try {
+      const [copied, after] = await Promise.all([fs.stat(destination), fs.stat(source)])
+      if (
+        !copied.isFile() ||
+        copied.size !== before.size ||
+        after.ino !== before.ino ||
+        after.mtimeMs !== before.mtimeMs ||
+        after.size !== before.size
+      )
+        throw new Error('Native copy source changed')
+      await readNativeSourceDeadline(sourceId)
+      return { size: copied.size }
+    } catch (error) {
+      await fs.unlink(destination).catch(() => undefined)
+      throw error
+    }
+  })
   ipcMain.handle(
     'native-fs:import-file',
     async (event, id: unknown, sourcePath: unknown): Promise<{ size: number }> => {

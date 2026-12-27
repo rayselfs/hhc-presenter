@@ -167,7 +167,7 @@ export default function Layout(): React.JSX.Element {
                     <TimerProjectionBridge />
                     <MediaProjectionBridge onHhcAccessRevoked={handleHhcProjectionAccessRevoked} />
                     <LanRemoteBridge />
-                    <ProjectionRecoveryNotice />
+                    <ProjectionRecoveryNotice mediaWorkspace={isMediaWorkspace} />
                   </ConfirmDialogProvider>
                 </ContextMenuProvider>
               </CameraSessionProvider>

@@ -150,7 +150,7 @@ export const GridView = React.memo(function GridView({
   }
 
   return (
-    <div className="overflow-y-auto h-full p-4">
+    <div data-explorer-scroll className="overflow-y-auto h-full p-4">
       <div className={`grid gap-4 ${gridColsClass}`}>
         {items.map((item, index) => {
           const isRenaming = renamingItemId === item.id

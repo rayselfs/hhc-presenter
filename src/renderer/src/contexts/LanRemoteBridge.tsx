@@ -10,13 +10,18 @@ import { useSettingsStore } from '@renderer/stores/settings'
 const SNAPSHOT_INTERVAL_MS = 1000
 
 export default function LanRemoteBridge(): null {
-  const { isProjectionOpen } = useProjection()
+  const { isProjectionOpen, activeOwner, project } = useProjection()
   const enabled = useSettingsStore((state) => state.lanRemote.enabled)
 
   useEffect(() => {
     if (!enabled || !isElectron() || !window.api?.lanRemote) return
     return window.api.lanRemote.onCommand((command) => {
-      void executeLanRemoteCommand(command)
+      void executeLanRemoteCommand(
+        command,
+        activeOwner === 'media' && isProjectionOpen
+          ? (action, itemId) => project('file:control', { action, itemId })
+          : undefined
+      )
         .then(async (ack) => {
           if (ack.status === 'accepted')
             await window.api.lanRemote.publishState(createLanRemoteSnapshot(isProjectionOpen))
@@ -24,7 +29,7 @@ export default function LanRemoteBridge(): null {
         })
         .catch((error) => console.error('[lan-remote] Command publication failed', error))
     })
-  }, [enabled, isProjectionOpen])
+  }, [activeOwner, enabled, isProjectionOpen, project])
 
   useEffect(() => {
     if (!enabled || !isElectron() || !window.api?.lanRemote) return

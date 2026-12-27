@@ -16,6 +16,7 @@ import { resolveUniqueName } from '@renderer/lib/file-naming'
 import type { MediaPlatform } from '@renderer/lib/media-capabilities'
 import {
   listSyncEntriesByProviderConnection,
+  listSyncOfflinePolicyOverrides,
   putProviderConnection,
   putSyncEntry,
   type SyncEntryRecord
@@ -46,6 +47,7 @@ interface LocalSyncImportPlan {
 
 export interface LocalSyncImportSummary {
   connection: LocalSyncConnectionInfo
+  incomplete?: boolean
   rootFolderId: string
   folderCount: number
   itemCount: number
@@ -217,13 +219,15 @@ export async function connectLocalSyncFolder(): Promise<LocalSyncImportSummary |
   if (isWeb()) throw new Error('Local sync folders are only available in Electron')
   const connection = await window.api.localSync.selectFolder()
   if (!connection) return null
-  const remoteItems = await window.api.localSync.scanFolder(connection.id)
-  const summary = await importLocalSyncConnection(connection, remoteItems, 'electron')
+  const scan = await window.api.localSync.scanFolder(connection.id)
+  const summary = await importLocalSyncConnection(connection, scan.items, 'electron')
+  summary.incomplete = scan.truncated || scan.unreadableRemoteIds.length > 0
   await window.api.localSync.startWatch(connection.id).catch(() => undefined)
   return summary
 }
 
 export interface LocalSyncRefreshSummary {
+  incomplete?: boolean
   connection: LocalSyncConnectionInfo
   updatedItemCount: number
   removedItemCount: number
@@ -259,12 +263,11 @@ export async function refreshLocalSyncConnection(
   const store = useFileExplorerStore.getState()
   await store.initialize()
   const db = await openFileExplorerDB()
-  const [folders, allItems, existingEntries, remoteItems, fileBlobs] = await Promise.all([
+  const [folders, allItems, existingEntries, scan] = await Promise.all([
     db.getAll('folder-records'),
     db.getAll('folder-items'),
     listSyncEntriesByProviderConnection(connection.id),
-    window.api.localSync.scanFolder(connection.id),
-    db.getAll('file-blobs')
+    window.api.localSync.scanFolder(connection.id)
   ])
   const rootFolder = folders.find(
     (folder) =>
@@ -283,19 +286,17 @@ export async function refreshLocalSyncConnection(
     existingFolders: folders,
     existingItems: allItems.filter((item): item is FileItemRecord => item.type === 'file'),
     existingEntries,
-    existingBlobIds: await collectAvailableFileBlobIds(fileBlobs),
-    remoteItems: remoteItems.map((item) => ({
-      remoteItemId: item.remoteItemId,
-      parentRemoteItemId: item.parentRemoteItemId,
-      kind: item.kind,
-      name: item.name,
-      mimeType: item.mimeType,
-      size: item.size,
-      etag: item.etag,
-      sourceCreatedAt: item.sourceCreatedAt
-    }))
+    offlinePolicyOverrides: await listSyncOfflinePolicyOverrides(connection.id),
+    existingBlobIds: await collectAvailableFileBlobIds(existingEntries),
+    remoteItems: scan.items
   })
 
+  const incomplete = scan.truncated || scan.unreadableRemoteIds.length > 0
+  if (incomplete) {
+    plan.removedEntries = []
+    plan.removedFolderIds = []
+    plan.removedItemIds = []
+  }
   const blobs: FileBlobRecord[] = []
   let failedFileCount = 0
   for (const fileTransfer of plan.fileTransfers) {
@@ -323,14 +324,15 @@ export async function refreshLocalSyncConnection(
     }
   }
 
-  await applySyncRefreshPlan(plan, blobs)
+  await applySyncRefreshPlan(plan, blobs, rootFolder)
   void refreshImportedMediaAssets(
     plan.items.filter((item) => blobs.some((blob) => blob.id === item.id))
   )
 
   return {
     connection,
-    updatedItemCount: plan.items.length,
+    incomplete,
+    updatedItemCount: blobs.length,
     removedItemCount: plan.removedItemIds.length,
     removedFolderCount: plan.removedFolderIds.length,
     failedFileCount,

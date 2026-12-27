@@ -175,7 +175,7 @@ test('another tab can purge the catalog while held media bytes survive until loc
   await other.goto('/#/files')
   await other.getByText('held.png', { exact: true }).click({ button: 'right' })
   await other.getByRole('menuitem', { name: 'Delete', exact: true }).click()
-  await other.getByRole('button', { name: 'Confirm', exact: true }).click()
+  await other.getByRole('button', { name: 'Move to trash', exact: true }).click()
   await other.goto('/#/trash')
   await other.getByText('held.png', { exact: true }).click({ button: 'right' })
   await other.getByRole('menuitem', { name: 'Delete Permanently', exact: true }).click()

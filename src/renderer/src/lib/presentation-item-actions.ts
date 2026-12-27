@@ -39,7 +39,9 @@ export function buildPresentationItemActions({
         navigate(getPresentationWorkspacePath(item.id))
       }
     },
-    ...(!isEditablePresentationMimeType(item.mimeType) && !isLinePresentation(item)
+    ...(!isEditablePresentationMimeType(item.mimeType) &&
+    !item.sharedRecipientId &&
+    !isLinePresentation(item)
       ? [
           {
             id: 'convert-presentation',

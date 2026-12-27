@@ -49,6 +49,12 @@ export default function MediaPresenter({ onExit }: MediaPresenterProps): React.J
 
   const sendCommand = useCallback(
     (cmd: FileControlPayload) => {
+      if (cmd.action === 'volume') {
+        useMediaProjectionStore.setState({
+          outputVolume: cmd.value,
+          ...(cmd.value > 0 ? { lastAudibleVolume: cmd.value } : {})
+        })
+      }
       void project('file:control', cmd)
     },
     [project]
@@ -216,16 +222,7 @@ export default function MediaPresenter({ onExit }: MediaPresenterProps): React.J
             },
             {
               config: SHORTCUTS.MEDIA.PDF_TOGGLE_VIEW_MODE,
-              handler: () => {
-                const currentViewMode =
-                  useMediaProjectionStore.getState().typeStates['pdf']?.viewMode ?? 'slide'
-                const newMode = currentViewMode === 'slide' ? 'scroll' : 'slide'
-                useMediaProjectionStore.getState().setTypeState('pdf', { viewMode: newMode })
-                void project('file:control', {
-                  action: 'pdfViewMode',
-                  value: newMode === 'slide' ? 'single' : 'continuous'
-                })
-              }
+              handler: () => window.dispatchEvent(new CustomEvent('media:pdfToggleViewMode'))
             }
           ]
         : [])

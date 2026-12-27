@@ -126,9 +126,11 @@ function getReadyVlcItemId(coordinator: ProjectionSessionCoordinator): string | 
     : null
 }
 
-function usesDocumentRenderStatus(mimeType: string | undefined): boolean {
+function usesRenderStatus(mimeType: string | undefined): boolean {
   return Boolean(
     mimeType?.startsWith('image/') ||
+    mimeType?.startsWith('video/') ||
+    mimeType?.startsWith('audio/') ||
     mimeType === 'application/pdf' ||
     isPresentationMimeType(mimeType)
   )
@@ -207,7 +209,7 @@ export function ProjectionProvider({ children }: { children: React.ReactNode }):
       if (
         renderSnapshot?.owner === 'media' &&
         show &&
-        usesDocumentRenderStatus(show.mimeType) &&
+        usesRenderStatus(show.mimeType) &&
         show.contentRevision !== undefined
       ) {
         if (
@@ -266,7 +268,7 @@ export function ProjectionProvider({ children }: { children: React.ReactNode }):
         snapshot?.showDefault ||
         snapshot?.isBlackout ||
         snapshot?.owner !== 'media' ||
-        !usesDocumentRenderStatus(show?.mimeType) ||
+        !usesRenderStatus(show?.mimeType) ||
         show?.itemId !== data.itemId ||
         show.blobId !== data.blobId ||
         show.contentRevision !== data.contentRevision ||
@@ -280,6 +282,27 @@ export function ProjectionProvider({ children }: { children: React.ReactNode }):
       const state = useMediaProjectionStore.getState()
       if (state.currentItem()?.id !== data.itemId) return
       const current = state.typeStates.video
+      const renderStatus = state.projectionRenderStatus
+      if (
+        renderStatus?.itemId === data.itemId &&
+        renderStatus.contentRevision === data.contentRevision &&
+        data.phase !== 'preparing' &&
+        (renderStatus.status === 'preparing' ||
+          coordinator.getSnapshot()?.media.show?.playbackMode === 'vlc-embedded')
+      )
+        useMediaProjectionStore.setState({
+          projectionRenderStatus: { ...renderStatus, status: 'ready', reason: undefined }
+        })
+      if (
+        data.volume !== undefined &&
+        Number.isFinite(data.volume) &&
+        data.volume >= 0 &&
+        data.volume <= 1
+      )
+        useMediaProjectionStore.setState({
+          outputVolume: data.volume,
+          ...(data.volume > 0 ? { lastAudibleVolume: data.volume } : {})
+        })
       state.setTypeState('video', {
         phase: data.phase,
         preparationPhase: data.preparationPhase,
@@ -289,7 +312,7 @@ export function ProjectionProvider({ children }: { children: React.ReactNode }):
         currentTime: data.currentTime,
         duration: data.duration,
         seekable: data.seekable,
-        volume: data.volume
+        volume: data.volume ?? current?.volume
       })
     })
 
@@ -408,6 +431,11 @@ export function ProjectionProvider({ children }: { children: React.ReactNode }):
       const unsubscribeVlcFailure = window.api.projectionVlc.onFailure((failure) => {
         const vlcItemId = getReadyVlcItemId(coordinator)
         if (!vlcItemId || (failure.itemId && failure.itemId !== vlcItemId)) return
+        const status = useMediaProjectionStore.getState().projectionRenderStatus
+        if (status?.itemId === vlcItemId)
+          useMediaProjectionStore.setState({
+            projectionRenderStatus: { ...status, status: 'failed', reason: 'decode-failed' }
+          })
         setVlcFailure(failure)
       })
       const unsubscribeVlcStarted = window.api.projectionVlc.onStarted((generation, itemId) => {

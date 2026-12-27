@@ -32,6 +32,21 @@ export default function PresenterHeader({ onExit }: PresenterHeaderProps): React
   const renderStatus = useMediaProjectionStore((state) => state.projectionRenderStatus)
   const readinessReport = useMediaProjectionStore((state) => state.lastReadinessReport)
   const playlist = useMediaProjectionStore((state) => state.playlist)
+  const transition = useMediaProjectionStore((state) => state.sourceTransition)
+  const pdf = useMediaProjectionStore((state) => state.typeStates?.pdf)
+  const slide = useMediaProjectionStore((state) => state.typeStates?.presentation)
+  const rendered = playlist.find((item) => item.id === renderStatus?.itemId)
+  const page =
+    pdf?.itemId && pdf.itemId === rendered?.id
+      ? pdf.viewMode === 'scroll'
+        ? Math.floor(pdf.scrollPage ?? 0) + 1
+        : pdf.currentPage
+      : slide
+        ? slide.slideIndex + 1
+        : undefined
+  const pendingIndex = playlist.findIndex((item) => item.id === transition?.itemId)
+  const networkCount =
+    readinessReport?.items.filter((item) => item.remoteItem && item.status === 'ready').length ?? 0
   const skippedIds = useMediaProjectionStore((state) => state.skippedReadinessIds)
   const skippedCount =
     readinessReport?.items.filter(
@@ -77,11 +92,17 @@ export default function PresenterHeader({ onExit }: PresenterHeaderProps): React
                   ? 'Projection failed'
                   : 'Preparing projection'
             )}
+            {rendered && (
+              <span className="inline-block max-w-44 truncate align-middle" title={rendered.name}>
+                {' '}
+                · {rendered.name}
+              </span>
+            )}
+            {page !== undefined && <span> · {page}</span>}
             {renderStatus.status === 'failed' && (
               <>
                 <span>
-                  {' '}
-                  · {playlist.find((item) => item.id === renderStatus.itemId)?.name} ·{' '}
+                  ·{' '}
                   {t(
                     `fileExplorer.presenter.projectionFailure.${renderStatus.reason ?? 'render-failed'}`
                   )}
@@ -93,8 +114,68 @@ export default function PresenterHeader({ onExit }: PresenterHeaderProps): React
                 >
                   {t('fileExplorer.presenter.retryProjection', 'Retry projection')}
                 </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onPress={() => void useMediaProjectionStore.getState().next()}
+                >
+                  {t('fileExplorer.presenter.skipItem')}
+                </Button>
               </>
             )}
+          </span>
+        )}
+        {transition && !isEnded && (
+          <span role="status" className="min-w-0 text-xs text-warning">
+            {t(`fileExplorer.presenter.projectionStatus.${transition.status}`)}
+            <span className="inline-block max-w-44 truncate align-middle" title={transition.name}>
+              {' '}
+              · {transition.name}
+            </span>
+            {transition.status === 'failed' && (
+              <>
+                <span>
+                  {' '}
+                  ·{' '}
+                  {t(
+                    `fileExplorer.presenter.projectionFailure.${transition.reason ?? 'source-unavailable'}`
+                  )}
+                </span>
+                {pendingIndex >= 0 && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onPress={() => {
+                      const state = useMediaProjectionStore.getState()
+                      if (pendingIndex === state.currentIndex) state.retryCurrentProjection()
+                      else void state.jumpTo(pendingIndex)
+                    }}
+                  >
+                    {t('fileExplorer.presenter.retryProjection')}
+                  </Button>
+                )}
+              </>
+            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              onPress={() => {
+                const state = useMediaProjectionStore.getState()
+                if (pendingIndex >= 0 && pendingIndex + 1 < playlist.length)
+                  void state.jumpTo(pendingIndex + 1)
+                else void state.jumpTo(state.currentIndex)
+              }}
+            >
+              {t('fileExplorer.presenter.skipItem')}
+            </Button>
+          </span>
+        )}
+        {networkCount > 0 && readinessReport && (
+          <span className="text-xs text-default-500">
+            {t('fileExplorer.presenter.networkReadiness', {
+              local: readinessReport.summary.ready - networkCount,
+              remote: networkCount
+            })}
           </span>
         )}
         {readinessReport && (skippedCount > 0 || isReadinessOpen) && (
@@ -104,7 +185,7 @@ export default function PresenterHeader({ onExit }: PresenterHeaderProps): React
             title={t('fileExplorer.presenter.readinessSummary', {
               defaultValue:
                 '{{ready}} ready, {{preparing}} preparing, {{unsupported}} unsupported, {{missing}} missing, {{failed}} failed',
-              ready: readinessReport.summary.ready,
+              ready: readinessReport.summary.ready - networkCount,
               preparing: readinessReport.summary.preparing,
               unsupported: readinessReport.summary.unsupported,
               missing: readinessReport.summary.missing,

@@ -90,6 +90,7 @@ interface SpeechAPI {
 }
 
 interface NativeFsAPI {
+  copyFile: Invoke<'native-fs:copy-file'>
   importFile: (id: string, file: File) => Promise<{ size: number }>
   getUrl: (id: string, mimeType: string) => string
   exists: Invoke<'native-fs:file-exists'>

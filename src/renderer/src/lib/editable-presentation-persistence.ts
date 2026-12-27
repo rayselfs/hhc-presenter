@@ -15,7 +15,8 @@ import { generateEditablePresentationThumbnail } from './editable-presentation'
 import { openFileExplorerDB, type FileExplorerDBSchema } from './file-explorer-db'
 import { EDITABLE_PRESENTATION_MIME_TYPE } from './presentation-media'
 import { saveThumbnail } from './thumbnail-db'
-import { isFileItem } from '@shared/types/folder'
+import { createResourceCleanupRecord, retryResourceCleanup } from './resource-cleanup-journal'
+import { isFileItem, type FileItemRecord } from '@shared/types/folder'
 import { getBlobId } from './blob-identity'
 import { commitPersonalFileMutation } from './personal-sync-db'
 import { usePersonalSyncStore } from '@renderer/stores/personal-sync'
@@ -30,6 +31,7 @@ export interface EditablePresentationRevisionWrite {
 }
 
 export interface EditablePresentationRevisionResult {
+  detached?: FileItemRecord
   revision: number
   mirrorWarnings: Array<'derived-document'>
 }
@@ -48,7 +50,7 @@ export async function persistEditablePresentationRevision(
 ): Promise<EditablePresentationRevisionResult> {
   const body = serializePortablePresentation(write.document)
   if (await persistDraftRevision(write.itemId, write.document, write.revision, write.catalogName))
-    return { revision: write.revision, mirrorWarnings: [] }
+    return { revision: write.revision, mirrorWarnings: [], detached: catalog }
   await validatePptxSource(write.document)
   validatePortablePresentation(write.document)
   const dependencies = { ...defaultDependencies, ...overrides }
@@ -58,7 +60,13 @@ export async function persistEditablePresentationRevision(
   if (personalNode) {
     const item = await db.get('folder-items', write.itemId)
     if (!item || !isFileItem(item)) throw new Error('Personal presentation catalog item is missing')
-    const source = await db.get('file-blobs', getBlobId(item))
+    if (
+      item.personalOwnerId !== personalNode.ownerId ||
+      usePersonalSyncStore.getState().activeOwnerId !== personalNode.ownerId ||
+      getBlobId(item) !== write.sourceBlobId
+    )
+      throw new Error('The personal presentation changed. Reopen the document.')
+    const source = await db.get('file-blobs', write.sourceBlobId)
     if (!source || write.revision <= (source.revision ?? 0)) {
       throw new Error('Personal presentation source is missing or revision is stale')
     }
@@ -88,9 +96,12 @@ export async function persistEditablePresentationRevision(
       usePersonalSyncStore.setState({ syncStatus: 'pending', errorCode: null })
       window.dispatchEvent(new CustomEvent('hhc:personal-sync', { detail: personalNode.ownerId }))
     }
-    return { revision: write.revision, mirrorWarnings: [] }
+    return { revision: write.revision, mirrorWarnings: [], detached: catalog }
   }
-  const tx = db.transaction(['file-blobs', 'folder-items', 'folder-records'], 'readwrite')
+  const tx = db.transaction(
+    ['file-blobs', 'folder-items', 'folder-records', 'resource-cleanup-journal'],
+    'readwrite'
+  )
   const sourceStore = tx.objectStore('file-blobs')
   const catalogStore = tx.objectStore('folder-items')
   const [source, item] = await Promise.all([
@@ -108,6 +119,13 @@ export async function persistEditablePresentationRevision(
     throw new Error(`Editable presentation catalog item is missing: ${write.itemId}`)
   }
   try {
+    if (
+      item.deletedAt ||
+      item.sharedRecipientId ||
+      item.personalOwnerId ||
+      getBlobId(item) !== source.id
+    )
+      throw new Error('The presentation source changed. Reopen the document.')
     assertWritablePresentationFolder(item.parentId, await tx.objectStore('folder-records').getAll())
   } catch (error) {
     tx.abort()
@@ -123,22 +141,47 @@ export async function persistEditablePresentationRevision(
     )
   }
 
+  // Old copies may share bytes. Never overwrite another document or leave native bytes authoritative.
+  const shared = (source.refCount ?? 1) > 1
+  const detach = shared || source.storage === 'native-fs'
+  const id = detach ? crypto.randomUUID() : source.id
+  const updated = {
+    ...item,
+    url: 'blob:' + id,
+    name: write.catalogName ?? item.name,
+    size: blob.size
+  }
+  const cleanup =
+    detach && !shared
+      ? createResourceCleanupRecord({
+          blobId: source.id,
+          storage: source.storage,
+          deleteNativeFile: true,
+          deleteDerivedAssets: true,
+          deletePdfPageThumbs: true,
+          deleteBlobRecord: true,
+          itemThumbnailIds: []
+        })
+      : null
+  const revision = {
+    ...source,
+    id,
+    storage: 'indexed-db' as const,
+    refCount: 1,
+    blob,
+    size: blob.size,
+    revision: write.revision
+  }
   await Promise.all([
-    sourceStore.put({
-      ...source,
-      blob,
-      size: blob.size,
-      revision: write.revision
-    }),
-    catalogStore.put({
-      ...item,
-      name: write.catalogName ?? item.name,
-      size: blob.size
-    })
+    detach ? sourceStore.add(revision) : sourceStore.put(revision),
+    ...(detach ? [sourceStore.put({ ...source, refCount: (source.refCount ?? 1) - 1 })] : []),
+    ...(cleanup ? [tx.objectStore('resource-cleanup-journal').put(cleanup)] : []),
+    catalogStore.put(updated)
   ])
   await tx.done
-
-  return { revision: write.revision, mirrorWarnings: [] }
+  if (detach) publishPersistedFileItem(updated)
+  if (cleanup) void retryResourceCleanup(cleanup.id).catch(() => undefined)
+  return { revision: write.revision, mirrorWarnings: [], ...(detach ? { detached: updated } : {}) }
 }
 
 export async function refreshEditablePresentationThumbnail(

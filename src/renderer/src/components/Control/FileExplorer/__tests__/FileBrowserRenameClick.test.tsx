@@ -521,7 +521,7 @@ describe('FileBrowser durable drag move', () => {
         },
         over: {
           id: 'drop-target',
-          data: { current: { type: 'folder-dropzone', folderId: 'target' } },
+          data: { current: { type: 'folder-dropzone', folderId: folderItem.id } },
           rect: { top: 0, left: 0, right: 1, bottom: 1, width: 1, height: 1 },
           disabled: false
         },
@@ -533,7 +533,7 @@ describe('FileBrowser durable drag move', () => {
       })
       await Promise.resolve()
     })
-    expect(viewFixtures.move).toHaveBeenCalledWith('file', fileItem.id, 'target')
+    expect(viewFixtures.move).toHaveBeenCalledWith('file', fileItem.id, folderItem.id)
     expect(finished).toBe(false)
     await act(async () => {
       reject(new Error('Disk unavailable'))

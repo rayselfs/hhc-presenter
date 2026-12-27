@@ -1294,7 +1294,7 @@ it('accepts only render status for the current requested content revision', asyn
 })
 
 it.each(['video/mp4', 'audio/mpeg'])(
-  'clears document render status for %s transport',
+  'replaces the document status with %s transport feedback',
   (mimeType) => {
     vi.mocked(isElectron).mockReturnValue(false)
     useMediaProjectionStore.setState({ isEnded: false, projectionRenderStatus: null })
@@ -1326,7 +1326,10 @@ it.each(['video/mp4', 'audio/mpeg'])(
         playlist: []
       })
     )
-    expect(useMediaProjectionStore.getState().projectionRenderStatus).toBeNull()
+    expect(useMediaProjectionStore.getState().projectionRenderStatus).toMatchObject({
+      itemId: 'transport',
+      status: 'preparing'
+    })
     const show = result.current.getProjectionSnapshot()!.media.show!
     act(() =>
       mockAdapter._trigger('file:render-status', {
@@ -1336,7 +1339,24 @@ it.each(['video/mp4', 'audio/mpeg'])(
         status: 'ready'
       })
     )
-    expect(useMediaProjectionStore.getState().projectionRenderStatus).toBeNull()
+    expect(useMediaProjectionStore.getState().projectionRenderStatus).toMatchObject({
+      itemId: 'transport',
+      status: 'ready'
+    })
+    act(() =>
+      mockAdapter._trigger('file:render-status', {
+        itemId: show.itemId,
+        blobId: show.blobId,
+        contentRevision: show.contentRevision!,
+        status: 'failed',
+        reason: 'play-rejected'
+      })
+    )
+    expect(useMediaProjectionStore.getState().projectionRenderStatus).toMatchObject({
+      itemId: 'transport',
+      status: 'failed',
+      reason: 'play-rejected'
+    })
   }
 )
 

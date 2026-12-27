@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef } from 'react'
 import { create } from 'zustand'
 import { useHhcAuth } from '@renderer/contexts/HhcAuthContext'
-import type { WeeklyEdition } from '@shared/weekly-reader'
+import { WeeklyHttpError, type WeeklyEdition } from '@shared/weekly-reader'
 
 type Access = {
   owner: string | null
   editions: WeeklyEdition[]
-  status: 'idle' | 'ready' | 'error'
+  status: 'idle' | 'ready' | 'error' | 'interrupted'
 }
 
 const empty: Access = { owner: null, editions: [], status: 'idle' }
@@ -62,8 +62,19 @@ export function useRefreshWeeklyAccess(): void {
         )
           return
         useAccess.setState({ owner, editions, status: 'ready' })
-      } catch {
-        if (current()) useAccess.setState({ owner, editions: [], status: 'error' })
+      } catch (error) {
+        if (!current()) return
+        const previous = useAccess.getState()
+        const temporary =
+          error instanceof WeeklyHttpError
+            ? error.status >= 500 || error.status === 429 || error.status === 408
+            : error instanceof TypeError ||
+              (error instanceof Error &&
+                (error.name === 'TimeoutError' ||
+                  /net::ERR_|fetch failed|Failed to fetch/.test(error.message)))
+        if (temporary && previous.owner === owner && previous.editions.length) {
+          useAccess.setState({ status: 'interrupted' })
+        } else useAccess.setState({ owner, editions: [], status: 'error' })
       }
     },
     [owner]

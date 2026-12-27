@@ -22,3 +22,21 @@ no audio output exists. The broken-cues fixture ends exactly where the actual Cu
 Its SeekHead still references Cues and both Clusters remain readable. The unreadable fixture ends
 inside the first Cluster before FFmpeg can decode a complete frame. `manifest.json` is the canonical
 byte and behavior contract.
+
+### Optional UHD desktop check
+
+Use an isolated local profile and an unpacked graphics-capable build. Set
+`PACKAGED_APP_PATH` to its executable. Generate a silent synthetic H.264 fixture
+in a new temporary directory, then run the opt-in case from the repository root.
+
+```sh
+sample=$(mktemp -d)
+ffmpeg -f lavfi -i testsrc2=size=640x360:rate=24 -vf scale=3840:2160:flags=neighbor -t 8 -an -threads 2 -vcodec libx264 -crf 29 -preset veryfast -g 24 -pix_fmt yuv420p "$sample/loop.mp4"
+ffmpeg -stream_loop 59 -i "$sample/loop.mp4" -c copy "$sample/uhd-sample.mkv"
+PACKAGED_UHD_FIXTURE="$sample/uhd-sample.mkv" npx playwright test --config playwright.electron.config.ts -g UHD
+```
+
+The test measures time to the visible operator preview, working set samples
+and playback clock progress over two continuous minutes. It checks rapid
+seeks, seeking past the end and replay. It does not measure panel latency,
+frame drops, audio drift, native-detail UHD complexity or HDMI behavior.

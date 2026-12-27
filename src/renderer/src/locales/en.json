@@ -1,5 +1,8 @@
 {
   "bulletinPresentation": {
+    "page": "Full page",
+    "width": "Fit width",
+    "reading": "Reading",
     "grid": "Page overview",
     "zoom": "Text size",
     "note": "Highlight mode",
@@ -24,6 +27,9 @@
     "trash": "TRASH"
   },
   "bulletins": {
+    "preview": "Preview",
+    "present": "Present",
+    "interrupted": "Connection interrupted. Retrying access…",
     "updated": "This issue changed. Choose an issue from the refreshed list.",
     "search": "Search issue, title or date",
     "accessError": "Checking bulletin access failed.",
@@ -440,6 +446,21 @@
     "audioFile": "{{ext}} Audio"
   },
   "fileExplorer": {
+    "catalogError": "Could not load the file list.",
+    "searchSummary": "“{{query}}” · {{count}} of {{total}}",
+    "moreResults": "Show more results",
+    "trashAction": "Move to trash",
+    "trashTitle": "Move {{count}} item(s) to trash?",
+    "trashDetails": "Review {{count}} item(s)",
+    "trashRetention": "You can restore these items from Trash for {{days}} days.",
+    "trashManual": "Items stay in Trash until you permanently delete them.",
+    "trashCloud": "This change syncs across devices. Cloud retention applies.",
+    "unavailable": "This item is no longer available. Check its location and permissions.",
+    "transferSummary": "{{folder}} · {{done}} of {{total}} completed · {{failed}} failed · {{skipped}} skipped",
+    "transferRetry": "Retry failed items",
+    "scanIncomplete": "Scan incomplete. Previous entries were kept. Check folder access and try again.",
+    "refreshCounts": "{{changed}} changed · {{queued}} queued · {{downloaded}} downloaded · {{failed}} failed · {{disabled}} unavailable",
+    "refreshIdle": "No changes",
     "copyIntoSelf": "Cannot copy a folder into itself or a subfolder",
     "title": "FILES",
     "search": {
@@ -532,6 +553,12 @@
       "addRepairedItem": "Add to playlist",
       "readinessReasonFallback": "Check the source or open Recovery Center.",
       "pendingItems": "{{count}} items need attention",
+      "volume": "Volume",
+      "mute": "Mute",
+      "unmute": "Unmute",
+      "seek": "Playback position",
+      "networkReadiness": "{{local}} local · {{remote}} need network and access checks",
+      "readinessReason": { "auth-required": "Check your account and access." },
       "projectionStatus": {
         "preparing": "Preparing projection",
         "ready": "Projection confirmed",
@@ -539,6 +566,11 @@
       },
       "retryProjection": "Retry projection",
       "projectionFailure": {
+        "auth-required": "Check your account and access.",
+        "network-error": "Network interrupted. Reconnect and retry.",
+        "unsupported-format": "Unsupported format. Convert the file and retry.",
+        "buffer-timeout": "Buffering timed out. Check the connection and retry.",
+        "play-rejected": "Playback was blocked. Allow playback and retry.",
         "source-unavailable": "Source unavailable. Check the connection or restore the file, then retry.",
         "decode-failed": "Unable to load or decode this file. Retry, or import a valid copy.",
         "render-failed": "Unable to render this document. Retry, or export a new copy."
@@ -1317,6 +1349,9 @@
       "description": "Deleted files and folders will appear here"
     },
     "permanentDeleteTitle": "Delete Permanently?",
+    "descendants": "Selected local folders contain {{count}} entries ({{size}} MiB before deduplication).",
+    "changed": "Trash changed. Review the updated selection.",
+    "selectionScope": "Local items {{local}} · Cloud items on all devices {{cloud}}.",
     "permanentDeleteDescription": "This action cannot be undone.",
     "emptyTrash": "Empty Trash",
     "restoreNameConflictTitle": "Rename before restoring",
@@ -1394,6 +1429,8 @@
     "shareSource": "Choose what to share…"
   },
   "personalShare": {
+    "pending": "You can share this folder once it has synced.",
+    "readOnly": "Give read-only access to “{{name}}” and its contents to",
     "title": "Share {{name}}",
     "share": "Share folder",
     "email": "HHC account email",

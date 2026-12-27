@@ -137,6 +137,12 @@ export interface LocalSyncRemoteItem {
   sourceCreatedAt?: number
 }
 
+export interface LocalSyncScanResult {
+  items: LocalSyncRemoteItem[]
+  unreadableRemoteIds: string[]
+  truncated: boolean
+}
+
 export interface LocalSyncImportFileRequest {
   connectionId: string
   remoteItemId: string
@@ -282,6 +288,7 @@ export interface IpcInvokeMap {
   'speech:forget': { args: []; result: void }
   'speech:token': { args: ['zh' | 'en']; result: string }
   'app:select-directory': { args: []; result: string | null }
+  'native-fs:copy-file': { args: [string, string]; result: { size: number } }
   'native-fs:import-file': { args: [string, string | Uint8Array]; result: { size: number } }
   'native-fs:file-exists': { args: [string]; result: boolean }
   'native-fs:delete-file': { args: [string]; result: void }
@@ -296,7 +303,7 @@ export interface IpcInvokeMap {
   'projection-vlc:stop': { args: [ProjectionVlcStopRequest]; result: void }
   'local-sync:select-folder': { args: []; result: LocalSyncConnectionInfo | null }
   'local-sync:list-folders': { args: []; result: LocalSyncConnectionInfo[] }
-  'local-sync:scan-folder': { args: [string]; result: LocalSyncRemoteItem[] }
+  'local-sync:scan-folder': { args: [string]; result: LocalSyncScanResult }
   'local-sync:import-file': { args: [LocalSyncImportFileRequest]; result: { size: number } }
   'local-sync:start-watch': { args: [string]; result: LocalSyncWatchStatus }
   'local-sync:get-watch-status': { args: [string]; result: LocalSyncWatchStatus }

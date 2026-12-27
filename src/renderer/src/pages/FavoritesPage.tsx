@@ -1,6 +1,9 @@
 import React, { useCallback, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
+import { toast } from '@heroui/react/toast'
+import { isAccessibleFolder } from '@renderer/lib/file-explorer-search'
+import { isPersonalRecordVisible } from '@renderer/stores/personal-sync'
 import { StarOff } from 'lucide-react'
 import {
   GridView,
@@ -25,6 +28,7 @@ export default function FavoritesPage(): React.JSX.Element {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const foldersArray = useFileExplorerStore((state) => state._foldersArray)
+  const folders = useFileExplorerStore((state) => state.folders)
   const navigateToFolder = useFileExplorerStore((state) => state.navigateToFolder)
   const toggleFavorite = useFileExplorerStore((state) => state.toggleFavorite)
   const setSearchQuery = useFileExplorerSearch((state) => state.setSearchQuery)
@@ -42,7 +46,9 @@ export default function FavoritesPage(): React.JSX.Element {
   }, [])
 
   const sortedItems: GridViewItem[] = useMemo(() => {
-    const favoritedFolders = foldersArray.filter((f) => f.isFavorited)
+    const favoritedFolders = foldersArray.filter(
+      (f) => f.isFavorited && isPersonalRecordVisible(f) && isAccessibleFolder(f.id, folders)
+    )
     const gridItems: GridViewItem[] = favoritedFolders.map((folder) => buildFolderViewItem(folder))
     if (sortDir !== 'none') {
       gridItems.sort((a, b) => compareByField(a, b, sortField, sortDir))
@@ -50,7 +56,7 @@ export default function FavoritesPage(): React.JSX.Element {
       gridItems.sort((a, b) => a.name.localeCompare(b.name))
     }
     return gridItems
-  }, [foldersArray, sortField, sortDir])
+  }, [foldersArray, folders, sortField, sortDir])
 
   const allIds = useMemo(() => sortedItems.map((i) => i.id), [sortedItems])
 
@@ -73,11 +79,37 @@ export default function FavoritesPage(): React.JSX.Element {
 
   const handleDoubleClick = useCallback(
     async (folderId: string): Promise<void> => {
-      setSearchQuery('')
-      await navigateToFolder(folderId)
-      navigate('/files')
+      try {
+        const state = useFileExplorerStore.getState()
+        if (!isAccessibleFolder(folderId, state.folders)) {
+          toast.warning(t('fileExplorer.unavailable'))
+          return
+        }
+        setSearchQuery('')
+        await navigateToFolder(folderId)
+        const latest = useFileExplorerStore.getState()
+        const folder = latest.folders[folderId]
+        if (
+          latest.currentFolderId !== folderId ||
+          !folder ||
+          !isPersonalRecordVisible(folder) ||
+          !isAccessibleFolder(folderId, latest.folders)
+        ) {
+          toast.warning(t('fileExplorer.unavailable'))
+          return
+        }
+        navigate(
+          folder.sharedRecipientId
+            ? '/shared-files'
+            : folder.personalOwnerId
+              ? '/cloud-files'
+              : '/files'
+        )
+      } catch {
+        toast.danger(t('fileExplorer.catalogError'))
+      }
     },
-    [navigateToFolder, navigate, setSearchQuery]
+    [navigateToFolder, navigate, setSearchQuery, t]
   )
 
   const handleContextMenu = useCallback(
@@ -96,7 +128,11 @@ export default function FavoritesPage(): React.JSX.Element {
             label: t('fileExplorer.contextMenu.removeFavorite'),
             icon: React.createElement(StarOff, { size: 14 }),
             onAction: () => {
-              for (const id of effectiveIds) toggleFavorite(id)
+              const latest = useFileExplorerStore.getState()
+              for (const id of effectiveIds) {
+                if (latest.folders[id]?.isFavorited && isAccessibleFolder(id, latest.folders))
+                  toggleFavorite(id)
+              }
               clearSelection()
             }
           }

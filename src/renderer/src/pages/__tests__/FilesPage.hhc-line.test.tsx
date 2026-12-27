@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CloudFolderListing } from '@renderer/lib/cloud-provider'
 import type { AnyItemRecord, FolderRecord } from '@shared/types/folder'
 import type { HhcSession } from '@shared/hhc-auth'
+import { useExplorerView } from '@renderer/stores/explorer-view'
+import { usePersonalSyncStore } from '@renderer/stores/personal-sync'
 
 const mocks = vi.hoisted(() => ({
   listFolders: vi.fn<() => Promise<CloudFolderListing>>(),
@@ -28,6 +30,7 @@ const mocks = vi.hoisted(() => ({
   removeFileItemFromStore: vi.fn<() => Promise<void>>(),
   moveExplorerEntry: vi.fn(),
   copyExplorerFolder: vi.fn(async () => 'copy'),
+  copyExplorerFile: vi.fn(async () => 'file-copy'),
   createExplorerFolder: vi.fn(async () => 'folder'),
   fileState: {
     currentFolderId: 'file-root',
@@ -43,6 +46,16 @@ const mocks = vi.hoisted(() => ({
     isInitialized: true,
     getChildFolders: vi.fn(() => []),
     getItems: vi.fn(() => []),
+    getFolderPath(id: string) {
+      const result: FolderRecord[] = []
+      let folder = this.folders[id]
+      while (folder) {
+        result.unshift(folder)
+        if (!folder.parentId) break
+        folder = this.folders[folder.parentId]
+      }
+      return result
+    },
     addFolder: vi.fn(),
     ensureItemsLoaded: vi.fn(async () => undefined),
     moveItem: vi.fn(),
@@ -74,7 +87,7 @@ vi.mock('react-router-dom', () => ({
 }))
 
 vi.mock('@renderer/stores/file-explorer', () => ({
-  copyExplorerFile: vi.fn(),
+  copyExplorerFile: mocks.copyExplorerFile,
   moveExplorerEntry: mocks.moveExplorerEntry,
   createExplorerFolder: mocks.createExplorerFolder,
   copyExplorerFolder: mocks.copyExplorerFolder,
@@ -137,6 +150,7 @@ vi.mock('@renderer/components/Control/FileExplorer/FileBrowser', () => ({
       >
         Cut folder A
       </button>
+      <button onClick={() => onCopy(new Set(['one', 'two', 'three']))}>Copy files</button>
       <button
         onClick={async () => {
           selection.setSelectedIds(new Set(['sync-root']))
@@ -200,6 +214,9 @@ vi.mock('@renderer/components/Control/FileExplorer/CloudFolderPickerDialog', () 
         </button>
       </div>
     ) : null
+}))
+vi.mock('@renderer/components/Control/FileExplorer/PersonalCloudStatus', () => ({
+  PersonalCloudStatus: () => null
 }))
 vi.mock('@renderer/components/Control/Folder/FolderModal', () => ({ FolderModal: () => null }))
 vi.mock('@renderer/components/Common/FolderPersistenceStatus', () => ({
@@ -340,7 +357,16 @@ describe('FilesPage folder paste', () => {
   beforeEach(() => {
     mocks.session = null
     mocks.fileState.currentFolderId = 'file-root'
+    useExplorerView.setState({ clipboard: null })
     mocks.fileState.folders = {
+      'file-root': {
+        id: 'file-root',
+        parentId: null,
+        name: 'Files',
+        sortIndex: 0,
+        createdAt: 1,
+        expiresAt: null
+      },
       A: { id: 'A', parentId: 'file-root', name: 'A', sortIndex: 0, createdAt: 1, expiresAt: 1000 },
       B: { id: 'B', parentId: 'A', name: 'B', sortIndex: 0, createdAt: 1, expiresAt: 2000 }
     }
@@ -364,6 +390,119 @@ describe('FilesPage folder paste', () => {
     expect(mocks.copyExplorerFolder).not.toHaveBeenCalled()
   })
 
+  it('continues past a failed copy and retries only that file', async () => {
+    mocks.fileState.items = Object.fromEntries(
+      ['one', 'two', 'three'].map((id) => [
+        id,
+        {
+          id,
+          name: id + '.png',
+          type: 'file',
+          url: 'blob:' + id,
+          size: 10,
+          mimeType: 'image/png',
+          parentId: 'file-root',
+          createdAt: 1,
+          expiresAt: null,
+          sortIndex: 0
+        }
+      ])
+    )
+    mocks.copyExplorerFile
+      .mockClear()
+      .mockResolvedValueOnce('saved')
+      .mockRejectedValueOnce(new Error('Storage full'))
+    render(<FilesPage />)
+    await userEvent.click(screen.getByRole('button', { name: 'Copy files' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Open file context menu' }))
+    await act(async () => {
+      await mocks.showEmptyAreaMenu.mock.calls.at(-1)![0].onPaste()
+    })
+    expect(screen.getByText(/two.png .*Storage full/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Retry failed items' }))
+    expect(mocks.copyExplorerFile.mock.calls.map((args) => [...args].at(0))).toEqual([
+      'one',
+      'two',
+      'three',
+      'two'
+    ])
+    expect(screen.queryByText(/Storage full/)).not.toBeInTheDocument()
+  })
+
+  it('keeps only the current account clipboard when copying to personal storage', async () => {
+    usePersonalSyncStore.setState({ activeOwnerId: 'alice' })
+    mocks.fileState.folders.personal = {
+      ...mocks.fileState.folders.A,
+      id: 'personal',
+      name: 'Cloud',
+      personalOwnerId: 'alice'
+    }
+    const local = render(<FilesPage />)
+    await userEvent.click(screen.getByRole('button', { name: 'Copy folder A' }))
+    local.unmount()
+    mocks.fileState.currentFolderId = 'personal'
+    const cloud = render(<FilesPage mode="personal" />)
+    await userEvent.click(screen.getByRole('button', { name: 'Open file context menu' }))
+    await act(async () => {
+      await mocks.showEmptyAreaMenu.mock.calls.at(-1)![0].onPaste()
+    })
+    expect(mocks.copyExplorerFolder).toHaveBeenCalledWith(
+      'A',
+      'personal',
+      expect.objectContaining({ name: 'A' })
+    )
+    cloud.unmount()
+    usePersonalSyncStore.setState({ activeOwnerId: 'bob' })
+    expect(useExplorerView.getState().clipboard).toBeNull()
+    usePersonalSyncStore.setState({ activeOwnerId: null })
+  })
+
+  it.each(['cut', 'managed-copy'])('rejects a cross-space %s before writing', async (mode) => {
+    usePersonalSyncStore.setState({ activeOwnerId: 'alice' })
+    mocks.fileState.folders.personal = {
+      ...mocks.fileState.folders.A,
+      id: 'personal',
+      personalOwnerId: 'alice'
+    }
+    if (mode === 'managed-copy')
+      mocks.fileState.folders.A.syncLink = {
+        providerType: 'onedrive',
+        providerConnectionId: 'c',
+        remoteFolderId: 'r'
+      }
+    const local = render(<FilesPage />)
+    await userEvent.click(
+      screen.getByRole('button', { name: mode === 'cut' ? 'Cut folder A' : 'Copy folder A' })
+    )
+    local.unmount()
+    mocks.fileState.currentFolderId = 'personal'
+    const cloud = render(<FilesPage mode="personal" />)
+    await userEvent.click(screen.getByRole('button', { name: 'Open file context menu' }))
+    await act(async () => {
+      await mocks.showEmptyAreaMenu.mock.calls.at(-1)![0].onPaste()
+    })
+    expect(mocks.moveExplorerEntry).not.toHaveBeenCalled()
+    expect(mocks.copyExplorerFolder).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Retry failed items' })).toBeInTheDocument()
+    cloud.unmount()
+    usePersonalSyncStore.setState({ activeOwnerId: null })
+  })
+
+  it('reuses nested copy progress only on retry', async () => {
+    mocks.copyExplorerFolder.mockRejectedValueOnce(new Error('Storage full'))
+    render(<FilesPage />)
+    await userEvent.click(screen.getByRole('button', { name: 'Copy folder A' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Open file context menu' }))
+    await act(async () => {
+      await mocks.showEmptyAreaMenu.mock.calls.at(-1)![0].onPaste()
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Retry failed items' }))
+    const calls: unknown[][] = mocks.copyExplorerFolder.mock.calls
+    const progress = calls.map((args) => (args[2] as { progress: Map<string, string> }).progress)
+    expect(progress[0]).toBeInstanceOf(Map)
+    expect(progress[1]).toBe(progress[0])
+  })
+
   it('routes a legal local paste through the guarded copy command', async () => {
     render(<FilesPage />)
     await userEvent.click(screen.getByRole('button', { name: 'Copy folder A' }))
@@ -373,7 +512,11 @@ describe('FilesPage folder paste', () => {
       await options.onPaste()
     })
     expect(mocks.createExplorerFolder).not.toHaveBeenCalled()
-    expect(mocks.copyExplorerFolder).toHaveBeenCalledWith('A', 'file-root', { name: 'A' })
+    expect(mocks.copyExplorerFolder).toHaveBeenCalledWith('A', 'file-root', {
+      name: 'A',
+      progress: expect.any(Map),
+      signal: expect.any(AbortSignal)
+    })
   })
   it('retains a failed cut clipboard and selection, then clears them after awaited move success', async () => {
     mocks.moveExplorerEntry.mockRejectedValueOnce(new Error('Disk unavailable'))
@@ -508,7 +651,10 @@ describe.each(['file', 'folder'] as const)('FilesPage ordinary %s deletion', (ki
       await waitFor(() => expect(mocks.deleteResult).toHaveBeenCalledWith(outcome === 'success'))
       expect(mocks.confirm).toHaveBeenCalledWith(
         expect.objectContaining({
-          description: 'This action cannot be undone.',
+          description: expect.stringContaining(
+            kind === 'folder' ? '/Home/Audio folder' : '/Home/Audio.wav'
+          ),
+          confirmLabel: 'Move to trash',
           status: 'danger'
         })
       )

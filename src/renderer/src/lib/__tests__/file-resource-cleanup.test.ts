@@ -55,6 +55,7 @@ vi.mock('@renderer/lib/media-job-queue', () => ({
 import {
   cleanupFileResources,
   listFileResourceCleanupItemIds,
+  previewTrashFolders,
   purgeExpiredFileTrash
 } from '../file-resource-cleanup'
 import { openFileExplorerDB, resetFileExplorerDBForTests } from '../file-explorer-db'
@@ -87,6 +88,35 @@ beforeEach(async () => {
 })
 
 describe('file resource cleanup', () => {
+  it.each(['restore', 'new-child'])(
+    'rechecks trash folders after the cancellation fence (%s)',
+    async (action) => {
+      const db = await openFileExplorerDB()
+      const root = {
+        id: 'original',
+        name: 'Folder',
+        parentId: 'file-root',
+        sortIndex: 0,
+        createdAt: 1,
+        expiresAt: null
+      }
+      await db.put('folder-records', { ...root, deletedAt: 2 })
+      const { descendants } = await previewTrashFolders([root.id])
+      mockCancelAndWait.mockImplementationOnce(async () => {
+        if (action === 'restore') await db.put('folder-records', root)
+        else await db.put('folder-records', { ...root, id: 'child', parentId: root.id })
+        return 0
+      })
+      const result = await cleanupFileResources({
+        folderIds: [root.id],
+        trash: { descendants, deletedAt: new Map([[root.id, 2]]) }
+      })
+      expect(result.folderIds).toEqual([])
+      expect(await db.get('folder-records', root.id)).toBeDefined()
+      if (action === 'new-child') expect(await db.get('folder-records', 'child')).toBeDefined()
+    }
+  )
+
   it('does not cancel unknown shared sources for already-missing item IDs', async () => {
     await expect(
       listFileResourceCleanupItemIds({ itemIds: ['already-removed-item'] })

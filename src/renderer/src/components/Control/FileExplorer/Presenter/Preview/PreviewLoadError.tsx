@@ -20,7 +20,12 @@ export default function PreviewLoadError({
       <button
         type="button"
         className="rounded-lg border border-white/30 px-4 py-2 text-sm text-white hover:bg-white/10"
-        onClick={onRetry}
+        onMouseDown={(event) => event.stopPropagation()}
+        onKeyDown={(event) => event.stopPropagation()}
+        onClick={(event) => {
+          event.stopPropagation()
+          onRetry()
+        }}
       >
         {retryLabel}
       </button>

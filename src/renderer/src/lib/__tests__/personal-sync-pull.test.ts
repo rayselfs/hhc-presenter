@@ -10,6 +10,7 @@ import {
   personalLocalNodeId,
   pullPersonalChanges
 } from '../personal-sync-pull'
+import { lockMediaResources } from '../media-resource-locks'
 import { usePersonalSyncStore } from '../../stores/personal-sync'
 
 const { mockEnsureSourceMediaMetadata, mockGenerateThumbnail } = vi.hoisted(() => ({
@@ -147,7 +148,8 @@ it('commits a page with its snapshot and advances only to revisions actually obs
   })
 })
 
-it('removes local catalog records after a cloud purge change', async () => {
+it('journals a cloud purge and frees the snapshot after playback ends', async () => {
+  const release = lockMediaResources(['snapshot'])
   await commitPersonalChangePage(
     'alice',
     'worker',
@@ -184,6 +186,14 @@ it('removes local catalog records after a cloud purge change', async () => {
     await db.get('personal-sync-nodes', personalLocalNodeId('space', 'remote'))
   ).toBeUndefined()
   expect(await db.get('file-blobs', 'snapshot')).toMatchObject({ refCount: 0 })
+  expect(await db.getAll('resource-cleanup-journal')).toMatchObject([
+    { blobId: 'snapshot', deleteBlobRecord: true }
+  ])
+  release()
+  await waitFor(async () => {
+    expect(await db.get('file-blobs', 'snapshot')).toBeUndefined()
+    expect(await db.getAll('resource-cleanup-journal')).toEqual([])
+  })
 })
 
 it('rolls back the entire page and cursor when one active file has no download', async () => {
@@ -282,5 +292,28 @@ it('does not advance the observed collection revision halfway through pagination
   expect(await db.get('personal-sync-state', 'alice')).toMatchObject({
     collectionRevision: 5,
     cursor: 'done'
+  })
+})
+
+it('frees a replaced snapshot while keeping the new content after a journal retry', async () => {
+  const db = await openFileExplorerDB()
+  const snapshots = (id: string): Parameters<typeof commitPersonalChangePage>[4] =>
+    new Map([['remote', { id, blob: new Blob(['abc']), size: 3, mimeType: 'image/png' }]])
+  await commitPersonalChangePage('alice', 'worker', undefined, page, snapshots('before'), signal())
+  await commitPersonalChangePage(
+    'alice',
+    'worker',
+    'next',
+    {
+      ...page,
+      items: [{ ...page.items[0], revision: 2, assetId: 'second' }]
+    },
+    snapshots('after'),
+    signal()
+  )
+  await waitFor(async () => expect(await db.get('file-blobs', 'before')).toBeUndefined())
+  expect(await db.get('file-blobs', 'after')).toMatchObject({ refCount: 1 })
+  expect(await db.get('folder-items', personalLocalNodeId('space', 'remote'))).toMatchObject({
+    url: 'blob:after'
   })
 })

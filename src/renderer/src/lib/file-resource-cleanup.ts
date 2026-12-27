@@ -15,6 +15,41 @@ export interface CleanupResult {
 export interface CleanupRequest {
   folderIds?: string[]
   itemIds?: string[]
+  trash?: {
+    deletedAt: ReadonlyMap<string, number>
+    cutoff?: number
+    descendants?: ReadonlySet<string>
+  }
+}
+
+// Validate both before cancelling jobs and again in the final read/write transaction.
+function cleanupRoots(
+  request: CleanupRequest,
+  folders: FolderRecord[],
+  items: AnyItemRecord[]
+): { folders: string[]; items: string[] } {
+  const trash = request.trash
+  if (!trash) return { folders: request.folderIds ?? [], items: request.itemIds ?? [] }
+  const eligible = (record: AnyItemRecord | FolderRecord): boolean =>
+    record.deletedAt != null &&
+    record.deletedAt === trash.deletedAt.get(record.id) &&
+    (trash.cutoff === undefined
+      ? !record.personalOwnerId && !record.sharedRecipientId
+      : record.deletedAt < trash.cutoff)
+  const folderIds = new Set(request.folderIds)
+  if (folderIds.size && trash.descendants) {
+    const current = subtreeSnapshot([...folderIds], folders, items)
+    if (
+      current.descendants.size !== trash.descendants.size ||
+      [...current.descendants].some((key) => !trash.descendants!.has(key))
+    )
+      folderIds.clear()
+  }
+  const itemIds = new Set(request.itemIds)
+  return {
+    folders: folders.filter((f) => folderIds.has(f.id) && eligible(f)).map((f) => f.id),
+    items: items.filter((i) => itemIds.has(i.id) && eligible(i)).map((i) => i.id)
+  }
 }
 
 function isFileItem(item: AnyItemRecord): item is FileItemRecord {
@@ -32,8 +67,8 @@ function collectDescendantFolderIds(rootIds: string[], folders: FolderRecord[]):
 
   const result = new Set(rootIds)
   const queue = [...rootIds]
-  while (queue.length > 0) {
-    const id = queue.shift()!
+  for (let index = 0; index < queue.length; index++) {
+    const id = queue[index]
     for (const childId of children.get(id) ?? []) {
       if (result.has(childId)) continue
       result.add(childId)
@@ -41,6 +76,39 @@ function collectDescendantFolderIds(rootIds: string[], folders: FolderRecord[]):
     }
   }
   return result
+}
+
+function subtreeSnapshot(
+  roots: string[],
+  folders: FolderRecord[],
+  items: AnyItemRecord[]
+): {
+  descendants: Set<string>
+  bytes: number
+} {
+  const parents = collectDescendantFolderIds(roots, folders)
+  const descendants = new Set<string>()
+  let bytes = 0
+  for (const entry of [...folders, ...items]) {
+    if (!entry.parentId || !parents.has(entry.parentId)) continue
+    const file = 'type' in entry && entry.type === 'file' ? entry : undefined
+    descendants.add(JSON.stringify([entry.parentId, entry.id, entry.deletedAt, file?.url]))
+    bytes += file?.size ?? 0
+  }
+  return { descendants, bytes }
+}
+
+export async function previewTrashFolders(
+  roots: string[]
+): Promise<ReturnType<typeof subtreeSnapshot>> {
+  if (!roots.length) return { descendants: new Set(), bytes: 0 }
+  const db = await openFileExplorerDB()
+  const tx = db.transaction(['folder-records', 'folder-items'])
+  const [folders, items] = await Promise.all([
+    tx.objectStore('folder-records').getAll(),
+    tx.objectStore('folder-items').getAll()
+  ])
+  return subtreeSnapshot(roots, folders, items)
 }
 
 function protectedPersonalIds(
@@ -90,8 +158,9 @@ export async function listFileResourceCleanupItemIds(request: CleanupRequest): P
     db.getAll('personal-sync-outbox')
   ])
   const protectedIds = protectedPersonalIds(folders, items, nodes, outbox)
-  const folderIds = collectDescendantFolderIds(request.folderIds ?? [], folders)
-  const requestedItemIds = new Set(request.itemIds ?? [])
+  const roots = cleanupRoots(request, folders, items)
+  const folderIds = collectDescendantFolderIds(roots.folders, folders)
+  const requestedItemIds = new Set(roots.items)
   for (const item of items) {
     if (folderIds.has(item.parentId)) requestedItemIds.add(item.id)
   }
@@ -180,8 +249,9 @@ async function cleanupFileResourcesAfterJobFence(request: CleanupRequest): Promi
   ])
   const protectedIds = protectedPersonalIds(folders, items, nodes, outbox)
 
-  const folderIds = collectDescendantFolderIds(request.folderIds ?? [], folders)
-  const requestedItemIds = new Set(request.itemIds ?? [])
+  const roots = cleanupRoots(request, folders, items)
+  const folderIds = collectDescendantFolderIds(roots.folders, folders)
+  const requestedItemIds = new Set(roots.items)
   const targetItems = items.filter(
     (item) =>
       !protectedIds.has(item.id) && (requestedItemIds.has(item.id) || folderIds.has(item.parentId))
@@ -261,10 +331,22 @@ export async function purgeExpiredFileTrash(
     db.getAll('folder-records'),
     db.getAll('folder-items')
   ])
+  const folderIds = folders
+    .filter((folder) => folder.deletedAt != null && folder.deletedAt < cutoff)
+    .map((folder) => folder.id)
   return cleanupFileResources({
-    folderIds: folders
-      .filter((folder) => folder.deletedAt != null && folder.deletedAt < cutoff)
-      .map((folder) => folder.id),
+    trash: {
+      cutoff,
+      descendants: folderIds.length
+        ? subtreeSnapshot(folderIds, folders, items).descendants
+        : undefined,
+      deletedAt: new Map(
+        [...folders, ...items]
+          .filter((x) => x.deletedAt != null && x.deletedAt < cutoff)
+          .map((x) => [x.id, x.deletedAt!])
+      )
+    },
+    folderIds,
     itemIds: items
       .filter((item) => item.deletedAt != null && item.deletedAt < cutoff)
       .map((item) => item.id)

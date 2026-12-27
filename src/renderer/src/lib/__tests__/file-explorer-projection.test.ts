@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { getExplorerProjectionPlaylist } from '../file-explorer-projection'
+import { getExplorerProjectionPlaylist, visibleProjection } from '../file-explorer-projection'
 import { useFileExplorerSettings, useFileExplorerStore } from '@renderer/stores/file-explorer'
 import { useSettingsStore } from '@renderer/stores/settings'
 import type { FileItemRecord } from '@shared/types/folder'
@@ -101,4 +101,20 @@ describe('grouped explorer projection', () => {
       }
     })
   })
+})
+
+it('uses descending display order, breaks ties by catalog order, and filters unsupported selections', () => {
+  const a = file('a', 'A', 1)
+  const z = { ...file('z', 'Z', 2), sortIndex: 2 }
+  const first = { ...z, id: 'first', sortIndex: 1 }
+  const text = { ...file('text', 'B', 1), mimeType: 'text/plain' }
+  useFileExplorerSettings.setState({
+    folderDisplay: { 'file-root': { sortField: 'name', sortDir: 'desc' } }
+  })
+  expect(getExplorerProjectionPlaylist([a, z, text, first])).toEqual([first, z, a])
+  expect(visibleProjection([first, z, text, a], new Set(['a', 'z', 'text']), false)).toEqual({
+    playlist: [z, a],
+    startIndex: 0
+  })
+  expect(visibleProjection([first, z, text, a], new Set(['text']), false).playlist).toEqual([])
 })

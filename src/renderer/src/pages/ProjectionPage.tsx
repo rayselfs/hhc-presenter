@@ -163,6 +163,7 @@ export default function ProjectionPage(): React.JSX.Element {
         initialPlaybackMode={state.fileData.playbackMode}
         initialPlaybackVariant={state.fileData.playbackVariant}
         vlcStartRevision={state.vlcStartRevision}
+        initialVolume={state.fileData.initialVolume}
         initialSeekable={state.fileData.seekable}
         initialDurationMs={state.fileData.durationMs}
         initialPdf={state.fileData.pdf}

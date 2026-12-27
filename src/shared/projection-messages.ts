@@ -199,6 +199,7 @@ export interface AppMessages {
     streamUrl?: string
     seekable?: boolean
     durationMs?: number
+    initialVolume?: number
     pdf?: { page: number; scroll: number; viewMode: 'single' | 'continuous' }
     presentation?: {
       slideIndex: number
@@ -245,7 +246,14 @@ export interface AppMessages {
     blobId: string
     contentRevision: number
     status: 'ready' | 'failed'
-    reason?: 'source-unavailable' | 'decode-failed' | 'render-failed'
+    reason?:
+      | 'source-unavailable'
+      | 'decode-failed'
+      | 'render-failed'
+      | 'play-rejected'
+      | 'network-error'
+      | 'buffer-timeout'
+      | 'unsupported-format'
   }
   /** Presentation ended — show end screen on projection */
   'file:end': null
@@ -445,6 +453,10 @@ export function isFileRenderStatus(value: unknown): value is AppMessages['file:r
     (data.reason === undefined ||
       data.reason === 'source-unavailable' ||
       data.reason === 'decode-failed' ||
+      data.reason === 'network-error' ||
+      data.reason === 'play-rejected' ||
+      data.reason === 'buffer-timeout' ||
+      data.reason === 'unsupported-format' ||
       data.reason === 'render-failed')
   )
 }

@@ -188,6 +188,24 @@ describe('ProjectionSessionCoordinator', () => {
     })
   })
 
+  it('recovers a confirmed position instead of replaying an expired seek after a display move', () => {
+    const coordinator = createProjectionSessionCoordinator(send)
+    coordinator.startSession('media', [['file:show', { ...fileShow, initialVolume: 0.2 }]])
+    expect(coordinator.getSnapshot()?.media.state?.volume).toBe(0.2)
+    coordinator.beginGeneration({ generation: 1, status: 'opening', reason: 'created' })
+    coordinator.ready(1)
+    coordinator.recordPlayback(1, playback)
+    coordinator.project('file:control', { action: 'seek', itemId: 'video-1', value: 99 })
+    vi.advanceTimersByTime(3100)
+    coordinator.beginGeneration({ generation: 2, status: 'opening', reason: 'display-move' })
+    coordinator.ready(2)
+    expect(send).toHaveBeenLastCalledWith('__system:replay', {
+      generation: 2,
+      snapshot: coordinator.getSnapshot()
+    })
+    expect(coordinator.getSnapshot()?.media.state?.positionSeconds).toBe(24)
+  })
+
   it('retains sent controls through recovery until matching playback confirms them', () => {
     const coordinator = createProjectionSessionCoordinator(send)
     coordinator.startSession('media', [['file:show', fileShow]])

@@ -988,6 +988,42 @@ describe('projection-vlc listener cleanup', () => {
     )
   })
 
+  it('restores ended sources without a seek watchdog, then replays from the start and clamps a seek', async () => {
+    vi.useFakeTimers()
+    try {
+      await getHandler('projection-vlc:start')(makeEvent(), {
+        itemId: 'ended',
+        sourceFileId: '550e8400-e29b-41d4-a716-446655440000',
+        container: '#vlc-player',
+        initialPlaybackState: 'ended',
+        initialPositionSeconds: 100,
+        durationMs: 100000
+      })
+      const player = mockVlcPlayers[0]
+      player.emit('playing')
+      player.emit('paused')
+      await vi.advanceTimersByTimeAsync(16000)
+      expect(player.destroy).not.toHaveBeenCalled()
+      expect(player.setTime).not.toHaveBeenCalled()
+      expect(mockWindowManager.sendToMain).toHaveBeenCalledWith(
+        'projection:message',
+        4,
+        'file:playback-state',
+        expect.objectContaining({ currentTime: 100, isEnded: true, isPlaying: false })
+      )
+      getHandler('projection-vlc:control')(makeEvent(), { action: 'play', itemId: 'ended' })
+      expect(player.replayFromStart).toHaveBeenCalledOnce()
+      getHandler('projection-vlc:control')(makeEvent(), {
+        action: 'seek',
+        itemId: 'ended',
+        value: 103
+      })
+      expect(player.setTime).toHaveBeenCalledWith(100000)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('uses the native replay path after media ends', async () => {
     await getHandler('projection-vlc:start')(makeEvent(), {
       itemId: 'item-1',

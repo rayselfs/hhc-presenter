@@ -1,3 +1,4 @@
+import type { ProjectionPayload } from '@shared/projection-messages'
 import { create } from 'zustand'
 import type { StoreApi } from 'zustand'
 import type { FileItemRecord, FolderRecord } from '@shared/types/folder'
@@ -7,6 +8,7 @@ import { FILE_EXPLORER_ROOT_ID, useFileExplorerStore } from '@renderer/stores/fi
 import { lockMediaResources } from '@renderer/lib/media-resource-locks'
 import {
   prepareMediaProjection,
+  prepareMediaSource,
   type MediaProjectionPreflightResult
 } from '@renderer/lib/media-projection-preflight'
 import {
@@ -47,8 +49,16 @@ export interface MediaProjectionStore {
     blobId: string
     contentRevision: number
     status: 'preparing' | 'ready' | 'failed'
-    reason?: 'source-unavailable' | 'decode-failed' | 'render-failed'
+    reason?: ProjectionPayload<'file:render-status'>['reason']
   } | null
+  sourceTransition: {
+    itemId: string
+    name: string
+    status: 'preparing' | 'failed'
+    reason?: 'source-unavailable' | 'auth-required' | 'decode-failed'
+  } | null
+  outputVolume: number
+  lastAudibleVolume: number
   projectionRetryRevision: number
   retryCurrentProjection: () => void
   playlist: FileItemRecord[]
@@ -105,6 +115,9 @@ const initialTypeStates: Partial<{ [K in MediaType]: MediaTypeStateMap[K] }> = {
 
 const initialState = {
   projectionRenderStatus: null as MediaProjectionStore['projectionRenderStatus'],
+  sourceTransition: null as MediaProjectionStore['sourceTransition'],
+  outputVolume: 1,
+  lastAudibleVolume: 1,
   projectionRetryRevision: 0,
   playlist: [] as FileItemRecord[],
   readinessCandidates: [] as FileItemRecord[],
@@ -127,6 +140,8 @@ let projectionActionGeneration = 0
 
 export function invalidatePendingMediaProjectionActions(): void {
   projectionActionGeneration += 1
+  if (useMediaProjectionStore.getState().sourceTransition)
+    useMediaProjectionStore.setState({ sourceTransition: null })
 }
 
 function beginProjectionAction(): number {
@@ -248,6 +263,35 @@ function prepareEditableProjection(
 ): boolean | MediaProjectionPreflightResult | Promise<boolean | MediaProjectionPreflightResult> {
   const editableItems = editablePreflightItems(...items)
   return editableItems.length > 0 ? prepareMediaProjection(editableItems) : true
+}
+
+function prepareNavigation(
+  state: MediaProjectionStore,
+  target: FileItemRecord | null,
+  generation: number
+): ReturnType<typeof prepareEditableProjection> {
+  const preflight = prepareEditableProjection(state.currentItem(), target)
+  const entry = state.snapshot?.entries.find((candidate) => candidate.itemId === target?.id)
+  if (
+    !target ||
+    !entry ||
+    state.currentItem()?.id === target.id ||
+    (!entry.remoteItem &&
+      !(
+        state.projectionRenderStatus?.status === 'ready' &&
+        (target.mimeType.startsWith('image/') || target.mimeType === 'application/pdf')
+      ))
+  )
+    return preflight
+  const current = (): boolean =>
+    isCurrentProjectionAction(generation) &&
+    isSameNavigationState(state, useMediaProjectionStore.getState)
+  return Promise.resolve(preflight).then(async (ready) => {
+    if (!isReadyPreflight(ready) || !current()) return ready
+    if ((await prepareMediaSource(target, entry, current)) === false)
+      return { status: 'ready' as const, validate: () => false }
+    return ready
+  })
 }
 
 function isSameNavigationState(
@@ -629,6 +673,25 @@ export const useMediaProjectionStore = create<MediaProjectionStore>()((set, get)
       release()
       return blockedReadinessReport(requestedItem, 'presentation-projection-superseded')
     }
+    const target = readyFiles[resolvedIndex]
+    const entry = snapshot.entries[resolvedIndex]
+    if (
+      get().isPresenting &&
+      (entry.remoteItem ||
+        target.mimeType.startsWith('image/') ||
+        target.mimeType === 'application/pdf')
+    ) {
+      const current = (): boolean =>
+        isCurrentProjectionAction(generation) && validatesPreflight(preflight)
+      const ready = await prepareMediaSource(target, entry, current)
+      if (ready === false || !current()) {
+        release()
+        return blockedReadinessReport(
+          target,
+          ready === false ? 'missing-source' : 'presentation-projection-superseded'
+        )
+      }
+    }
     releaseProjectionLocks?.()
     releaseProjectionLocks = release
     set({
@@ -714,7 +777,7 @@ export const useMediaProjectionStore = create<MediaProjectionStore>()((set, get)
     }
     return commitAfterPreflight(
       generation,
-      prepareEditableProjection(s.currentItem(), s.nextItem()),
+      prepareNavigation(s, s.nextItem(), generation),
       () => {
         const current = get()
         set({
@@ -766,7 +829,7 @@ export const useMediaProjectionStore = create<MediaProjectionStore>()((set, get)
     if (s.currentIndex <= 0) return false
     return commitAfterPreflight(
       generation,
-      prepareEditableProjection(s.currentItem(), s.prevItem()),
+      prepareNavigation(s, s.prevItem(), generation),
       () => {
         const current = get()
         set({
@@ -786,7 +849,7 @@ export const useMediaProjectionStore = create<MediaProjectionStore>()((set, get)
     const clamped = Math.max(0, Math.min(index, s.playlist.length - 1))
     return commitAfterPreflight(
       generation,
-      prepareEditableProjection(s.currentItem(), s.playlist[clamped]),
+      prepareNavigation(s, s.playlist[clamped], generation),
       () => {
         const current = get()
         set({

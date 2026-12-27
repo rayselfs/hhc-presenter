@@ -173,7 +173,7 @@ export const ListView = React.memo(function ListView({
         </div>
       </div>
 
-      <div ref={containerRef} className="flex-1 overflow-y-auto p-2">
+      <div data-explorer-scroll ref={containerRef} className="flex-1 overflow-y-auto p-2">
         <div
           style={{
             height: `${rowVirtualizer.getTotalSize()}px`,

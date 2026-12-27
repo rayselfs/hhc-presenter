@@ -381,7 +381,7 @@ export function PptxDocumentView({
       try {
         const sourceItem = await getPresentationSourceItem(deckItemId)
         if (lifetime.isDisposed()) return
-        if (isLinePresentation(sourceItem)) {
+        if (sourceItem.sharedRecipientId || isLinePresentation(sourceItem)) {
           if (authStatus === 'loading' && !hhcAuth.getSession()) return
           await useFileExplorerStore.getState().ensureItemsLoaded(sourceItem.parentId)
           if (lifetime.isDisposed()) return
@@ -647,7 +647,10 @@ function EditableSessionDocumentView({
   const imageInputRef = useRef<HTMLInputElement>(null)
   const [selectedElementId, setSelectedElementId] = useState<string | null>(null)
   const [selectedElementIds, setSelectedElementIds] = useState<Set<string>>(() => new Set())
-  const [copiedElement, setCopiedElement] = useState<EditablePresentationElement | null>(null)
+  const [copiedElements, setCopiedElements] = useState<{
+    elements: EditablePresentationElement[]
+    assets: EditablePresentationDocument['assets']
+  } | null>(null)
   const [selectedSlideIds, setSelectedSlideIds] = useState<Set<string>>(() => new Set())
   const [selectionAnchorIndex, setSelectionAnchorIndex] = useState(0)
   const [insertionIndex, setInsertionIndex] = useState<number | null>(null)
@@ -1086,7 +1089,7 @@ function EditableSessionDocumentView({
     const current = finalizeDocumentMutation()
     if (!current) return
     onSlideClipboardChange(createSlideClipboard(current, slideIds))
-    setCopiedElement(null)
+    setCopiedElements(null)
   }
 
   const cutSelectedSlides = (requestedSlideIds?: string[]): void => {
@@ -1101,7 +1104,7 @@ function EditableSessionDocumentView({
       nextDocument.slideOrder[Math.min(activeSlideIndex, nextDocument.slideOrder.length - 1)]
     activateSlide(nextSlideId)
     setSelectedSlideIds(new Set(nextSlideId ? [nextSlideId] : []))
-    setCopiedElement(null)
+    setCopiedElements(null)
   }
 
   const deleteSlide = (slideIds = getSelectedSlideIds()): void => {
@@ -1135,12 +1138,15 @@ function EditableSessionDocumentView({
   }
 
   const pasteElement = (): void => {
-    if (!copiedElement || !document || !activeSlideId) return
+    if (!copiedElements || !document || !activeSlideId) return
     if (
       session.getSnapshot().renderedDocument.schemaVersion !== 3 &&
-      copiedElement.type === 'shape' &&
-      ((copiedElement.shape !== 'rectangle' && copiedElement.shape !== 'ellipse') ||
-        copiedElement.adjustments !== undefined)
+      copiedElements.elements.some(
+        (copiedElement) =>
+          copiedElement.type === 'shape' &&
+          ((copiedElement.shape !== 'rectangle' && copiedElement.shape !== 'ellipse') ||
+            copiedElement.adjustments !== undefined)
+      )
     ) {
       toast.warning(
         t(
@@ -1150,16 +1156,27 @@ function EditableSessionDocumentView({
       )
       return
     }
-    const element = {
-      ...copiedElement,
-      id: crypto.randomUUID(),
-      x: copiedElement.x + 24,
-      y: copiedElement.y + 24
-    } as EditablePresentationElement
-    delete element.pptxSourceNode
-    if (!commitDocument((current) => addElementToSlide(current, activeSlideId, element))) return
-    setSelectedElementId(element.id)
-    setSelectedElementIds(new Set([element.id]))
+    const elements = copiedElements.elements.map((source) => {
+      const element = {
+        ...structuredClone(source),
+        id: crypto.randomUUID(),
+        x: source.x + 24,
+        y: source.y + 24
+      }
+      delete element.pptxSourceNode
+      return element
+    })
+    if (
+      !commitDocument((current) =>
+        elements.reduce((next, element) => addElementToSlide(next, activeSlideId, element), {
+          ...current,
+          assets: { ...copiedElements.assets, ...current.assets }
+        })
+      )
+    )
+      return
+    setSelectedElementId(elements[0].id)
+    setSelectedElementIds(new Set(elements.map((element) => element.id)))
   }
 
   const duplicateSelectedElement = (): void => {
@@ -1926,10 +1943,23 @@ function EditableSessionDocumentView({
     if (!inSlides && target !== window.document.body && !target?.closest('.presentation-stage'))
       return false
     if (command === 'paste') {
-      if (!inSlides && copiedElement) pasteElement()
+      if (!inSlides && copiedElements) pasteElement()
       else pasteSlide()
-    } else if (!inSlides && selectedElement) {
-      setCopiedElement(selectedElement)
+    } else if (!inSlides && activeSlide && selectedElementIds.size) {
+      const elements = activeSlide.elementOrder
+        .filter((id) => selectedElementIds.has(id))
+        .map((id) => activeSlide.elements[id])
+      if (
+        elements.length !== selectedElementIds.size ||
+        elements.some((e) => !e || (e.type === 'image' && !document.assets[e.assetId]))
+      )
+        return true
+      const assets = Object.fromEntries(
+        elements.flatMap((e) =>
+          e.type === 'image' ? [[e.assetId, document.assets[e.assetId]]] : []
+        )
+      )
+      setCopiedElements({ elements, assets })
       if (command === 'cut') deleteElement()
     } else if (command === 'copy') copySelectedSlides()
     else cutSelectedSlides()
@@ -2050,7 +2080,7 @@ function EditableSessionDocumentView({
         event.preventDefault()
         if (document) {
           setSelectedSlideIds(new Set(document.slideOrder))
-          setCopiedElement(null)
+          setCopiedElements(null)
           setSelectedElementId(null)
         }
         return

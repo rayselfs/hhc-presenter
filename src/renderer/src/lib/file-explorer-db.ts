@@ -167,10 +167,12 @@ export async function isFileBlobAvailable(id: string): Promise<boolean> {
   return isFileBlobRecordAvailable(await getFileBlobRecord(id))
 }
 
-export async function collectAvailableFileBlobIds(records: FileBlobRecord[]): Promise<Set<string>> {
+export async function collectAvailableFileBlobIds(
+  entries: readonly { blobId?: string }[]
+): Promise<Set<string>> {
   const ids = new Set<string>()
-  for (const record of records) {
-    if (await isFileBlobRecordAvailable(record)) ids.add(record.id)
+  for (const id of new Set(entries.map((entry) => entry.blobId))) {
+    if (id && (await isFileBlobAvailable(id))) ids.add(id)
   }
   return ids
 }

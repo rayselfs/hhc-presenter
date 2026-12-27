@@ -28,14 +28,23 @@ export function getLanRemoteMobileHtml(sessionToken: string | null = null): stri
   <script>
     const state = document.getElementById('state')
     const sessionToken = ${JSON.stringify(sessionToken)}
+    const buttons = document.querySelectorAll('button')
+    const supported = typeof window.crypto?.getRandomValues === 'function' && typeof fetch === 'function'
+    let revision
+    function enableCommands(enabled) {
+      buttons.forEach(button => { button.disabled = !enabled })
+    }
+    enableCommands(false)
     async function postCommand(type) {
+      const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+        byte => byte.toString(16).padStart(2, '0')).join('')
       const command = type.startsWith('timer:')
-        ? { requestId: crypto.randomUUID(), type: 'timer:command', command: { type: type.slice(6) } }
+        ? { requestId, type: 'timer:command', command: { type: type.slice(6) } }
         : type.startsWith('stopwatch:')
-          ? { requestId: crypto.randomUUID(), type: 'timer:command', command: { type: type.slice(10) + 'Stopwatch' } }
+          ? { requestId, type: 'timer:command', command: { type: type.slice(10) + 'Stopwatch' } }
           : type === 'presentation:jump'
-            ? { requestId: crypto.randomUUID(), type, index: Math.max(0, Number(document.getElementById('jumpIndex').value) - 1) }
-            : { requestId: crypto.randomUUID(), type }
+            ? { requestId, type, requiredRevision: revision, index: Math.max(0, Number(document.getElementById('jumpIndex').value) - 1) }
+            : { requestId, type }
       const response = await fetch('/command', {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-hhc-presenter-session': sessionToken },
@@ -45,17 +54,26 @@ export function getLanRemoteMobileHtml(sessionToken: string | null = null): stri
     }
     async function refreshState() {
       const response = await fetch('/state', { headers: { 'x-hhc-presenter-session': sessionToken } })
-      state.textContent = JSON.stringify(await response.json(), null, 2)
+      if (!response.ok) throw new Error(response.status === 401 ? 'Pair again to reconnect' : 'Disconnected')
+      const result = await response.json()
+      revision = result.snapshot?.revision
+      state.textContent = JSON.stringify(result, null, 2)
+      enableCommands(true)
     }
-    document.querySelectorAll('button').forEach(button => {
+    buttons.forEach(button => {
       button.onclick = () => postCommand(button.dataset.command).catch(error => {
         state.textContent = error.message
       })
     })
     async function pollState() {
       try {
+        if (!supported) {
+          state.textContent = 'Secure random IDs or network requests are unavailable. Use a supported browser.'
+          return
+        }
         await refreshState()
       } catch (error) {
+        enableCommands(false)
         state.textContent = error.message
       }
       setTimeout(pollState, 1000)

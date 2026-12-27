@@ -45,6 +45,7 @@ interface OwnedVlcSession {
   sourceInstalled: boolean
   mediaReady: boolean
   confirmedPlaybackStarted: boolean
+  ended: boolean
   seekable: boolean | null
   pending: PendingVlcControls
   phase: 'opening' | 'waiting-media' | 'waiting-seek' | 'waiting-transport' | 'ready'
@@ -364,7 +365,7 @@ function sendState(
     currentTime = Math.max(0, ownerPlayer.getTime()) / 1000
     if (duration === 0) duration = Math.max(0, ownerPlayer.getLength()) / 1000
     if (next?.isPlaying === undefined) isPlaying = ownerPlayer.isPlaying()
-    if (next?.isEnded === undefined) isEnded = ownerPlayer.getState() === 6
+    if (next?.isEnded === undefined) isEnded = session.ended || ownerPlayer.getState() === 6
     seekable = ownerPlayer.isSeekable()
     const nativeVolume = ownerPlayer.getVolume()
     if (Number.isFinite(nativeVolume) && nativeVolume >= 0) {
@@ -375,6 +376,7 @@ function sendState(
   }
   if (!ownsSession(wm, session, ownerPlayer)) return
 
+  if (session.ended && duration > 0) currentTime = duration
   const phase = isEnded
     ? 'ended'
     : isPlaying
@@ -486,7 +488,7 @@ function runOwnedNativeAction(
   }
 }
 
-async function stopVlc(request?: ProjectionVlcStopRequest): Promise<void> {
+export async function stopVlc(request?: ProjectionVlcStopRequest): Promise<void> {
   const session = activeSession
   if (!session) return
   if (
@@ -517,7 +519,7 @@ function finishStartup(wm: WindowManager, session: OwnedVlcSession, isPlaying: b
   if (session.watchdog) clearTimeout(session.watchdog)
   session.watchdog = null
   setNativePlayerWindowVisible(session, ownerPlayer, true)
-  sendState(wm, session, { isPlaying, isEnded: false })
+  sendState(wm, session, { isPlaying, isEnded: session.ended })
   publishStarted(wm, session)
 }
 
@@ -632,6 +634,7 @@ async function startVlc(
     runtime: null,
     sourceInstalled: false,
     mediaReady: false,
+    ended: request.initialPlaybackState === 'ended',
     confirmedPlaybackStarted:
       (request.initialPositionSeconds ?? 0) > 0 ||
       request.initialPlaybackState === 'playing' ||
@@ -639,7 +642,9 @@ async function startVlc(
     seekable: null,
     pending: {
       ...(request.initialVolume !== undefined ? { volume: request.initialVolume } : {}),
-      ...(request.initialPositionSeconds !== undefined && request.initialPositionSeconds > 0
+      ...(request.initialPlaybackState !== 'ended' &&
+      request.initialPositionSeconds !== undefined &&
+      request.initialPositionSeconds > 0
         ? { seekSeconds: request.initialPositionSeconds }
         : {}),
       transport: request.initialPlaybackState === 'playing' ? 'play' : 'pause'
@@ -675,6 +680,7 @@ async function startVlc(
   let playbackPath: string
   try {
     const deadline = await readNativeSourceDeadline(request.sourceFileId)
+    if (!ownsSession(wm, session)) return
     if (deadline !== undefined)
       session.deadlineCleanup = watchHhcSourceDeadline(deadline, () => {
         if (ownsSession(wm, session)) publishFailure(wm, 'media-open-failed', session)
@@ -847,10 +853,14 @@ async function startVlc(
     nextPlayer.on('endReached', () => {
       if (!ownsSession(wm, session, embeddedPlayer)) return
       const endedPrematurely = didPlaybackEndPrematurely(session)
-      sendState(wm, session, { isPlaying: false, isEnded: true })
+      session.ended = !endedPrematurely
       if (endedPrematurely) {
+        sendState(wm, session, { isPlaying: false, isEnded: true })
         publishFailure(wm, 'playback-failed', session)
-      }
+        invalidateSession(session)
+      } else if (session.phase !== 'ready') {
+        finishStartup(wm, session, false)
+      } else sendState(wm, session, { isPlaying: false, isEnded: true })
     })
     nextPlayer.on('error', () => {
       if (!ownsSession(wm, session, embeddedPlayer)) return
@@ -896,7 +906,9 @@ function controlVlc(wm: WindowManager, command: ProjectionVlcControlRequest): vo
       session.pending.transport = 'play'
       if (session.phase === 'ready')
         runOwnedNativeAction(wm, session, (player) => {
-          if (player.shouldReplayFromStart()) player.replayFromStart()
+          const replay = player.shouldReplayFromStart() || session.ended
+          session.ended = false
+          if (replay) player.replayFromStart()
           else player.play()
         })
       else if (session.mediaReady && session.phase !== 'waiting-seek')
@@ -912,7 +924,10 @@ function controlVlc(wm: WindowManager, command: ProjectionVlcControlRequest): vo
       session.pending.seekSeconds = command.value
       if (session.phase === 'ready' && session.seekable === true) {
         runOwnedNativeAction(wm, session, (player) => {
-          player.setTime(Math.max(0, Math.round(command.value * 1000)))
+          const duration = session.durationMs || player.getLength()
+          const requested = Math.max(0, Math.round(command.value * 1000))
+          player.setTime(duration > 0 ? Math.min(duration, requested) : requested)
+          session.pending.seekSeconds = undefined
         })
       } else if (session.mediaReady && session.seekable === true) {
         continueStartupAfterReadiness(wm, session)

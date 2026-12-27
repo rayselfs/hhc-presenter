@@ -30,7 +30,7 @@ const older = {
   issueDate: '2026-11-15'
 }
 
-function documentFixture(): Record<string, unknown> {
+function documentFixture(paper = false): Record<string, unknown> {
   const pages = [
     ['Cover reading'],
     Array.from({ length: 42 }, (_, i) => 'Reading passage ' + (i + 1) + ' — 今天我們一起讀週報。'),
@@ -76,7 +76,15 @@ function documentFixture(): Record<string, unknown> {
           }))
         },
         components: [
-          { id: 'body', type: 'bodySection', bodySection: { paragraphs: [{ sentences }] } }
+          {
+            id: 'body',
+            type: 'bodySection',
+            bodySection: {
+              paragraphs: [
+                { sentences, ...(paper ? { style: { fontSize: 8, lineHeight: 9 } } : {}) }
+              ]
+            }
+          }
         ]
       }
     },
@@ -95,7 +103,11 @@ function documentFixture(): Record<string, unknown> {
   }
 }
 
-async function installBrowserApi(context: BrowserContext, hasPermission: boolean): Promise<void> {
+async function installBrowserApi(
+  context: BrowserContext,
+  hasPermission: boolean,
+  paper = false
+): Promise<void> {
   const token =
     'header.' +
     Buffer.from(JSON.stringify({ sub: accountId, roles: [], exp: 4102444800 })).toString(
@@ -132,7 +144,7 @@ async function installBrowserApi(context: BrowserContext, hasPermission: boolean
   await context.route('https://www.alive.org.tw/api/member/bulletins/**', async (route) => {
     expect(route.request().headers().authorization).toBe('Bearer ' + token)
     if (route.request().method() === 'POST') {
-      const body = JSON.stringify({ data: documentFixture(), meta: {}, error: null })
+      const body = JSON.stringify({ data: documentFixture(paper), meta: {}, error: null })
       await route.fulfill({
         body,
         contentType: 'application/json',
@@ -464,4 +476,52 @@ test('Electron bulletin presenter synchronizes preview and projection and retain
     await closePackaged(app)
     await rm(profile, { recursive: true, force: true })
   }
+})
+
+test('previews paper without taking over, keeps an authorized page on 503 and exits on revocation', async ({
+  page,
+  context
+}) => {
+  await installBrowserApi(context, true, true)
+  await page.goto('/')
+  await completeOnboarding(page)
+  await page.locator('a[href="#/bulletins"]').click()
+  await page.getByRole('button', { name: /1800-Testimony/ }).click()
+  await page.getByRole('button', { name: 'Preview', exact: true }).click()
+  const paper = page.locator('[data-bulletin-layout="page"]')
+  await expect(paper).toBeVisible()
+  expect(context.pages()).toHaveLength(1)
+  await page.getByRole('button', { name: 'Next page' }).click()
+  const ready = context.waitForEvent('page')
+  await page.getByRole('button', { name: 'Present', exact: true }).click()
+  const projection = await ready
+  const projected = projection.locator('[data-bulletin-layout="page"]')
+  await expect(projected.locator('[data-bulletin-sentence="p1-s0"]')).toBeVisible()
+  for (const article of [paper, projected]) {
+    const geometry = await article.evaluate((element) => {
+      const page = element.getBoundingClientRect()
+      const child = element.querySelector('[data-slot-id]')!.getBoundingClientRect()
+      return {
+        aspect: page.width / page.height,
+        x: (child.left - page.left) / page.width,
+        w: child.width / page.width
+      }
+    })
+    expect(geometry.aspect).toBeCloseTo(0.7)
+    expect(geometry.x).toBeCloseTo(0.05)
+    expect(geometry.w).toBeCloseTo(0.9)
+  }
+  await page.getByRole('button', { name: 'Fit width' }).click()
+  await expect(projection.locator('[data-bulletin-layout="width"]')).toBeVisible()
+  await page.getByRole('button', { name: 'Reading', exact: true }).click()
+  await expect(projection.locator('[data-bulletin-layout="reading"]')).toBeVisible()
+  const access = 'https://www.alive.org.tw/api/operations/me/access'
+  await context.route(access, (r) => r.fulfill({ status: 503, json: {} }))
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(page.getByText(/Connection interrupted/)).toBeVisible()
+  await expect(projection.locator('[data-bulletin-sentence="p1-s0"]')).toBeVisible()
+  await context.route(access, (r) => r.fulfill({ status: 403, json: {} }))
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(page).toHaveURL(/#\/bulletins$/)
+  await expect.poll(() => projection.isClosed()).toBe(true)
 })

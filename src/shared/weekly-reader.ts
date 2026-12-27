@@ -1,4 +1,12 @@
-import type { BulletinBlock, BulletinPage } from './bulletin-reader'
+import {
+  isPaperBox,
+  isPaperSize,
+  isPaperType,
+  isFontRole,
+  type BulletinBlock,
+  type BulletinPage,
+  type BulletinFragment
+} from './bulletin-reader'
 
 export interface WeeklyEdition {
   series: 'general' | 'children'
@@ -13,6 +21,7 @@ export interface WeeklyIssue extends WeeklyEdition {
   title: string
 }
 export interface WeeklyDocument {
+  validUntil?: number
   pages: BulletinPage[]
   traceCode: string
 }
@@ -253,6 +262,30 @@ const fixedLabels: Record<string, [string, string]> = {
     '坚持理想：宣教主导、灵恩神学、团队事奉、门徒训练'
   ]
 }
+function paperBox(value: unknown): BulletinBlock['box'] {
+  if (!isPaperBox(value)) return
+  const { x, y, width, height } = value
+  return { x, y, width, height }
+}
+
+function typography(input: unknown, slot: Record<string, unknown>): BulletinBlock['typography'] {
+  if (!input) return
+  const style = object(input)
+  const sourceLine = slot.sourceLine === true
+  const candidate = {
+    fontSize: style.fontSize,
+    lineHeight: sourceLine ? style.fontSize : style.lineHeight,
+    letterSpacing: style.letterSpacing ?? 0,
+    align: sourceLine ? 'left' : (style.align ?? 'left'),
+    indent: sourceLine ? 0 : (style.indent ?? 0),
+    firstLineIndent: sourceLine || slot.continuationOf ? 0 : (style.firstLineIndent ?? 0),
+    spaceBefore: sourceLine || slot.continuationOf ? 0 : (style.spaceBefore ?? 0),
+    spaceAfter: sourceLine ? 0 : (style.spaceAfter ?? 0),
+    sourceLine
+  }
+  return isPaperType(candidate) ? candidate : undefined
+}
+
 function fixedText(
   element: string,
   metadata: Record<string, unknown>,
@@ -300,9 +333,12 @@ export function parseWeeklyDocument(
   )
   const metadata = object(doc.canonicalMetadata)
   const snapshot = content.templateSnapshot ? object(content.templateSnapshot) : {}
-  const sentences = new Map<string, { text: string[]; kind: BulletinBlock['kind'] }>()
+  const sentences = new Map<
+    string,
+    { length: number; spans: BulletinFragment[]; kind: BulletinBlock['kind']; style: unknown }
+  >()
   const pictures: Record<string, unknown>[] = []
-  function index(node: unknown, kind: BulletinBlock['kind']): void {
+  function index(node: unknown, kind: BulletinBlock['kind'] | 'scripture'): void {
     if (Array.isArray(node)) {
       node.forEach((child) => index(child, kind))
       return
@@ -314,20 +350,38 @@ export function parseWeeklyDocument(
         const sentence = object(raw)
         const key = string(sentence.id)
         requireValue(!sentences.has(key))
+        let length = 0
+        const spans = array(sentence.spans).map((rawSpan) => {
+          const span = object(rawSpan)
+          const text = string(span.text)
+          const start = length
+          length += Array.from(text).length
+          const role =
+            span.fontRole === 'body' && (item.scriptureQuote === true || kind === 'scripture')
+              ? 'scripture'
+              : span.fontRole
+          return {
+            text,
+            start,
+            sentenceId: key,
+            ...(isFontRole(role) && role !== 'body' ? { role } : {}),
+            ...(typeof span.fontSize === 'number' && span.fontSize >= 1 && span.fontSize <= 300
+              ? { fontSize: span.fontSize }
+              : {})
+          }
+        })
         sentences.set(key, {
-          text: Array.from(
-            array(sentence.spans)
-              .map((span) => string(object(span).text))
-              .join('')
-          ),
-          kind
+          length,
+          spans,
+          style: item.style,
+          kind: kind === 'scripture' ? 'paragraph' : kind
         })
       }
       return
     }
     for (const [key, child] of Object.entries(item)) {
       if (key === 'illustrations') pictures.push(...array(child).map(object))
-      else index(child, key === 'title' ? 'heading' : kind)
+      else index(child, key === 'title' ? 'heading' : key === 'weeklyVerses' ? 'scripture' : kind)
     }
   }
   for (const comp of array(content.components).map(object))
@@ -347,8 +401,16 @@ export function parseWeeklyDocument(
     for (const raw of array(layout.fixedSlots ?? [])) {
       const element = string(object(raw).element)
       const text = fixedText(element, metadata, snapshot, issue.locale)
-      if (text) {
+      const decoration = ['topRule', 'footerRule'].includes(element)
+        ? 'rule'
+        : element.endsWith('Frame')
+          ? 'frame'
+          : undefined
+      if (text || decoration) {
         blocks.push({
+          decoration,
+          box: paperBox(object(raw).box),
+          typography: typography(object(raw).style, object(raw)),
           id: string(object(raw).id),
           kind: 'heading',
           fragments: [{ sentenceId: 'canonical-' + element, start: 0, text: String(text) }]
@@ -358,18 +420,33 @@ export function parseWeeklyDocument(
     const slots = array(layout.slots).map(object)
     for (const slot of slots) {
       let kind: BulletinBlock['kind']
-      const fragments = array(slot.fragments).map((raw) => {
+      let style: unknown
+      const fragments = array(slot.fragments).flatMap((raw) => {
         const fragment = object(raw)
         const sentenceId = string(fragment.sentenceId)
         const sentence = sentences.get(sentenceId)
         requireValue(sentence)
         const start = integer(fragment.start)
         const end = integer(fragment.end, 1)
-        requireValue(end > start && end <= sentence.text.length)
+        requireValue(end > start && end <= sentence.length)
         kind = sentence.kind
-        return { sentenceId, start, text: sentence.text.slice(start, end).join('') }
+        style = sentence.style
+        return sentence.spans.flatMap((span) => {
+          const from = Math.max(start, span.start)
+          if (span.start >= end) return []
+          const text = Array.from(span.text)
+            .slice(from - span.start, end - span.start)
+            .join('')
+          return text ? [{ ...span, start: from, text }] : []
+        })
       })
-      blocks.push({ id: string(slot.id), kind, fragments })
+      blocks.push({
+        id: string(slot.id),
+        kind,
+        fragments,
+        box: paperBox(slot.box),
+        typography: typography(style, slot)
+      })
     }
     blocks.sort((a, b) => {
       const left = positions.get(a.id)!
@@ -383,6 +460,7 @@ export function parseWeeklyDocument(
       const blockIndex = blocks.findIndex((block) => block.id === afterSlot?.id)
       blocks.splice(blockIndex < 0 ? blocks.length : blockIndex + 1, 0, {
         id: string(picture.id),
+        box: paperBox(picture.box),
         fragments: [],
         image: { src: 'data:image/png;base64,' + png, alt: string(picture.alt) }
       })
@@ -390,6 +468,18 @@ export function parseWeeklyDocument(
     let label = '第 ' + index + (issue.locale === 'zh-Hans' ? ' 页' : ' 頁')
     if (index === 0) label = '封面'
     else if (index === layouts.length - 1) label = '封底'
+    const paper = {
+      width: object(page).width,
+      height: object(page).height,
+      locale: issue.locale,
+      version: manifest.rendererVersion
+    }
+    if (
+      isPaperSize(paper) &&
+      blocks.length &&
+      blocks.every((block) => block.box && (block.typography || block.image || block.decoration))
+    )
+      return { id: pageId, label, blocks, paper }
     return { id: pageId, label, blocks }
   })
   requireValue(
@@ -397,5 +487,5 @@ export function parseWeeklyDocument(
       pages.length === layouts.length &&
       new Set(pages.map((page) => page.id)).size === pages.length
   )
-  return { traceCode, pages }
+  return { traceCode, pages, validUntil: until }
 }

@@ -1,9 +1,16 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
-import type { BulletinPage, BulletinHighlight, BulletinPosition } from '@shared/bulletin-reader'
+import type {
+  BulletinBlock,
+  BulletinLayout,
+  BulletinPage,
+  BulletinHighlight,
+  BulletinPosition
+} from '@shared/bulletin-reader'
 import { followPosition, highlightRuns, readPosition, selectedHighlights } from './bulletin-text'
 
 interface Props {
   page: BulletinPage
+  layout?: BulletinLayout
   fontScale: number
   highlights: BulletinHighlight[]
   noteMode?: boolean
@@ -12,8 +19,37 @@ interface Props {
   onHighlight?: (ranges: BulletinHighlight[]) => void
 }
 
+function paperStyle(block: BulletinBlock, pageWidth: number): React.CSSProperties {
+  const { box, typography: style } = block
+  if (!box) return {}
+  const pt = (value: number): string => (100 * value) / pageWidth + 'cqw'
+  return {
+    position: 'absolute',
+    left: box.x * 100 + '%',
+    top: box.y * 100 + '%',
+    width: box.width * 100 + '%',
+    ...(block.image || block.decoration ? { height: box.height * 100 + '%' } : {}),
+    ...(block.decoration === 'frame' ? { border: '1px solid currentColor' } : {}),
+    ...(block.decoration === 'rule' ? { borderTop: '1px solid currentColor' } : {}),
+    ...(style
+      ? {
+          fontSize: pt(style.fontSize),
+          lineHeight: pt(style.lineHeight),
+          textAlign: style.align,
+          letterSpacing: style.letterSpacing + 'em',
+          paddingInlineStart: style.indent + 'em',
+          textIndent: style.firstLineIndent + 'em',
+          marginBlockStart: style.spaceBefore + 'em',
+          marginBlockEnd: style.spaceAfter + 'em',
+          whiteSpace: style.sourceLine ? ('pre' as const) : ('pre-wrap' as const)
+        }
+      : {})
+  }
+}
+
 export default function BulletinPageView({
   page,
+  layout = 'page',
   fontScale,
   highlights,
   noteMode = false,
@@ -21,12 +57,16 @@ export default function BulletinPageView({
   onPositionChange,
   onHighlight
 }: Props): React.JSX.Element {
+  const paper = layout === 'reading' ? undefined : page.paper
   const scroller = useRef<HTMLDivElement>(null)
   const anchor = useRef<BulletinPosition | null>(null)
   const frame = useRef<number | null>(null)
   useLayoutEffect(() => {
     const root = scroller.current
-    if (root) root.scrollTop = 0
+    if (root) {
+      root.scrollTop = 0
+      root.scrollLeft = 0
+    }
     anchor.current = null
     return () => {
       if (frame.current !== null) cancelAnimationFrame(frame.current)
@@ -39,7 +79,7 @@ export default function BulletinPageView({
     if (!root) return
     if (position !== undefined) anchor.current = position
     if (anchor.current) followPosition(root, anchor.current)
-  }, [page.id, position, fontScale])
+  }, [page.id, position, fontScale, layout])
 
   useEffect(() => {
     const root = scroller.current
@@ -80,7 +120,7 @@ export default function BulletinPageView({
       role="region"
       aria-label={page.label}
       tabIndex={onPositionChange ? 0 : undefined}
-      className={`h-full min-h-0 w-full overflow-y-auto overscroll-contain bg-[#fffdf7] text-[#25231e] [container-type:inline-size] ${noteMode ? 'select-text' : 'select-none'}`}
+      className={`h-full min-h-0 w-full overflow-y-auto overscroll-contain text-[#25231e] [container-type:size] ${paper ? 'bg-neutral-200' : 'bg-[#fffdf7]'} ${noteMode ? 'select-text' : 'select-none'}`}
       onScroll={publishPosition}
       onLoadCapture={() => {
         if (scroller.current && anchor.current) followPosition(scroller.current, anchor.current)
@@ -93,28 +133,63 @@ export default function BulletinPageView({
       }}
     >
       <article
-        className="mx-auto w-full max-w-[38em] px-[7%] py-[1.2em] leading-[1.65] [overflow-wrap:anywhere]"
-        style={{ fontSize: `calc(clamp(1.25rem, 3.8cqw, 4.5rem) * ${fontScale})` }}
+        data-bulletin-layout={paper ? layout : 'reading'}
+        data-bulletin-renderer={paper?.version}
+        lang={paper?.locale}
+        className={
+          paper
+            ? 'relative mx-auto overflow-hidden bg-white text-black shadow-sm [container-type:inline-size]'
+            : 'mx-auto w-full max-w-[38em] px-[7%] py-[1.2em] leading-[1.65] [overflow-wrap:anywhere]'
+        }
+        style={
+          paper
+            ? {
+                width:
+                  layout === 'width'
+                    ? `${fontScale * 100}%`
+                    : `min(${fontScale * 100}cqw, ${(fontScale * 100 * paper.width) / paper.height}cqh)`,
+                aspectRatio: paper.width / paper.height,
+                fontFamily: '"Songti TC","Songti SC","PMingLiU","SimSun",serif'
+              }
+            : { fontSize: `calc(clamp(1.25rem, 3.8cqw, 4.5rem) * ${fontScale})` }
+        }
       >
         {page.blocks.map((block) => {
           const Tag = block.kind === 'heading' ? 'h2' : 'p'
           return (
-            <div key={block.id} className="mb-[0.75em] last:mb-0">
+            <div
+              key={block.id}
+              data-slot-id={block.id}
+              style={paper ? paperStyle(block, paper.width) : undefined}
+              className={paper ? '' : 'mb-[0.75em] last:mb-0'}
+            >
               {block.image && block.image.src.startsWith('data:image/png;base64,') && (
                 <img
                   src={block.image.src}
                   alt={block.image.alt}
-                  className="mx-auto h-auto max-w-full"
+                  className={paper ? 'size-full object-contain' : 'mx-auto h-auto max-w-full'}
                 />
               )}
               <Tag
-                className={`whitespace-pre-wrap ${block.kind === 'heading' ? 'font-bold leading-snug' : ''}`}
+                className={`${paper ? '[white-space:inherit]' : 'whitespace-pre-wrap'} ${block.kind === 'heading' ? 'font-bold leading-snug' : ''}`}
               >
                 {block.fragments.map((fragment) => (
                   <span
                     key={JSON.stringify([fragment.sentenceId, fragment.start])}
                     data-bulletin-sentence={fragment.sentenceId}
                     data-start={fragment.start}
+                    data-font-role={fragment.role}
+                    style={{
+                      fontWeight: fragment.role === 'emphasis' ? 700 : undefined,
+                      fontFamily:
+                        fragment.role === 'scripture'
+                          ? '"Kaiti TC","KaiTi","DFKai-SB",serif'
+                          : undefined,
+                      fontSize:
+                        fragment.fontSize && block.typography
+                          ? fragment.fontSize / block.typography.fontSize + 'em'
+                          : undefined
+                    }}
                   >
                     {highlightRuns(fragment, highlights).map((run) =>
                       run.marked ? (

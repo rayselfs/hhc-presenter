@@ -172,6 +172,9 @@ export async function restoreLocalCatalogEntry(
       ...record,
       ...(name ? { name: name.trim() } : {}),
       ...(!('type' in record) ? { isFavorited: false } : {}),
+      ...(record.expiresAt != null && record.expiresAt <= Date.now()
+        ? { expiresAt: parentId === 'file-root' ? Date.now() + FOLDER_DURATION_MS['1day'] : null }
+        : {}),
       parentId,
       deletedAt: undefined,
       originalParentId: undefined
@@ -495,6 +498,16 @@ export async function moveLocalCatalogEntry(
       return record as FolderRecord | FileItemRecord
     }
     const siblings = kind === 'folder' ? folders : await tx.objectStore('folder-items').getAll()
+    if (
+      'name' in record &&
+      hasNameConflict(
+        record.name,
+        siblings
+          .filter((entry) => entry.parentId === parentId && !entry.deletedAt && isVisible(entry))
+          .flatMap((entry) => ('name' in entry ? [entry.name] : []))
+      )
+    )
+      throw new Error('Move name already exists')
     const sortIndex = siblings.filter(
       (entry) => entry.parentId === parentId && !entry.deletedAt && isVisible(entry)
     ).length

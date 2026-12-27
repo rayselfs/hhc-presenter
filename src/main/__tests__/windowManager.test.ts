@@ -261,6 +261,51 @@ describe('WindowManager', () => {
     expect(projection.setAlwaysOnTop).not.toHaveBeenCalled()
   })
 
+  it('coalesces display changes, falls back on unplug and restores the preferred target', () => {
+    vi.useFakeTimers()
+    const wm = WindowManager.getInstance()
+    const displays = screen.getAllDisplays()
+    wm.createMainWindow()
+    wm.createProjectionWindow('2')
+    const change = vi
+      .mocked(screen.on)
+      .mock.calls.find(
+        ([event]: [string, unknown]) => event === 'display-metrics-changed'
+      )![1] as () => void
+    try {
+      change()
+      vi.advanceTimersByTime(300)
+      expect(FakeBrowserWindow.instances).toHaveLength(2)
+      vi.mocked(screen.getAllDisplays).mockReturnValue([displays[0]])
+      change()
+      change()
+      vi.advanceTimersByTime(300)
+      expect(FakeBrowserWindow.instances[2].options).toMatchObject({ width: 800, height: 600 })
+      vi.mocked(screen.getAllDisplays).mockReturnValue(displays)
+      change()
+      vi.advanceTimersByTime(300)
+      expect(FakeBrowserWindow.instances[3].options).toMatchObject({ x: 1920, width: 1920 })
+      expect(wm.getProjectionState().lifecycle).toMatchObject({
+        generation: 3,
+        reason: 'display-move'
+      })
+      vi.mocked(screen.getAllDisplays).mockReturnValue([
+        displays[0],
+        { ...displays[1], bounds: { ...displays[1].bounds, width: 3840 } }
+      ])
+      change()
+      vi.advanceTimersByTime(300)
+      expect(FakeBrowserWindow.instances[4].options).toMatchObject({ width: 3840 })
+      vi.mocked(screen.getPrimaryDisplay).mockReturnValue(displays[1])
+      change()
+      vi.advanceTimersByTime(300)
+      expect(FakeBrowserWindow.instances[5].options).toMatchObject({ x: 0, width: 1920 })
+    } finally {
+      vi.mocked(screen.getPrimaryDisplay).mockReturnValue(displays[0])
+      vi.mocked(screen.getAllDisplays).mockReturnValue(displays)
+    }
+  })
+
   it('keeps the Windows primary-display preview out of fullscreen', () => {
     Object.defineProperty(process, 'platform', { value: 'win32' })
     const wm = WindowManager.getInstance()

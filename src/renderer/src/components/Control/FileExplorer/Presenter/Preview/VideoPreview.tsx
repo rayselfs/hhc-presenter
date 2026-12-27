@@ -51,8 +51,8 @@ export default function VideoPreview({ item }: VideoPreviewProps): React.JSX.Ele
   const [isEnded, setIsEnded] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
-  const [volume, setVolume] = useState(1)
-  const [isMuted, setIsMuted] = useState(false)
+  const [requestedVolume, setRequestedVolume] = useState<number | null>(null)
+  const lastAudibleVolume = useRef(useMediaProjectionStore.getState().lastAudibleVolume ?? 1)
   const [isVolumeHovered, setIsVolumeHovered] = useState(false)
   const [isDraggingSeek, setIsDraggingSeek] = useState(false)
   const [localSeekTime, setLocalSeekTime] = useState(0)
@@ -66,7 +66,7 @@ export default function VideoPreview({ item }: VideoPreviewProps): React.JSX.Ele
   const durationRef = useRef(0)
   const isDraggingSeekRef = useRef(false)
   const localSeekTimeRef = useRef(0)
-  const volumeDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pendingSeekRef = useRef<number | null>(null)
   const flashTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const flashKeyRef = useRef(0)
   const seekFlashTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -79,6 +79,9 @@ export default function VideoPreview({ item }: VideoPreviewProps): React.JSX.Ele
   const zoomLevel = useMediaProjectionStore((s) => s.zoomLevel)
   const pan = useMediaProjectionStore((s) => s.pan)
   const projectionPlaybackState = useMediaProjectionStore((s) => s.typeStates.video)
+  const confirmedVolume = projectionPlaybackState?.volume
+  const outputVolume = useMediaProjectionStore((s) => s.outputVolume)
+  const volume = requestedVolume ?? confirmedVolume ?? outputVolume ?? 1
   const usesProjectionVlc = useMediaProjectionStore(
     (s) =>
       s.snapshot?.entries.some(
@@ -190,21 +193,41 @@ export default function VideoPreview({ item }: VideoPreviewProps): React.JSX.Ele
     hasStartedRef.current = false
   }, [item.id])
 
-  useEffect(
-    () =>
-      useMediaProjectionStore.subscribe((state) => {
-        const confirmed = state.typeStates.video
-        setPendingSeek((pending) => {
-          if (!pending || pending.itemId !== item.id) return pending
-          if (confirmed?.seekable !== true) return null
-          return confirmed.currentTime !== undefined &&
-            Math.abs(confirmed.currentTime - pending.time) <= 1
-            ? null
-            : pending
-        })
-      }),
-    [item.id]
-  )
+  useEffect(() => {
+    if (pendingSeek === null) return
+    const clear = (): void => {
+      pendingSeekRef.current = null
+      setPendingSeek(null)
+    }
+    const timeout = setTimeout(clear, 3000)
+    const unsubscribe = useMediaProjectionStore.subscribe((state) => {
+      const confirmed = state.typeStates.video
+      if (
+        confirmed?.seekable === false ||
+        confirmed?.isEnded ||
+        (confirmed?.currentTime !== undefined &&
+          Math.abs(confirmed.currentTime - pendingSeek.time) <= 1)
+      )
+        clear()
+    })
+    return () => {
+      clearTimeout(timeout)
+      unsubscribe()
+    }
+  }, [pendingSeek])
+
+  useEffect(() => {
+    if (requestedVolume === null) {
+      if (confirmedVolume) lastAudibleVolume.current = confirmedVolume
+      return
+    }
+    if (confirmedVolume === requestedVolume) {
+      setRequestedVolume(null)
+      return
+    }
+    const timeout = setTimeout(() => setRequestedVolume(null), 1500)
+    return () => clearTimeout(timeout)
+  }, [confirmedVolume, requestedVolume])
 
   useEffect(() => {
     let revokeSource: (() => void) | null = null
@@ -232,14 +255,15 @@ export default function VideoPreview({ item }: VideoPreviewProps): React.JSX.Ele
       setVideoSrc(source.url)
     }
 
-    void load()
+    void load().catch(() => {
+      if (!cancelled) setError(true)
+    })
     return () => {
       cancelled = true
       revokeSource?.()
       setVideoSrc(null)
       isDraggingSeekRef.current = false
       setIsDraggingSeek(false)
-      if (volumeDebounceRef.current) clearTimeout(volumeDebounceRef.current)
       if (flashTimeoutRef.current) clearTimeout(flashTimeoutRef.current)
       if (seekFlashTimeoutRef.current) clearTimeout(seekFlashTimeoutRef.current)
     }
@@ -272,7 +296,7 @@ export default function VideoPreview({ item }: VideoPreviewProps): React.JSX.Ele
   }, [])
 
   const handlePlayPause = useCallback((): void => {
-    if (usesProjectionVlc) {
+    if (usesProjectionVlc || !videoRef.current) {
       if (displayedIsEnded) {
         triggerFlash('play')
         sendCommand({ action: 'seek', itemId: item.id, value: 0 })
@@ -286,7 +310,6 @@ export default function VideoPreview({ item }: VideoPreviewProps): React.JSX.Ele
       }
       return
     }
-    if (!videoRef.current) return
     if (displayedIsEnded) {
       triggerFlash('play')
       videoRef.current.currentTime = 0
@@ -323,12 +346,11 @@ export default function VideoPreview({ item }: VideoPreviewProps): React.JSX.Ele
 
   const pauseVideo = useCallback((): void => {
     if (!displayedIsPlaying) return
-    if (usesProjectionVlc) {
+    if (usesProjectionVlc || !videoRef.current) {
       triggerFlash('pause')
       sendCommand({ action: 'pause', itemId: item.id })
       return
     }
-    if (!videoRef.current) return
     triggerFlash('pause')
     setPlaybackState({ isPlaying: false })
     videoRef.current.pause()
@@ -347,31 +369,29 @@ export default function VideoPreview({ item }: VideoPreviewProps): React.JSX.Ele
     }
   }, [handlePlayPause, pauseVideo])
 
-  const handleVolumeChange = useCallback(
-    (val: number): void => {
-      setVolume(val)
-      setIsMuted(val === 0)
-      if (volumeDebounceRef.current) clearTimeout(volumeDebounceRef.current)
-      volumeDebounceRef.current = setTimeout(() => {
-        sendCommand({ action: 'volume', itemId: item.id, value: val })
-      }, 100)
-    },
-    [item.id, sendCommand]
-  )
+  const handleVolumeChange = (value: number): void => {
+    if (value > 0) lastAudibleVolume.current = value
+    setRequestedVolume(value)
+    sendCommand({ action: 'volume', itemId: item.id, value })
+  }
 
-  const handleVolumeIconClick = useCallback((): void => {
-    const newMuted = !isMuted
-    setIsMuted(newMuted)
-    const effectiveVol = newMuted ? 0 : volume || 0.8
-    if (volumeDebounceRef.current) clearTimeout(volumeDebounceRef.current)
-    volumeDebounceRef.current = setTimeout(() => {
-      sendCommand({ action: 'volume', itemId: item.id, value: effectiveVol })
-    }, 100)
-  }, [isMuted, item.id, volume, sendCommand])
+  const syncPreview = useCallback((): void => {
+    const video = videoRef.current
+    const state = useMediaProjectionStore.getState().typeStates.video
+    if (!video || !state || video.readyState < 1) return
+    const target = pendingSeekRef.current ?? state.currentTime
+    if (state.seekable && target !== undefined && Math.abs(video.currentTime - target) > 0.5)
+      video.currentTime = target
+    if (state.isPlaying && video.paused) void video.play().catch(() => undefined)
+    else if (!state.isPlaying && !video.paused) video.pause()
+  }, [])
+
+  useEffect(syncPreview, [projectionPlaybackState, syncPreview])
 
   const syncVideoMetadata = useCallback((): void => {
     const video = videoRef.current
     if (!video) return
+    syncPreview()
     const nextDuration =
       metadataDuration ??
       (Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0)
@@ -379,12 +399,12 @@ export default function VideoPreview({ item }: VideoPreviewProps): React.JSX.Ele
     setDuration(nextDuration)
     currentTimeRef.current = video.currentTime
     setCurrentTime(video.currentTime)
-  }, [metadataDuration])
+  }, [metadataDuration, syncPreview])
 
   const commitSeek = useCallback(
     (seekTo: number): void => {
       if (!seekable) return
-      const durationValue = durationRef.current
+      const durationValue = displayedDuration || durationRef.current
       const max = Number.isFinite(durationValue) && durationValue > 0 ? durationValue : seekTo
       const clamped = Math.max(0, Math.min(seekTo, max))
       isDraggingSeekRef.current = false
@@ -392,12 +412,13 @@ export default function VideoPreview({ item }: VideoPreviewProps): React.JSX.Ele
       currentTimeRef.current = clamped
       localSeekTimeRef.current = clamped
       setLocalSeekTime(clamped)
+      pendingSeekRef.current = clamped
       setPendingSeek({ itemId: item.id, time: clamped })
       setCurrentTime(clamped)
       if (videoRef.current && !usesProjectionVlc) videoRef.current.currentTime = clamped
       sendCommand({ action: 'seek', itemId: item.id, value: clamped })
     },
-    [item.id, seekable, sendCommand, usesProjectionVlc]
+    [displayedDuration, item.id, seekable, sendCommand, usesProjectionVlc]
   )
 
   useEffect(() => {
@@ -405,24 +426,18 @@ export default function VideoPreview({ item }: VideoPreviewProps): React.JSX.Ele
       const detail = (event as CustomEvent<{ seconds?: number }>).detail
       const offset = detail?.seconds
       if (!seekable || typeof offset !== 'number' || !Number.isFinite(offset)) return
-      const base = usesProjectionVlc
-        ? (projectionPlaybackState?.currentTime ?? currentTimeRef.current)
-        : videoRef.current && videoRef.current.readyState >= 1
-          ? videoRef.current.currentTime
-          : currentTimeRef.current
+      const base =
+        pendingSeekRef.current ??
+        projectionPlaybackState?.currentTime ??
+        videoRef.current?.currentTime ??
+        currentTimeRef.current
       commitSeek(base + offset)
       triggerSeekFlash(offset)
     }
 
     window.addEventListener('media:videoSeekRelative', handleRelativeSeek)
     return () => window.removeEventListener('media:videoSeekRelative', handleRelativeSeek)
-  }, [
-    commitSeek,
-    projectionPlaybackState?.currentTime,
-    seekable,
-    triggerSeekFlash,
-    usesProjectionVlc
-  ])
+  }, [commitSeek, projectionPlaybackState?.currentTime, seekable, triggerSeekFlash])
 
   const releaseSeekPointer = useCallback((target: HTMLInputElement, pointerId: number): void => {
     if (target.hasPointerCapture?.(pointerId)) {
@@ -430,15 +445,14 @@ export default function VideoPreview({ item }: VideoPreviewProps): React.JSX.Ele
     }
   }, [])
 
-  if (error && !usesProjectionVlc) {
-    return (
+  const previewError =
+    error && !usesProjectionVlc ? (
       <PreviewLoadError
         message={t('presenter.videoLoadFailed')}
         retryLabel={t('presenter.retry')}
         onRetry={() => setRetryToken((value) => value + 1)}
       />
-    )
-  }
+    ) : null
 
   return (
     <div className="w-full h-full relative bg-black">
@@ -454,55 +468,57 @@ export default function VideoPreview({ item }: VideoPreviewProps): React.JSX.Ele
           transition: 'transform 0.15s ease'
         }}
       >
-        {usesProjectionVlc ? (
-          <div className="relative flex h-full w-full items-center justify-center">
-            {(liveFrame?.key === previewKey || thumbnails?.[item.id]) && (
-              <img
-                data-vlc-live-preview={liveFrame?.key === previewKey ? 'true' : 'false'}
-                src={
-                  liveFrame?.key === previewKey
-                    ? liveFrame.imageDataUrl
-                    : (thumbnails?.[item.id] ?? undefined)
-                }
-                alt=""
-                className="h-full w-full object-contain"
-              />
-            )}
-            <p className="absolute bottom-20 rounded bg-black/70 px-3 py-2 text-sm text-white/80">
-              {t(
-                livePreviewFailed
-                  ? 'presenter.videoLivePreviewFailed'
-                  : liveFrame?.key === previewKey
-                    ? 'presenter.videoLivePreview'
-                    : 'presenter.videoLivePreviewWaiting'
+        {previewError ??
+          (usesProjectionVlc ? (
+            <div className="relative flex h-full w-full items-center justify-center">
+              {(liveFrame?.key === previewKey || thumbnails?.[item.id]) && (
+                <img
+                  data-vlc-live-preview={liveFrame?.key === previewKey ? 'true' : 'false'}
+                  src={
+                    liveFrame?.key === previewKey
+                      ? liveFrame.imageDataUrl
+                      : (thumbnails?.[item.id] ?? undefined)
+                  }
+                  alt=""
+                  className="h-full w-full object-contain"
+                />
               )}
-            </p>
-          </div>
-        ) : videoSrc ? (
-          <MediaElement
-            ref={(element) => {
-              videoRef.current = element
-            }}
-            src={videoSrc}
-            muted
-            style={{ width: '100%', height: '100%', objectFit: 'contain' }}
-            onTimeUpdate={() => {
-              const value = videoRef.current?.currentTime ?? 0
-              currentTimeRef.current = value
-              setCurrentTime(value)
-            }}
-            onLoadedMetadata={syncVideoMetadata}
-            onCanPlay={syncVideoMetadata}
-            onDurationChange={syncVideoMetadata}
-            onPlay={() => setPlaybackState({ hasStarted: true, isPlaying: true, isEnded: false })}
-            onPause={() => setPlaybackState({ isPlaying: false })}
-            onEnded={() => {
-              setPlaybackState({ isPlaying: false, isEnded: true })
-            }}
-          />
-        ) : (
-          <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-white/60" />
-        )}
+              <p className="absolute bottom-20 rounded bg-black/70 px-3 py-2 text-sm text-white/80">
+                {t(
+                  livePreviewFailed
+                    ? 'presenter.videoLivePreviewFailed'
+                    : liveFrame?.key === previewKey
+                      ? 'presenter.videoLivePreview'
+                      : 'presenter.videoLivePreviewWaiting'
+                )}
+              </p>
+            </div>
+          ) : videoSrc ? (
+            <MediaElement
+              ref={(element) => {
+                videoRef.current = element
+              }}
+              src={videoSrc}
+              muted
+              style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+              onError={() => setError(true)}
+              onTimeUpdate={() => {
+                const value = videoRef.current?.currentTime ?? 0
+                currentTimeRef.current = value
+                setCurrentTime(value)
+              }}
+              onLoadedMetadata={syncVideoMetadata}
+              onCanPlay={syncVideoMetadata}
+              onDurationChange={syncVideoMetadata}
+              onPlay={() => setPlaybackState({ hasStarted: true, isPlaying: true, isEnded: false })}
+              onPause={() => setPlaybackState({ isPlaying: false })}
+              onEnded={() => {
+                setPlaybackState({ isPlaying: false, isEnded: true })
+              }}
+            />
+          ) : (
+            <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-white/60" />
+          ))}
       </div>
 
       {isPreparing && (
@@ -539,7 +555,7 @@ export default function VideoPreview({ item }: VideoPreviewProps): React.JSX.Ele
         </div>
       )}
 
-      {!displayedHasStarted && !isPreparing && (
+      {!previewError && !displayedHasStarted && !isPreparing && (
         <button
           className="absolute inset-0 flex items-center justify-center z-10 cursor-pointer"
           onClick={handlePlayPause}
@@ -583,7 +599,7 @@ export default function VideoPreview({ item }: VideoPreviewProps): React.JSX.Ele
         </div>
       )}
 
-      {displayedHasStarted && !displayedIsEnded && !isPreparing && (
+      {!previewError && displayedHasStarted && !displayedIsEnded && !isPreparing && (
         <button
           className="absolute inset-0 z-10 cursor-pointer"
           aria-label={t('fileExplorer.presenter.togglePlay', 'Toggle play')}
@@ -604,6 +620,7 @@ export default function VideoPreview({ item }: VideoPreviewProps): React.JSX.Ele
             step={0.1}
             disabled={!seekable}
             value={isDraggingSeek ? localSeekTime : displayedCurrentTime}
+            aria-label={t('fileExplorer.presenter.seek')}
             className="video-seek-range w-full"
             ref={seekInputRef}
             style={
@@ -660,14 +677,20 @@ export default function VideoPreview({ item }: VideoPreviewProps): React.JSX.Ele
 
             <div
               className="inline-flex items-center rounded-full presenter-media-control"
+              onFocus={() => setIsVolumeHovered(true)}
+              onBlur={() => setIsVolumeHovered(false)}
               onMouseEnter={() => setIsVolumeHovered(true)}
               onMouseLeave={() => setIsVolumeHovered(false)}
             >
               <button
                 className="w-11 h-11 inline-flex items-center justify-center text-white/80 hover:text-white rounded-full transition-colors"
-                onClick={handleVolumeIconClick}
+                aria-label={t(
+                  volume === 0 ? 'fileExplorer.presenter.unmute' : 'fileExplorer.presenter.mute'
+                )}
+                aria-pressed={volume === 0}
+                onClick={() => handleVolumeChange(volume === 0 ? lastAudibleVolume.current : 0)}
               >
-                {isMuted || volume === 0 ? (
+                {volume === 0 ? (
                   <SpeakerX size={24} weight="fill" />
                 ) : volume < 0.4 ? (
                   <SpeakerLow size={24} weight="fill" />
@@ -689,11 +712,12 @@ export default function VideoPreview({ item }: VideoPreviewProps): React.JSX.Ele
                   min={0}
                   max={1}
                   step={0.01}
-                  value={isMuted ? 0 : volume}
+                  value={volume}
+                  aria-label={t('fileExplorer.presenter.volume')}
                   className="vol-range w-full cursor-pointer pr-3"
                   style={
                     {
-                      '--vol-fill': `${((isMuted ? 0 : volume) * 100).toFixed(1)}%`
+                      '--vol-fill': `${(volume * 100).toFixed(1)}%`
                     } as React.CSSProperties
                   }
                   onPointerUp={(e) => e.currentTarget.blur()}

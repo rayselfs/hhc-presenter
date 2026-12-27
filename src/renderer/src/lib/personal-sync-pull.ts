@@ -7,7 +7,7 @@ import {
   type FileBlobRecord
 } from './file-explorer-db'
 import { assertPersonalSyncLease, type PersonalSyncNode } from './personal-sync-db'
-import { createResourceCleanupRecord } from './resource-cleanup-journal'
+import { createResourceCleanupRecord, retryResourceCleanup } from './resource-cleanup-journal'
 import { getBlobId } from './blob-identity'
 import { isElectron } from './env'
 import { refreshImportedMediaAssets } from './sync-media-preparation'
@@ -98,7 +98,7 @@ export async function pullPersonalChanges(
   for (const remote of pending) {
     const download = downloads.get(remote.id)
     if (!download) continue
-    const id = personalLocalNodeId(state.collectionId, remote.id)
+    const id = local.get(remote.id)?.id ?? personalLocalNodeId(state.collectionId, remote.id)
     const item = await db.get('folder-items', id)
     if (item?.type !== 'file' || item.url !== `blob:${download.id}`) continue
     void refreshImportedMediaAssets([item], async () => {
@@ -147,6 +147,26 @@ export async function commitPersonalChangePage(
     'readwrite'
   )
   try {
+    const cleanups: string[] = []
+    async function releaseSnapshot(item: FileItemRecord, purge: boolean): Promise<void> {
+      const blobs = tx.objectStore('file-blobs')
+      const blobId = getBlobId(item)
+      const blob = await blobs.get(blobId)
+      const refCount = Math.max(0, (blob?.refCount ?? 1) - 1)
+      if (blob) await blobs.put({ ...blob, refCount })
+      if (refCount && !purge) return
+      const cleanup = createResourceCleanupRecord({
+        blobId,
+        storage: blob?.storage,
+        deleteNativeFile: !refCount && blob?.storage === 'native-fs',
+        deleteDerivedAssets: !refCount,
+        deletePdfPageThumbs: !refCount,
+        deleteBlobRecord: !refCount,
+        itemThumbnailIds: purge ? [item.id] : []
+      })
+      await tx.objectStore('resource-cleanup-journal').add(cleanup)
+      cleanups.push(cleanup.id)
+    }
     const states = tx.objectStore('personal-sync-state')
     const state = await states.get(ownerId)
     if (!state || state.collectionId !== page.collection.id || state.cursor !== expectedCursor) {
@@ -233,11 +253,9 @@ export async function commitPersonalChangePage(
         }
         const items = tx.objectStore('folder-items')
         const item = await items.get(previous.id)
-        const blobs = tx.objectStore('file-blobs')
-        if (item?.type === 'file') {
-          const blob = await blobs.get(getBlobId(item))
-          if (blob) await blobs.put({ ...blob, refCount: Math.max(0, (blob.refCount ?? 1) - 1) })
-        }
+        if (item && item.personalOwnerId !== ownerId)
+          throw new Error('Personal catalog ownership changed')
+        if (item?.type === 'file') await releaseSnapshot(item, true)
         await items.delete(previous.id)
         await tx.objectStore('folder-records').delete(previous.id)
         await nodes.delete(previous.id)
@@ -291,13 +309,7 @@ export async function commitPersonalChangePage(
           const { cleanupId, mimeType: _mimeType, ...blob } = download
           await tx.objectStore('file-blobs').add({ ...blob, refCount: 1 })
           if (cleanupId) await tx.objectStore('resource-cleanup-journal').delete(cleanupId)
-          if (oldFile) {
-            const oldBlob = await tx.objectStore('file-blobs').get(getBlobId(oldFile))
-            if (oldBlob)
-              await tx
-                .objectStore('file-blobs')
-                .put({ ...oldBlob, refCount: Math.max(0, (oldBlob.refCount ?? 1) - 1) })
-          }
+          if (oldFile) await releaseSnapshot(oldFile, false)
         }
         const file: FileItemRecord = {
           ...base,
@@ -335,6 +347,7 @@ export async function commitPersonalChangePage(
     signal.throwIfAborted()
     assertPersonalSyncLease(state, workerId)
     await tx.done
+    for (const id of cleanups) void retryResourceCleanup(id).catch(() => undefined)
   } catch (error) {
     try {
       tx.abort()

@@ -53,6 +53,7 @@ interface BuildSyncRefreshPlanInput {
   existingFolders: FolderRecord[]
   existingItems: FileItemRecord[]
   existingEntries: SyncEntryRecord[]
+  offlinePolicyOverrides?: ReadonlyMap<string, SyncOfflinePolicy>
   existingBlobIds?: ReadonlySet<string>
   remoteItems: RemoteSyncItem[]
   forceRetry?: boolean
@@ -187,7 +188,9 @@ function contentChanged(
     existing.status === 'queued' ||
     existing.status === 'downloading' ||
     existing.status === 'failed' ||
-    existing.status === 'outdated'
+    existing.status === 'outdated' ||
+    existing.status === 'deleted-pending-release' ||
+    existing.status === 'insufficient-storage'
   ) {
     return true
   }
@@ -234,6 +237,7 @@ function isPendingDownload(entry: SyncEntryRecord, forceRetry: boolean): boolean
   if (entry.status === 'queued' || entry.status === 'downloading' || entry.status === 'outdated') {
     return true
   }
+  if (entry.status === 'insufficient-storage') return forceRetry
   if (entry.status !== 'failed') return false
   if (entry.errorKind === 'auth-required' || entry.errorKind === 'fatal') return forceRetry
   return forceRetry || entry.errorKind === 'retryable' || entry.errorKind === 'offline'
@@ -297,10 +301,7 @@ function mapSyncFolder(
 }
 
 function mapSyncFile(
-  input: Pick<
-    BuildSyncRefreshPlanInput,
-    'providerConnectionId' | 'offlinePolicy' | 'existingBlobIds' | 'forceRetry'
-  >,
+  input: BuildSyncRefreshPlanInput,
   remoteItem: RemoteSyncItem,
   existing: SyncEntryRecord | undefined,
   placement: SyncRecordPlacement,
@@ -314,13 +315,20 @@ function mapSyncFile(
   const { id: itemId, parentId, sortIndex, createdAt } = placement
   const heldFailure = shouldHoldFailure(existing, input.forceRetry ?? false, now)
   const changed = contentChanged(existing, remoteItem, input.existingBlobIds)
+  const configuredPolicy =
+    input.offlinePolicyOverrides?.get(remoteItem.remoteItemId) ?? input.offlinePolicy
+  const retryDownload =
+    configuredPolicy !== 'online-only' &&
+    input.forceRetry &&
+    (existing?.status === 'insufficient-storage' || existing?.status === 'failed')
+  const offlinePolicy = retryDownload ? 'always-offline' : configuredPolicy
   const shouldTransfer =
-    !policy.disabled && input.offlinePolicy === 'always-offline' && !heldFailure && changed
+    !policy.disabled && offlinePolicy === 'always-offline' && !heldFailure && changed
   const preserveDownloaded =
     !changed && existing?.status === 'available-offline' && Boolean(existing.blobId)
   const status = heldFailure
     ? (existing?.status ?? 'failed')
-    : nextStatus(policy.disabled, input.offlinePolicy, shouldTransfer, preserveDownloaded)
+    : nextStatus(policy.disabled, offlinePolicy, shouldTransfer, preserveDownloaded)
   const blobId = status === 'available-offline' ? (existing?.blobId ?? itemId) : undefined
   const item: FileItemRecord = {
     id: itemId,
@@ -517,10 +525,20 @@ export function buildSyncDeltaRefreshPlan(input: BuildSyncRefreshPlanInput): Syn
   const removedEntryMap = new Map<string, SyncEntryRecord>()
   const ignoredRemoteIds = new Set<string>()
   let disabledCount = 0
+  const deltaIds = new Set(input.remoteItems.map((item) => item.remoteItemId))
   let needsFullScan = input.existingEntries.some(
     (entry) =>
       isPendingDownload(entry, forceRetry) ||
-      needsOfflinePolicyReconciliation(entry, input.offlinePolicy, input.platform)
+      (!deltaIds.has(entry.remoteItemId) &&
+        entry.kind === 'file' &&
+        entry.status === 'available-offline' &&
+        input.existingBlobIds !== undefined &&
+        (!entry.blobId || !input.existingBlobIds.has(entry.blobId))) ||
+      needsOfflinePolicyReconciliation(
+        entry,
+        input.offlinePolicyOverrides?.get(entry.remoteItemId) ?? input.offlinePolicy,
+        input.platform
+      )
   )
 
   function addDeletedEntry(remoteItemId: string): void {

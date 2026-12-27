@@ -479,6 +479,20 @@ export async function putSyncEntryPreference(
   return value
 }
 
+export async function listSyncOfflinePolicyOverrides(
+  providerConnectionId: string
+): Promise<Map<string, SyncOfflinePolicy>> {
+  const preferences = await (
+    await getSyncDB()
+  ).getAllFromIndex('sync-entry-preferences', 'by-provider-connection', providerConnectionId)
+  const policies = new Map<string, SyncOfflinePolicy>()
+  for (const preference of preferences) {
+    if (preference.offlinePolicyOverride)
+      policies.set(preference.remoteItemId, preference.offlinePolicyOverride)
+  }
+  return policies
+}
+
 export async function getSyncEntryPreference(
   providerConnectionId: string,
   remoteItemId: string

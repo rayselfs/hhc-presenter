@@ -51,11 +51,13 @@ interface ProjectionMediaPlayback {
 export function useProjectionMediaPlayback({
   currentItemIdRef,
   adapterSendRef,
-  initialDurationMs
+  initialDurationMs,
+  onPlayRejected
 }: {
   currentItemIdRef: RefObject<string | null>
   adapterSendRef: RefObject<ReturnType<typeof createProjectionAdapter>['send'] | null>
   initialDurationMs?: number
+  onPlayRejected: () => void
 }): ProjectionMediaPlayback {
   const mediaRef = useRef<HTMLMediaElement | null>(null)
   const pendingVideoControlRef = useRef<PendingVideoControl | null>(null)
@@ -86,8 +88,8 @@ export function useProjectionMediaPlayback({
     }
 
     if (pending.volume !== undefined) {
-      video.muted = false
       video.volume = Math.max(0, Math.min(1, pending.volume))
+      video.muted = video.volume === 0
       delete pending.volume
     }
 
@@ -114,9 +116,10 @@ export function useProjectionMediaPlayback({
       if (pending.shouldPlay) {
         const mustApplySeekBeforePlay = pending.seekTo !== undefined && seekableRef.current
         if (mustApplySeekBeforePlay && video.readyState < HAVE_METADATA) return
-        video.muted = false
-        video.play().catch((error) => {
-          console.error('[file-projection] Video play failed', error)
+        video.play().catch((error: unknown) => {
+          if (error instanceof DOMException && error.name === 'AbortError') return
+          if (mediaRef.current === video && currentItemIdRef.current === pending.itemId)
+            onPlayRejected()
         })
       } else {
         video.pause()
@@ -132,7 +135,7 @@ export function useProjectionMediaPlayback({
     ) {
       pendingVideoControlRef.current = null
     }
-  }, [clampVideoTime, currentItemIdRef])
+  }, [clampVideoTime, currentItemIdRef, onPlayRejected])
 
   const queueVideoControl = useCallback(
     (data: FileControlPayload, control: Omit<PendingVideoControl, 'itemId'>): void => {
@@ -180,7 +183,7 @@ export function useProjectionMediaPlayback({
         isEnded: next?.isEnded ?? video.ended,
         playbackRate: Number.isFinite(video.playbackRate) ? video.playbackRate : 1,
         seekable: seekableRef.current,
-        volume: Number.isFinite(video.volume) ? video.volume : 1
+        volume: video.muted ? 0 : Number.isFinite(video.volume) ? video.volume : 1
       })
     },
     [adapterSendRef]

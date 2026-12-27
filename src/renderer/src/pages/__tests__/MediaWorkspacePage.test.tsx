@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FileItemRecord } from '@shared/types/folder'
 import { EDITABLE_PRESENTATION_MIME_TYPE, PPTX_MIME_TYPE } from '@renderer/lib/presentation-media'
 import MediaWorkspacePage from '../MediaWorkspacePage'
+import { useFileExplorerStore } from '@renderer/stores/file-explorer'
 import { useMediaProjectionStore } from '@renderer/stores/media-projection'
 
 const mocks = vi.hoisted(() => ({
@@ -36,6 +37,8 @@ function renderPage(): void {
   const router = createMemoryRouter(
     [
       { path: '/files', element: <div>Files</div> },
+      { path: '/shared-files', element: <div>Shared files</div> },
+      { path: '/cloud-files', element: <div>Cloud files</div> },
       { path: '/presentations/deck', element: <div>Deck editor</div> },
       { path: '/media', element: <MediaWorkspacePage /> }
     ],
@@ -47,8 +50,33 @@ function renderPage(): void {
 describe('MediaWorkspacePage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    useFileExplorerStore.setState({ currentFolderId: 'file-root', folders: {} })
     mocks.stopProjection.mockResolvedValue(undefined)
     useMediaProjectionStore.getState().endLiveSession()
+  })
+
+  it.each([
+    { owner: { sharedRecipientId: 'alice' }, text: 'Shared files' },
+    { owner: { personalOwnerId: 'alice' }, text: 'Cloud files' }
+  ])('returns to $text on exit', async ({ owner, text }) => {
+    useFileExplorerStore.setState({
+      currentFolderId: 'source',
+      folders: {
+        source: {
+          ...owner,
+          id: 'source',
+          parentId: 'file-root',
+          name: 'Source',
+          sortIndex: 0,
+          createdAt: 1,
+          expiresAt: null
+        }
+      }
+    })
+    useMediaProjectionStore.setState({ isPresenting: true })
+    renderPage()
+    fireEvent.click(screen.getByRole('button', { name: 'Exit Media' }))
+    expect(await screen.findByText(text)).toBeInTheDocument()
   })
 
   it('closes projection before ending the live session and leaving the controls', async () => {

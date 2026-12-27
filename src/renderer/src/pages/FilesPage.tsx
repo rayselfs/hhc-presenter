@@ -22,10 +22,7 @@ import type { ContextMenuEntry } from '@renderer/contexts/ContextMenuContext'
 import { FolderModal } from '@renderer/components/Control/Folder/FolderModal'
 import {
   createExplorerFolder,
-  copyExplorerFolder,
-  copyExplorerFile,
   updateExplorerFolderProperties,
-  moveExplorerEntry,
   deleteFolderFromStore,
   removeFileItemFromStore,
   useFileExplorerStore,
@@ -52,7 +49,6 @@ import {
   type FolderDuration,
   type FolderRecord
 } from '@shared/types/folder'
-import type { ClipboardState } from '@renderer/components/Control/FileExplorer'
 import { useConfirm } from '@renderer/contexts/ConfirmDialogContext'
 import { getMediaFileAcceptAttribute } from '@renderer/lib/media-capabilities'
 import { getPresentationWorkspacePath } from '@renderer/lib/presentation-media'
@@ -72,11 +68,15 @@ import { PersonalCloudStatus } from '@renderer/components/Control/FileExplorer/P
 import { PersonalCloudUsage } from '@renderer/components/Control/FileExplorer/PersonalCloudUsage'
 import { ShareFolderDialog } from '@renderer/components/Control/FileExplorer/ShareFolderDialog'
 
-import { usePersonalSyncStore } from '@renderer/stores/personal-sync'
+import { useExplorerTransfer } from '@renderer/components/Control/FileExplorer/useExplorerTransfer'
+import { explorerPath, isAccessibleFolder } from '@renderer/lib/file-explorer-search'
+import { useExplorerView } from '@renderer/stores/explorer-view'
+import { isPersonalRecordVisible, usePersonalSyncStore } from '@renderer/stores/personal-sync'
 import {
   leavePersonalShare,
   personalShareContainerId,
-  reconcilePersonalShares
+  reconcilePersonalShares,
+  refreshPersonalShareFolder
 } from '@renderer/lib/personal-share-sync'
 
 type FilesMode = 'local' | 'personal' | 'shared'
@@ -114,6 +114,14 @@ export default function FilesPage({
   mode?: FilesMode
 }): React.JSX.Element | null {
   const auth = useHhcAuth()
+  const { t } = useTranslation()
+  const session = useRef(auth.session)
+  useLayoutEffect(() => {
+    session.current = auth.session
+    return () => {
+      session.current = null
+    }
+  }, [auth.session])
   const ownerId = usePersonalSyncStore((state) => state.activeOwnerId)
   const folders = useFileExplorerStore((state) => state.folders)
   const currentId = useFileExplorerStore((state) => state.currentFolderId)
@@ -122,17 +130,19 @@ export default function FilesPage({
     (folder) => folder.personalOwnerId === ownerId && isPersonalRootFolder(folder)
   )
   const sharedRoot = ownerId ? folders[personalShareContainerId(ownerId)] : undefined
+  const unavailable = currentId !== FILE_EXPLORER_ROOT_ID && !isAccessibleFolder(currentId, folders)
   const inScope =
-    mode === 'personal'
+    !unavailable &&
+    (mode === 'personal'
       ? Boolean(ownerId && root && folders[currentId]?.personalOwnerId === ownerId)
       : mode === 'shared'
         ? Boolean(ownerId && sharedRoot && folders[currentId]?.sharedRecipientId === ownerId)
-        : !folders[currentId]?.personalOwnerId && !folders[currentId]?.sharedRecipientId
+        : !folders[currentId]?.personalOwnerId && !folders[currentId]?.sharedRecipientId)
 
   useEffect(() => {
     if (mode !== 'shared' || !ownerId) return
     void reconcilePersonalShares({
-      getSession: () => auth.session,
+      getSession: () => session.current,
       getAccessToken: auth.getAccessToken,
       refreshAfterUnauthorized: auth.refreshAfterUnauthorized,
       getAuthGeneration: auth.getAuthGeneration,
@@ -141,10 +151,11 @@ export default function FilesPage({
   }, [auth, mode, ownerId])
 
   useLayoutEffect(() => {
+    if (unavailable) toast.warning(t('fileExplorer.unavailable'))
     const target = mode === 'personal' ? root : mode === 'shared' ? sharedRoot : undefined
     if (!inScope && (mode === 'local' || target))
       void navigateToFolder(target?.id ?? FILE_EXPLORER_ROOT_ID)
-  }, [inScope, mode, navigateToFolder, root, sharedRoot])
+  }, [inScope, mode, navigateToFolder, root, sharedRoot, t, unavailable])
   if (!inScope) return mode === 'personal' && ownerId ? <PersonalCloudStatus /> : null
   return <FilesWorkspace key={mode === 'local' ? mode : `${mode}:${ownerId}`} mode={mode} />
 }
@@ -171,7 +182,9 @@ function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
     useFileContextMenu()
   const selection = useItemSelection()
   const { selectedIds, setSelectedIds, clearSelection } = selection
-  const [clipboard, setClipboard] = useState<ClipboardState | null>(null)
+  const clipboard = useExplorerView((state) => (shared ? null : state.clipboard))
+  const setClipboard = useExplorerView((state) => state.setClipboard)
+  const { transfer, progress } = useExplorerTransfer(clearSelection, setClipboard)
   const [isCreateFolderModalOpen, setIsCreateFolderModalOpen] = useState(false)
   const [isCreateSubmitting, setIsCreateSubmitting] = useState(false)
   const createSubmittingRef = useRef(false)
@@ -202,7 +215,12 @@ function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const folderInputRef = useRef<HTMLInputElement>(null)
   const sessionRef = useRef(session)
-  sessionRef.current = session
+  useLayoutEffect(() => {
+    sessionRef.current = session
+    return () => {
+      sessionRef.current = null
+    }
+  }, [session])
 
   const hhcAuth = useMemo(
     () => ({
@@ -240,6 +258,9 @@ function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
       [currentFolderId]
     )
   )
+  const searchCount = useExplorerView((state) =>
+    state.view?.query ? state.view.visibleIds.length : null
+  )
   const selectedCount = selectedIds.size
   const fileAccept = getMediaFileAcceptAttribute(getUploadMediaPlatform())
   const canAddSyncSourceHere = currentFolderId === FILE_EXPLORER_ROOT_ID
@@ -267,6 +288,14 @@ function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
     const state = useFileExplorerStore.getState()
     for (const id of ids) {
       const folder = state.folders[id]
+      const record = folder ?? state.items[id]
+      if (
+        !record ||
+        record.deletedAt ||
+        record.sharedRecipientId ||
+        !isPersonalRecordVisible(record)
+      )
+        return true
       if (folder && isPersonalRootFolder(folder)) return true
       if (folder && isFolderReadOnlyBySyncLink(folder.id, state.folders)) return true
       const item = state.items[id]
@@ -349,6 +378,10 @@ function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
     try {
       const summary = await connectLocalSyncFolder()
       if (!summary) return
+      if (summary.incomplete) {
+        toast.warning(t('fileExplorer.scanIncomplete'))
+        return
+      }
       toast.success(
         t('fileExplorer.syncSources.localSyncConnected', {
           name: summary.connection.displayName,
@@ -490,20 +523,38 @@ function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
       const syncLink = root?.syncLink
       if (!root || !syncLink) return
       try {
-        if (syncLink.providerType === 'local-fs') {
-          await refreshLocalSyncConnection(syncLink.providerConnectionId)
-        } else if (syncLink.providerType === 'onedrive') {
-          await ONE_DRIVE_PROVIDER.refreshFolder(root.id, { forceRetry: true })
-        } else if (syncLink.providerType === 'hhc-line') {
-          await hhcLineProvider.refreshFolder(root.id, { forceRetry: true })
+        const generation = getAuthGeneration?.()
+        const result =
+          syncLink.providerType === 'local-fs'
+            ? await refreshLocalSyncConnection(syncLink.providerConnectionId)
+            : syncLink.providerType === 'hhc-share'
+              ? await refreshPersonalShareFolder(hhcAuth, root.id, { forceRetry: true })
+              : await (
+                  syncLink.providerType === 'onedrive' ? ONE_DRIVE_PROVIDER : hhcLineProvider
+                ).refreshFolder(root.id, { forceRetry: true })
+        if (generation !== getAuthGeneration?.()) return
+        if ('incomplete' in result && result.incomplete) {
+          toast.warning(t('fileExplorer.scanIncomplete'))
+          return
         }
-        toast.success(t('fileExplorer.syncSources.refreshComplete'))
+        const changed =
+          ('changedCount' in result ? result.changedCount : undefined) ??
+          result.updatedItemCount + result.removedFolderCount + result.removedItemCount
+        const queued = 'pendingFileCount' in result ? (result.pendingFileCount ?? 0) : 0
+        const downloaded = 'downloadedCount' in result ? result.downloadedCount : 0
+        const { failedFileCount: failed, disabledFileCount: disabled } = result
+        const message =
+          changed || queued || downloaded || failed || disabled
+            ? t('fileExplorer.refreshCounts', { changed, queued, downloaded, failed, disabled })
+            : t('fileExplorer.refreshIdle')
+        if (failed || disabled || queued) toast.warning(message)
+        else toast.success(message)
       } catch (error) {
         console.warn('[sync] Failed to refresh sync source', error)
         toast.danger(t('fileExplorer.syncSources.refreshFailed'))
       }
     },
-    [findSyncRootFolder, hhcLineProvider, t]
+    [findSyncRootFolder, hhcLineProvider, hhcAuth, getAuthGeneration, t]
   )
 
   const getRefreshSyncActions = useCallback(
@@ -549,32 +600,59 @@ function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
     [currentFolderId, addFolder, isCurrentFolderReadOnly]
   )
 
-  const handleCopy = useCallback((targetIds: Set<string>): void => {
-    if (targetIds.size === 0) return
-    setClipboard({ itemIds: new Set(targetIds), mode: 'copy' })
-  }, [])
+  const handleCopy = useCallback(
+    (targetIds: Set<string>): void => {
+      const view = useExplorerView.getState().view
+      if (
+        shared ||
+        !targetIds.size ||
+        (view && [...targetIds].some((id) => !view.selectedIds.includes(id)))
+      )
+        return
+      setClipboard({ itemIds: new Set(targetIds), mode: 'copy' })
+    },
+    [shared, setClipboard]
+  )
 
   const handleCut = useCallback(
     (targetIds: Set<string>): void => {
-      if (targetIds.size === 0) return
+      const view = useExplorerView.getState().view
+      if (
+        shared ||
+        !targetIds.size ||
+        (view && [...targetIds].some((id) => !view.selectedIds.includes(id)))
+      )
+        return
       if (areIdsReadOnly(targetIds)) return
       setClipboard({ itemIds: new Set(targetIds), mode: 'cut' })
     },
-    [areIdsReadOnly]
+    [areIdsReadOnly, shared, setClipboard]
   )
 
   const handleEscape = useCallback((): void => {
     if (clipboard?.mode === 'cut') {
       setClipboard(null)
     }
-  }, [clipboard])
+  }, [clipboard, setClipboard])
 
   const handleDelete = useCallback(
     async (targetIds: Set<string>): Promise<boolean> => {
-      if (targetIds.size === 0) return false
+      if (shared || !targetIds.size) return false
+      const view = useExplorerView.getState().view
+      if (view && [...targetIds].some((id) => !view.selectedIds.includes(id))) return false
       const syncRoot = findSingleSelectedSyncRoot(targetIds)
       if (syncRoot) return handleUnlinkSyncRoot(syncRoot)
       if (areIdsReadOnly(targetIds)) return false
+      const initial = useFileExplorerStore.getState()
+      const paths = [...targetIds].map((id) => {
+        const record = initial.folders[id] ?? initial.items[id]
+        const path = explorerPath(
+          record.parentId ?? FILE_EXPLORER_ROOT_ID,
+          initial,
+          t(cloud ? 'nav.cloudFiles' : 'fileExplorer.breadcrumb.root')
+        )
+        return path + '/' + record.name
+      })
       const references = new Map<string, Set<string>>()
       const add = (id: string, label: string): void => {
         if (!id) return
@@ -620,23 +698,44 @@ function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
       const labels = [
         ...new Set([...affected.values()].flat().flatMap((id) => [...(references.get(id) ?? [])]))
       ]
+      const days = useSettingsStore.getState().trashRetentionDays
       const confirmed = await confirm({
-        title: t('folder.deleteSelectedTitle', {
-          count: targetIds.size,
-          defaultValue: `Delete ${targetIds.size} item(s)?`
-        }),
+        title: t('fileExplorer.trashTitle', { count: targetIds.size }),
         description: [
-          t('folder.deleteItemDescription', 'This action cannot be undone.'),
+          paths.length === 1 ? paths[0] : '',
+          cloud
+            ? t('fileExplorer.trashCloud')
+            : days > 0
+              ? t('fileExplorer.trashRetention', { days })
+              : t('fileExplorer.trashManual'),
           labels.length ? t('music.delete') + ' ' + labels.join(', ') : ''
         ]
           .filter(Boolean)
-          .join(' '),
+          .join('\n'),
+        details:
+          paths.length > 1
+            ? { label: t('fileExplorer.trashDetails', { count: paths.length }), items: paths }
+            : undefined,
+        confirmLabel: t('fileExplorer.trashAction'),
         status: 'danger'
       })
       if (!confirmed) return false
       try {
         for (const id of targetIds) {
           const state = useFileExplorerStore.getState()
+          const latest = useExplorerView.getState().view
+          const current = state.folders[id] ?? state.items[id]
+          const previous = initial.folders[id] ?? initial.items[id]
+          if (
+            state.currentFolderId !== initial.currentFolderId ||
+            (view &&
+              (!latest || latest.query !== view.query || !latest.selectedIds.includes(id))) ||
+            !current ||
+            current.parentId !== previous.parentId ||
+            current.name !== previous.name ||
+            areIdsReadOnly(new Set([id]))
+          )
+            throw new Error(t('fileExplorer.unavailable'))
           if (state.folders[id]) {
             await deleteFolderFromStore(id)
           } else {
@@ -653,6 +752,8 @@ function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
     },
     [
       music,
+      cloud,
+      shared,
       confirm,
       t,
       areIdsReadOnly,
@@ -662,63 +763,20 @@ function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
     ]
   )
 
-  const handlePaste = useCallback(async (): Promise<void> => {
-    if (!clipboard) return
-    if (isCurrentFolderReadOnly) return
-
-    const state = useFileExplorerStore.getState()
-    if (
-      clipboard.mode === 'copy' &&
-      isInsideAnyFolder(
-        currentFolderId,
-        new Set([...clipboard.itemIds].filter((id) => state.folders[id])),
-        state.folders
+  const handlePaste = useCallback(
+    async (destination = currentFolderId): Promise<void> => {
+      if (!clipboard || shared || (destination === currentFolderId && isCurrentFolderReadOnly))
+        return
+      if (
+        destination !== currentFolderId &&
+        !useExplorerView.getState().view?.visibleIds.includes(destination)
       )
-    ) {
-      toast.danger(
-        t('fileExplorer.copyIntoSelf', 'Cannot copy a folder into itself or a subfolder')
-      )
-      return
-    }
-    const usedFolderNames = new Set(state.getChildFolders(currentFolderId).map((f) => f.name))
-    const usedItemNames = new Set(
-      state
-        .getItems(currentFolderId)
-        .filter(isFileItem)
-        .map((i) => i.name)
-    )
-
-    try {
-      for (const id of clipboard.itemIds) {
-        if (state.folders[id]) {
-          if (clipboard.mode === 'copy') {
-            const uniqueName = resolveUniqueName(state.folders[id].name, [...usedFolderNames])
-            usedFolderNames.add(uniqueName)
-            await copyExplorerFolder(id, currentFolderId, { name: uniqueName })
-          } else {
-            await moveExplorerEntry('folder', id, currentFolderId)
-          }
-        } else if (state.items[id]) {
-          const item = state.items[id]
-          if (!isFileItem(item)) continue
-          if (clipboard.mode === 'copy') {
-            const uniqueName = resolveUniqueFileName(item.name, [...usedItemNames])
-            usedItemNames.add(uniqueName)
-            const newId = await copyExplorerFile(id, currentFolderId, { name: uniqueName })
-            if (!newId) throw new Error('File copy failed')
-          } else {
-            await moveExplorerEntry('file', id, currentFolderId)
-          }
-        }
-      }
-    } catch (error) {
-      toast.danger(error instanceof Error ? error.message : String(error))
-      return
-    }
-
-    if (clipboard.mode === 'cut') setClipboard(null)
-    clearSelection()
-  }, [clipboard, currentFolderId, isCurrentFolderReadOnly, t, clearSelection])
+        return
+      if (useExplorerView.getState().clipboard !== clipboard) return
+      await transfer(clipboard, destination)
+    },
+    [clipboard, currentFolderId, isCurrentFolderReadOnly, shared, transfer]
+  )
 
   const openEditModal = useCallback((id: string): void => {
     if (editSubmittingRef.current) return
@@ -802,7 +860,9 @@ function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
         onCopy: handleCopy,
         onCut: handleCut,
         onDelete: handleDelete,
-        onEdit: (targetItem) => setRenameItemRequestId(targetItem.id),
+        onEdit: useExplorerView.getState().view?.query
+          ? undefined
+          : (targetItem) => setRenameItemRequestId(targetItem.id),
         isReadOnly,
         canCopy: !shared,
         extraActions: [
@@ -903,18 +963,7 @@ function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
                       description: t('personalShare.leaveConfirm'),
                       confirmLabel: t('personalShare.leave')
                     }).then((accepted) =>
-                      accepted
-                        ? leavePersonalShare(
-                            {
-                              getSession: () => session,
-                              getAccessToken,
-                              refreshAfterUnauthorized,
-                              getAuthGeneration,
-                              endSession
-                            },
-                            folder
-                          )
-                        : undefined
+                      accepted ? leavePersonalShare(hhcAuth, folder) : undefined
                     )
                 }
               ]
@@ -941,10 +990,7 @@ function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
       shared,
       session,
       confirm,
-      getAccessToken,
-      refreshAfterUnauthorized,
-      getAuthGeneration,
-      endSession,
+      hhcAuth,
       cloud
     ]
   )
@@ -1068,7 +1114,7 @@ function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
             isReadOnly={isCurrentFolderReadOnly}
           />
         }
-        itemCount={itemCount}
+        itemCount={searchCount ?? itemCount}
         selectedCount={selectedCount}
         endContent={cloud ? <PersonalCloudUsage /> : undefined}
       >
@@ -1090,6 +1136,7 @@ function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
               </Button>
             </section>
           )}
+        {progress}
         <PresentationDraftRecovery />
         {cloud && <PersonalCloudStatus />}
         <FolderPersistenceStatus
@@ -1110,6 +1157,7 @@ function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
           onCut={handleCut}
           onDelete={handleDelete}
           onPaste={() => void handlePaste()}
+          onMove={(itemIds, destination) => transfer({ mode: 'cut', itemIds }, destination)}
           clipboard={clipboard}
           onEscape={handleEscape}
           renameItemRequestId={renameItemRequestId}
@@ -1165,14 +1213,12 @@ function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
         hideDuration={Boolean(foldersById[currentFolderId]?.personalOwnerId)}
       />
       <ShareFolderDialog
-        folder={sharingFolder}
-        auth={{
-          getSession: () => session,
-          getAccessToken,
-          refreshAfterUnauthorized,
-          getAuthGeneration,
-          endSession
-        }}
+        folder={
+          sharingFolder && !foldersById[sharingFolder.id]?.deletedAt
+            ? (foldersById[sharingFolder.id] ?? null)
+            : null
+        }
+        auth={hhcAuth}
         onClose={() => setSharingFolder(null)}
       />
       <FolderModal

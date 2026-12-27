@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, Grid2X2, Highlighter, Search, Undo2, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import type { BulletinHighlight, BulletinPosition } from '@shared/bulletin-reader'
+import type { BulletinLayout, BulletinHighlight, BulletinPosition } from '@shared/bulletin-reader'
 import type { BulletinProjectionView } from '@shared/bulletin-projection'
 import type { WeeklyDocument, WeeklyIssue } from '@shared/weekly-reader'
 import { useProjection } from '@renderer/contexts/ProjectionContext'
@@ -17,6 +17,8 @@ const control =
 interface Props {
   document: WeeklyDocument
   issue: WeeklyIssue
+  previewOnly?: boolean
+  interrupted?: boolean
   accountId: string
   onExit: () => void
 }
@@ -24,6 +26,8 @@ interface Props {
 export default function BulletinPresentation({
   document,
   issue,
+  previewOnly = false,
+  interrupted = false,
   accountId,
   onExit
 }: Props): React.JSX.Element {
@@ -35,6 +39,9 @@ export default function BulletinPresentation({
   const [zoom, setZoom] = useState(false)
   const [noteMode, setNoteMode] = useState(false)
   const [scale, setScale] = useState(1)
+  const [layout, setLayout] = useState<BulletinLayout>('page')
+  const requested = useRef(!previewOnly)
+  const [started, setStarted] = useState(!previewOnly)
   const page = document.pages[index]
   const edition = bulletinHighlightKey(
     accountId,
@@ -62,38 +69,53 @@ export default function BulletinPresentation({
     view.current = page
       ? {
           page,
+          layout,
+          validUntil: document.validUntil,
           fontScale: scale,
           highlights,
           traceCode: document.traceCode,
           position: scroll.current?.pageId === page.id ? scroll.current.position : null
         }
       : null
-    if (getProjectionSnapshot()?.owner === 'bulletin') send('bulletin:view', view.current)
-  }, [document.traceCode, getProjectionSnapshot, highlights, page, scale, send])
+    if (requested.current && getProjectionSnapshot()?.owner === 'bulletin')
+      send('bulletin:view', view.current)
+  }, [
+    layout,
+    document.validUntil,
+    document.traceCode,
+    getProjectionSnapshot,
+    highlights,
+    page,
+    scale,
+    send
+  ])
 
   const present = useCallback((): void => {
+    requested.current = true
+    setStarted(true)
     if (view.current) void startProjection('bulletin', [['bulletin:view', view.current]])
   }, [startProjection])
 
   useEffect(() => {
     let active = true
     queueMicrotask(() => {
-      if (active) present()
+      if (active && !previewOnly) present()
     })
     return () => {
       active = false
-      if (getProjectionSnapshot()?.owner !== 'bulletin') return
+      if (!requested.current || getProjectionSnapshot()?.owner !== 'bulletin') return
       send('bulletin:view', null)
       void stopProjection()
     }
-  }, [getProjectionSnapshot, present, send, stopProjection])
+  }, [getProjectionSnapshot, present, send, stopProjection, previewOnly])
 
   const syncPosition = useCallback(
     (position: BulletinPosition): void => {
       if (!view.current || !page || view.current.page.id !== page.id) return
       scroll.current = { pageId: page.id, position }
       view.current = { ...view.current, position }
-      if (getProjectionSnapshot()?.owner === 'bulletin') send('bulletin:scroll', scroll.current)
+      if (requested.current && getProjectionSnapshot()?.owner === 'bulletin')
+        send('bulletin:scroll', scroll.current)
     },
     [getProjectionSnapshot, page, send]
   )
@@ -164,9 +186,14 @@ export default function BulletinPresentation({
           <X size={20} />
         </button>
         <h1 className="min-w-0 flex-1 truncate text-lg font-semibold">{title}</h1>
-        {needsProjection && (
+        {interrupted && (
+          <span role="status" className="text-sm text-warning">
+            {t('bulletins.interrupted')}
+          </span>
+        )}
+        {(!started || needsProjection) && (
           <button type="button" className={control} onClick={present}>
-            {t('fileExplorer.presenter.retryProjection')}
+            {started ? t('fileExplorer.presenter.retryProjection') : t('bulletins.present')}
           </button>
         )}
       </header>
@@ -182,6 +209,7 @@ export default function BulletinPresentation({
             <div className="min-h-0 flex-1">
               <BulletinPageView
                 page={page}
+                layout={layout}
                 fontScale={scale}
                 noteMode={noteMode}
                 highlights={highlights}
@@ -249,6 +277,21 @@ export default function BulletinPresentation({
             >
               <Undo2 className="presenter-control-icon" />
             </button>
+          )}
+          {page?.paper && (
+            <div role="group" className="inline-flex rounded-lg border border-default">
+              {(['page', 'width', 'reading'] as const).map((choice) => (
+                <button
+                  type="button"
+                  key={choice}
+                  className={control}
+                  aria-pressed={layout === choice}
+                  onClick={() => setLayout(choice)}
+                >
+                  {t(`bulletinPresentation.${choice}`)}
+                </button>
+              ))}
+            </div>
           )}
           {zoom && (
             <label className="flex items-center flex-wrap gap-3 px-2 text-sm">

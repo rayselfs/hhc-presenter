@@ -43,6 +43,7 @@ type FileProjectionProps = {
   vlcStartRevision?: number
   initialSeekable?: boolean
   initialDurationMs?: number
+  initialVolume?: number
   initialPdf?: ProjectionPayload<'file:show'>['pdf']
   initialPresentation?: {
     slideIndex: number
@@ -95,6 +96,7 @@ function FileProjectionContent({
   vlcStartRevision,
   initialSeekable,
   initialDurationMs,
+  initialVolume,
   initialPdf,
   initialPresentation,
   initialEditablePresentation,
@@ -111,19 +113,6 @@ function FileProjectionContent({
   const [displayName, setDisplayName] = useState(fileName ?? '')
   const adapterSendRef = useRef<ReturnType<typeof createProjectionAdapter>['send'] | null>(null)
   const currentItemIdRef = useRef<string | null>(null)
-  const {
-    mediaRef,
-    isControlForCurrentItem,
-    applyPendingVideoControl,
-    queueVideoControl,
-    sendVideoPlaybackState,
-    configurePlayback,
-    prepareMediaReplay,
-    clearPendingMediaControl,
-    getPlaybackMode,
-    isSeekable,
-    getDurationMs
-  } = useProjectionMediaPlayback({ currentItemIdRef, adapterSendRef, initialDurationMs })
   const currentBlobIdRef = useRef<string | null>(null)
   const readyImageRef = useRef<{
     element: HTMLImageElement
@@ -138,7 +127,6 @@ function FileProjectionContent({
   const retainedSurfaceSequenceRef = useRef<number | null>(null)
   const cancelPendingImageRef = useRef<(() => void) | null>(null)
   const reportedErrorSequenceRef = useRef(0)
-  const [playbackError, setPlaybackError] = useState(false)
   const sourceRevokeRef = useRef<(() => void) | null>(null)
   const loadSequenceRef = useRef(0)
   const endedRef = useRef(false)
@@ -147,11 +135,13 @@ function FileProjectionContent({
   const [documentFailed, setDocumentFailed] = useState(false)
   const renderIdentityRef = useRef({
     itemId: initialItemId,
+    mimeType: initialMimeType,
     blobId: initialBlobId,
     contentRevision: initialContentRevision
   })
   renderIdentityRef.current = {
     itemId: initialItemId,
+    mimeType: initialMimeType,
     blobId: initialBlobId,
     contentRevision: initialContentRevision
   }
@@ -164,7 +154,11 @@ function FileProjectionContent({
       if (sequence !== loadSequenceRef.current || endedRef.current) return
       if (status === 'ready' && retainedSurfaceSequenceRef.current === sequence) return
       const { itemId, blobId, contentRevision } = renderIdentityRef.current
-      if (status === 'failed' && retainedSurfaceSequenceRef.current !== sequence)
+      if (
+        status === 'failed' &&
+        retainedSurfaceSequenceRef.current !== sequence &&
+        !renderIdentityRef.current.mimeType?.match(/^(audio|video)\//)
+      )
         setDocumentFailed(true)
       if (!itemId || !blobId || !contentRevision) return
       adapterSendRef.current?.('file:render-status', {
@@ -177,6 +171,30 @@ function FileProjectionContent({
     },
     []
   )
+  const onPlayRejected = useCallback(
+    () => reportRenderStatus('failed', undefined, 'play-rejected'),
+    [reportRenderStatus]
+  )
+  const {
+    mediaRef,
+    isControlForCurrentItem,
+    applyPendingVideoControl,
+    queueVideoControl,
+    sendVideoPlaybackState,
+    configurePlayback,
+    prepareMediaReplay,
+    clearPendingMediaControl,
+    getPlaybackMode,
+    isSeekable,
+    getDurationMs
+  } = useProjectionMediaPlayback({
+    currentItemIdRef,
+    adapterSendRef,
+    initialDurationMs,
+    onPlayRejected
+  })
+  const bufferingTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(bufferingTimer.current), [initialContentRevision])
   const reportPresentationReady = useCallback(
     () => reportRenderStatus('ready'),
     [reportRenderStatus]
@@ -274,7 +292,6 @@ function FileProjectionContent({
         setHeldImage(null)
       }
       retainedSurfaceSequenceRef.current = retainSurface ? loadSequence : null
-      setPlaybackError(false)
       setDocumentFailed(false)
       endedRef.current = false
       const previousPlaybackMode = getPlaybackMode()
@@ -300,7 +317,18 @@ function FileProjectionContent({
               playbackRate: liveVideo.playbackRate
             }
           : null)
-      prepareMediaReplay(itemId, videoReplay)
+      prepareMediaReplay(
+        itemId,
+        videoReplay ??
+          (initialVolume !== undefined
+            ? {
+                positionSeconds: 0,
+                isPlaying: false,
+                isEnded: false,
+                volume: initialVolume
+              }
+            : null)
+      )
       preparePdf({
         page: replay?.pdfPage ?? initialPdfRef.current?.page ?? 1,
         scroll: replay?.pdfScroll ?? initialPdfRef.current?.scroll ?? 0,
@@ -386,6 +414,7 @@ function FileProjectionContent({
       sourceExpiresAt,
       disposePdf,
       initialContentRevision,
+      initialVolume,
       loadPdf,
       loadPdfPreviews,
       reportRenderStatus,
@@ -717,10 +746,18 @@ function FileProjectionContent({
     )
   }
 
-  if (mimeType?.startsWith('video/') && objectUrl) {
+  if ((mimeType?.startsWith('video/') || mimeType?.startsWith('audio/')) && objectUrl) {
+    const MediaElement = mimeType.startsWith('audio/') ? 'audio' : 'video'
+    const ready = (element: HTMLMediaElement): void => {
+      if (element !== mediaRef.current || loadedContentRevision !== initialContentRevision) return
+      clearTimeout(bufferingTimer.current)
+      applyPendingVideoControl()
+      reportMediaPlayback(element)
+      reportRenderStatus('ready', renderedLoadSequence)
+    }
     return (
       <div className="flex h-screen w-screen items-center justify-center bg-black overflow-hidden">
-        <video
+        <MediaElement
           key={`${loadedContentRevision ?? 0}:${renderedLoadSequence}`}
           onError={(event) => {
             const video = event.currentTarget
@@ -730,15 +767,26 @@ function FileProjectionContent({
               video !== mediaRef.current ||
               renderedLoadSequence !== loadSequenceRef.current ||
               reportedErrorSequenceRef.current === renderedLoadSequence ||
-              (errorCode !== 3 && errorCode !== 4) ||
               !initialItemId ||
               !initialBlobId ||
               !initialContentRevision ||
               getPlaybackMode() === 'vlc-embedded'
             )
               return
+            clearTimeout(bufferingTimer.current)
+            reportRenderStatus(
+              'failed',
+              renderedLoadSequence,
+              errorCode === 2
+                ? 'network-error'
+                : errorCode === 4
+                  ? 'unsupported-format'
+                  : errorCode === 3
+                    ? 'decode-failed'
+                    : 'source-unavailable'
+            )
+            if (MediaElement !== 'video' || (errorCode !== 3 && errorCode !== 4)) return
             reportedErrorSequenceRef.current = renderedLoadSequence
-            setPlaybackError(true)
             adapterSendRef.current?.('file:playback-error', {
               itemId: initialItemId,
               blobId: initialBlobId,
@@ -750,7 +798,9 @@ function FileProjectionContent({
               volume: video.volume
             })
           }}
-          ref={mediaRef as React.RefObject<HTMLVideoElement>}
+          ref={(element) => {
+            mediaRef.current = element
+          }}
           src={objectUrl}
           preload={isSeekable() ? 'metadata' : 'none'}
           style={{
@@ -760,49 +810,20 @@ function FileProjectionContent({
             transform,
             transformOrigin: 'center center'
           }}
-          muted
           onLoadedMetadata={(event) => {
-            reportMediaPlayback(event.currentTarget)
             applyPendingVideoControl()
-          }}
-          onCanPlay={(event) => {
             reportMediaPlayback(event.currentTarget)
-            applyPendingVideoControl()
           }}
-          onTimeUpdate={(event) => reportMediaPlayback(event.currentTarget)}
-          onPlay={(event) =>
-            reportMediaPlayback(event.currentTarget, { isPlaying: true, isEnded: false })
-          }
-          onPause={(event) => reportMediaPlayback(event.currentTarget, { isPlaying: false })}
-          onEnded={(event) =>
-            reportMediaPlayback(event.currentTarget, { isPlaying: false, isEnded: true })
-          }
-        />
-        {playbackError && (
-          <p role="alert" className="absolute text-white">
-            Video playback failed. Check the operator window for recovery.
-          </p>
-        )}
-      </div>
-    )
-  }
-
-  if (mimeType?.startsWith('audio/') && objectUrl) {
-    return (
-      <div className="flex h-screen w-screen items-center justify-center bg-black overflow-hidden">
-        <audio
-          key={`${loadedContentRevision ?? 0}:${renderedLoadSequence}`}
-          ref={mediaRef as React.RefObject<HTMLAudioElement>}
-          src={objectUrl}
-          preload={isSeekable() ? 'metadata' : 'none'}
-          onLoadedMetadata={(event) => {
-            reportMediaPlayback(event.currentTarget)
-            applyPendingVideoControl()
+          onCanPlay={(event) => ready(event.currentTarget)}
+          onPlaying={(event) => ready(event.currentTarget)}
+          onWaiting={() => {
+            clearTimeout(bufferingTimer.current)
+            bufferingTimer.current = setTimeout(() => {
+              if (!mediaRef.current?.paused)
+                reportRenderStatus('failed', renderedLoadSequence, 'buffer-timeout')
+            }, 15000)
           }}
-          onCanPlay={(event) => {
-            reportMediaPlayback(event.currentTarget)
-            applyPendingVideoControl()
-          }}
+          onVolumeChange={(event) => reportMediaPlayback(event.currentTarget)}
           onTimeUpdate={(event) => reportMediaPlayback(event.currentTarget)}
           onPlay={(event) =>
             reportMediaPlayback(event.currentTarget, { isPlaying: true, isEnded: false })
@@ -825,6 +846,7 @@ function FileProjectionContent({
           contentRevision={initialContentRevision}
           durationMs={getDurationMs()}
           replayState={initialReplayState}
+          initialVolume={initialVolume}
           playbackVariant={initialPlaybackVariant}
           startRevision={vlcStartRevision}
         />

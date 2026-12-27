@@ -90,6 +90,7 @@ it('scopes file search before limiting results and hides the personal root', asy
       ...Array.from({ length: 20 }, (_, i) => ({
         ...item,
         id: `local-${i}`,
+        parentId: 'file-root',
         personalOwnerId: undefined
       })),
       item

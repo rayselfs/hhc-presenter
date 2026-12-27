@@ -163,6 +163,78 @@ describe('FileProjection copied media identity', () => {
     }
   })
 
+  it.each([
+    ['audio/mpeg', 'audio'],
+    ['video/mp4', 'video']
+  ])(
+    'reports %s transport errors privately and confirms mute on the current element',
+    async (mimeType, tag) => {
+      const props = {
+        initialItemId: 'song',
+        initialBlobId: 'blob',
+        initialContentRevision: 42,
+        initialMimeType: mimeType,
+        initialStreamUrl: 'blob:song',
+        initialVolume: 0.2
+      }
+      const { container, rerender } = render(<FileProjection {...props} />)
+      const media = await waitFor(() => {
+        const element = container.querySelector<HTMLMediaElement>(tag)
+        expect(element).not.toBeNull()
+        return element!
+      })
+      Object.defineProperty(media, 'readyState', { value: 1 })
+      fireEvent.loadedMetadata(media)
+      expect(media.volume).toBe(0.2)
+      rerender(
+        <FileProjection
+          {...props}
+          controlEvent={{ id: 1, data: { itemId: 'song', action: 'volume', value: 0 } }}
+        />
+      )
+      fireEvent.volumeChange(media)
+      expect(media.muted).toBe(true)
+      expect(mockProjectionSend).toHaveBeenCalledWith(
+        'file:playback-state',
+        expect.objectContaining({ volume: 0 })
+      )
+      vi.mocked(media.play).mockRejectedValueOnce(new DOMException('blocked', 'NotAllowedError'))
+      rerender(
+        <FileProjection
+          {...props}
+          controlEvent={{ id: 2, data: { itemId: 'song', action: 'play' } }}
+        />
+      )
+      await waitFor(() =>
+        expect(mockProjectionSend).toHaveBeenCalledWith(
+          'file:render-status',
+          expect.objectContaining({
+            status: 'failed',
+            reason: 'play-rejected',
+            contentRevision: 42
+          })
+        )
+      )
+      for (const [code, reason] of [
+        [2, 'network-error'],
+        [3, 'decode-failed']
+      ] as const) {
+        Object.defineProperty(media, 'error', { configurable: true, value: { code } })
+        fireEvent.error(media)
+        expect(mockProjectionSend).toHaveBeenCalledWith(
+          'file:render-status',
+          expect.objectContaining({ status: 'failed', reason })
+        )
+      }
+      expect(container.textContent).toBe('')
+      if (tag === 'audio')
+        expect(mockProjectionSend).not.toHaveBeenCalledWith(
+          'file:playback-error',
+          expect.anything()
+        )
+    }
+  )
+
   it('reports decode errors once for the current load, excluding network and stale elements', async () => {
     mockGetFileSource.mockResolvedValue({ url: 'blob:video', revoke: vi.fn() })
     const props = {

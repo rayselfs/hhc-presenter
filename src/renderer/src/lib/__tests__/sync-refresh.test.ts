@@ -71,6 +71,34 @@ beforeEach(async () => {
 })
 
 describe('buildSyncRefreshPlan', () => {
+  it('checks per-file offline overrides during idle and full refreshes', () => {
+    const input = {
+      providerType: 'onedrive' as const,
+      providerConnectionId: existingEntry.providerConnectionId,
+      rootFolder,
+      rootRemoteFolderId: '.',
+      offlinePolicy: 'on-demand' as const,
+      offlinePolicyOverrides: new Map([[existingEntry.remoteItemId, 'always-offline' as const]]),
+      platform: 'web' as const,
+      existingFolders: [rootFolder],
+      existingItems: [existingItem],
+      existingEntries: [{ ...existingEntry, status: 'remote-only' as const, blobId: undefined }],
+      remoteItems: []
+    }
+    expect(buildSyncDeltaRefreshPlan(input).needsFullScan).toBe(true)
+    expect(
+      buildSyncRefreshPlan({ ...input, remoteItems: [existingEntry] }).fileTransfers
+    ).toHaveLength(1)
+    expect(
+      buildSyncRefreshPlan({
+        ...input,
+        offlinePolicy: 'always-offline',
+        offlinePolicyOverrides: new Map([[existingEntry.remoteItemId, 'on-demand']]),
+        remoteItems: [existingEntry]
+      }).fileTransfers
+    ).toHaveLength(0)
+  })
+
   it('persists new remote-only folder and file metadata through the production delta path', async () => {
     const plan = buildSyncDeltaRefreshPlan({
       providerConnectionId: 'connection-1',
@@ -1381,3 +1409,28 @@ it('rejects a control revision change across source pages before committing a cu
     classification: 'retryable'
   })
 })
+
+it.each(['hhc-line', 'onedrive', 'hhc-share'] as const)(
+  'retries %s storage failures even for an empty delta',
+  (providerType) => {
+    const input = {
+      providerType,
+      providerConnectionId: existingEntry.providerConnectionId,
+      rootFolder,
+      rootRemoteFolderId: '.',
+      offlinePolicy: 'always-offline' as const,
+      platform: 'electron' as const,
+      existingFolders: [rootFolder],
+      existingItems: [existingItem],
+      existingEntries: [
+        { ...existingEntry, status: 'insufficient-storage' as const, blobId: undefined }
+      ],
+      remoteItems: []
+    }
+    expect(buildSyncDeltaRefreshPlan(input).needsFullScan).toBe(false)
+    expect(buildSyncDeltaRefreshPlan({ ...input, forceRetry: true }).needsFullScan).toBe(true)
+    const retry = buildSyncRefreshPlan({ ...input, forceRetry: true, remoteItems: [existingEntry] })
+    expect(retry.fileTransfers).toMatchObject([{ itemId: existingItem.id }])
+    expect(retry.syncEntries).toMatchObject([{ status: 'queued' }])
+  }
+)

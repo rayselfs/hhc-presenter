@@ -1,5 +1,6 @@
 import { Alert, Button } from '@heroui/react'
 import { useTranslation } from 'react-i18next'
+import { useMediaProjectionStore } from '@renderer/stores/media-projection'
 import { useProjection } from '@renderer/contexts/ProjectionContext'
 
 const FAILURE_KEYS = {
@@ -8,10 +9,18 @@ const FAILURE_KEYS = {
   'renderer-crash': 'rendererCrash'
 } as const
 
-export default function ProjectionRecoveryNotice(): React.JSX.Element | null {
+export default function ProjectionRecoveryNotice({
+  mediaWorkspace = false
+}: {
+  mediaWorkspace?: boolean
+}): React.JSX.Element | null {
   const { t } = useTranslation()
   const { recovery, vlcFailure, retryProjection } = useProjection()
 
+  const playerShowsFailure = useMediaProjectionStore(
+    (state) => !state.isEnded && state.projectionRenderStatus?.status === 'failed'
+  )
+  if (mediaWorkspace && vlcFailure?.recoverable && playerShowsFailure) return null
   if (!vlcFailure && recovery.status !== 'recovering' && recovery.status !== 'failed') return null
 
   const isFailed = Boolean(vlcFailure) || recovery.status === 'failed'

@@ -160,11 +160,11 @@ it('keeps personal-copy failure as null and reports it without publishing a copy
       }
     }
   })
-  fetchSource.mockRejectedValueOnce(new Error('Read failed'))
   expect(await copyExplorerFile('source', 'personal')).toBeNull()
+  expect(fetchSource).not.toHaveBeenCalled()
   expect(usePersonalSyncStore.getState()).toMatchObject({
     syncStatus: 'failed',
-    errorCode: 'Read failed'
+    errorCode: 'Copy source or destination is unavailable'
   })
   const db = await openFileExplorerDB()
   expect((await db.getAll('folder-items')).map((item) => item.id)).toEqual(['source'])

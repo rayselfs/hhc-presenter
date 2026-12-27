@@ -1,5 +1,8 @@
 {
   "bulletinPresentation": {
+    "page": "原版整頁",
+    "width": "適合寬度",
+    "reading": "易讀",
     "grid": "頁面總覽",
     "zoom": "文字大小",
     "note": "筆記模式",
@@ -24,6 +27,9 @@
     "trash": "垃圾桶"
   },
   "bulletins": {
+    "preview": "預覽",
+    "present": "投影",
+    "interrupted": "連線中斷，正在重試權限確認…",
     "updated": "這一期的發布狀態已變更，請從更新後的清單選取。",
     "search": "搜尋期數、主標或日期",
     "accessError": "無法確認週報權限。",
@@ -440,6 +446,21 @@
     "audioFile": "{{ext}} 音訊"
   },
   "fileExplorer": {
+    "catalogError": "無法載入檔案清單。",
+    "searchSummary": "「{{query}}」· 顯示 {{count}} 筆，共 {{total}} 筆",
+    "moreResults": "顯示更多結果",
+    "trashAction": "移到垃圾桶",
+    "trashTitle": "將 {{count}} 個項目移到垃圾桶？",
+    "trashDetails": "檢視 {{count}} 個項目",
+    "trashRetention": "可在 {{days}} 天內從垃圾桶還原。",
+    "trashManual": "項目會留在垃圾桶，直到你永久刪除。",
+    "trashCloud": "這項變更會同步到其他裝置，保留時間依雲端政策而定。",
+    "unavailable": "項目已無法使用，請確認位置與權限。",
+    "transferSummary": "{{folder}} · 已完成 {{done}}／{{total}}，失敗 {{failed}}，略過 {{skipped}}",
+    "transferRetry": "重試失敗項目",
+    "scanIncomplete": "掃描未完成，已保留原有項目。請檢查資料夾存取權限後重試。",
+    "refreshCounts": "變更 {{changed}}，排隊中 {{queued}}，已下載 {{downloaded}}，失敗 {{failed}}，無法使用 {{disabled}}",
+    "refreshIdle": "沒有變更",
     "copyIntoSelf": "無法將資料夾複製到自身或子資料夾",
     "title": "檔案",
     "search": {
@@ -532,6 +553,12 @@
       "addRepairedItem": "加入播放清單",
       "readinessReasonFallback": "請檢查來源，或開啟修復中心。",
       "pendingItems": "{{count}} 個項目需要處理",
+      "volume": "音量",
+      "mute": "靜音",
+      "unmute": "解除靜音",
+      "seek": "播放位置",
+      "networkReadiness": "本機已備妥 {{local}} · 需連網確認授權 {{remote}}",
+      "readinessReason": { "auth-required": "請確認帳戶與存取權限。" },
       "projectionStatus": {
         "preparing": "正在準備投影",
         "ready": "已確認投影",
@@ -539,6 +566,11 @@
       },
       "retryProjection": "重試投影",
       "projectionFailure": {
+        "auth-required": "請確認帳戶與存取權限。",
+        "network-error": "網路中斷，請檢查連線後重試。",
+        "unsupported-format": "不支援此影音格式，請轉檔後重試。",
+        "buffer-timeout": "緩衝逾時，請檢查連線後重試。",
+        "play-rejected": "瀏覽器拒絕播放，請允許播放後重試。",
         "source-unavailable": "無法取得來源。請檢查連線或還原檔案後重試。",
         "decode-failed": "無法載入或解碼檔案。請重試，或重新匯入有效檔案。",
         "render-failed": "無法繪製文件。請重試，或重新匯出檔案。"
@@ -1317,6 +1349,9 @@
       "description": "已刪除的檔案與資料夾會顯示在這裡"
     },
     "permanentDeleteTitle": "永久刪除？",
+    "descendants": "所選本機資料夾內有 {{count}} 個項目，檔案大小共 {{size}} MiB，含重複內容。",
+    "changed": "垃圾桶內容已變更，請重新確認選取項目。",
+    "selectionScope": "本機 {{local}} 項，所有裝置的雲端文件 {{cloud}} 項。",
     "permanentDeleteDescription": "此操作無法復原。",
     "emptyTrash": "清空垃圾桶",
     "restoreNameConflictTitle": "還原前重新命名",
@@ -1394,6 +1429,8 @@
     "shareSource": "選擇分享來源…"
   },
   "personalShare": {
+    "pending": "同步完成後即可分享",
+    "readOnly": "唯讀分享「{{name}}」及其內容給",
     "title": "分享 {{name}}",
     "share": "分享資料夾",
     "email": "HHC 帳號 Email",

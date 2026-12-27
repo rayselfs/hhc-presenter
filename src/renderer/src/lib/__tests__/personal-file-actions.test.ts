@@ -42,15 +42,14 @@ beforeEach(async () => {
 
 it('maps local trash IDs and refreshes usage after an idempotent purge', async () => {
   const folder = await createPersonalFolder('Old', 'personal:space')
+  await mutatePersonalNode(folder, { type: 'delete' })
+  const selection = [(await (await openFileExplorerDB()).get('folder-records', folder))!]
   const node = await (await openFileExplorerDB()).get('personal-sync-nodes', folder)
-  await purgePersonalTrash(
-    { key: folder, itemIds: [folder] },
-    {
-      getSession: async () => ({ userId: 'alice', displayName: 'Alice', roles: [] }),
-      getAccessToken: async () => 'token',
-      refreshAfterUnauthorized: async () => 'token'
-    }
-  )
+  await purgePersonalTrash(selection, {
+    getSession: async () => ({ userId: 'alice', displayName: 'Alice', roles: [] }),
+    getAccessToken: async () => 'token',
+    refreshAfterUnauthorized: async () => 'token'
+  })
   expect(cloud.purgeTrash).toHaveBeenCalledWith({
     operationId: expect.any(String),
     itemIds: [node?.remoteId]
@@ -60,14 +59,20 @@ it('maps local trash IDs and refreshes usage after an idempotent purge', async (
 
 it('reuses the purge operation ID after an uncertain failure', async () => {
   const folder = await createPersonalFolder('Old', 'personal:space')
+  await mutatePersonalNode(folder, { type: 'delete' })
+  const selection = [(await (await openFileExplorerDB()).get('folder-records', folder))!]
   cloud.purgeTrash.mockRejectedValueOnce(new TypeError('Response lost'))
   const auth = {
     getSession: async () => ({ userId: 'alice', displayName: 'Alice', roles: [] }),
     getAccessToken: async () => 'token',
     refreshAfterUnauthorized: async () => 'token'
   }
-  await expect(purgePersonalTrash({ key: folder, itemIds: [folder] }, auth)).rejects.toThrow()
-  await purgePersonalTrash({ key: folder, itemIds: [folder] }, auth)
+  await expect(purgePersonalTrash([{ id: folder, deletedAt: 1 }], auth)).rejects.toThrow(
+    'unavailable'
+  )
+  expect(cloud.purgeTrash).not.toHaveBeenCalled()
+  await expect(purgePersonalTrash(selection, auth)).rejects.toThrow('Response lost')
+  await purgePersonalTrash(selection, auth)
   expect(cloud.purgeTrash.mock.calls[1][0].operationId).toBe(
     cloud.purgeTrash.mock.calls[0][0].operationId
   )
@@ -75,19 +80,18 @@ it('reuses the purge operation ID after an uncertain failure', async () => {
 
 it('schedules reconciliation when purge succeeds but usage refresh fails', async () => {
   const folder = await createPersonalFolder('Old', 'personal:space')
+  await mutatePersonalNode(folder, { type: 'delete' })
+  const selection = [(await (await openFileExplorerDB()).get('folder-records', folder))!]
   const sync = vi.fn()
   window.addEventListener('hhc:personal-sync', sync)
   cloud.getUsage.mockRejectedValueOnce(new TypeError('Usage unavailable'))
 
   await expect(
-    purgePersonalTrash(
-      { key: folder, itemIds: [folder] },
-      {
-        getSession: async () => ({ userId: 'alice', displayName: 'Alice', roles: [] }),
-        getAccessToken: async () => 'token',
-        refreshAfterUnauthorized: async () => 'token'
-      }
-    )
+    purgePersonalTrash(selection, {
+      getSession: async () => ({ userId: 'alice', displayName: 'Alice', roles: [] }),
+      getAccessToken: async () => 'token',
+      refreshAfterUnauthorized: async () => 'token'
+    })
   ).resolves.toBeUndefined()
   expect(sync).toHaveBeenCalledOnce()
 

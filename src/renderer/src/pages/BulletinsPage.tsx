@@ -45,6 +45,8 @@ function Archive({
 }): React.JSX.Element {
   const { t } = useTranslation()
   const auth = useHhcAuth()
+  const { status } = useWeeklyAccess()
+  const [preview, setPreview] = useState(false)
   const authRef = useRef(auth)
   authRef.current = auth
   const navigate = useNavigate()
@@ -116,7 +118,14 @@ function Archive({
     if (!mode) setCurrent(null)
   }, [mode])
 
-  async function open(issue: WeeklyIssue): Promise<void> {
+  useEffect(() => {
+    const until = current?.document.validUntil
+    if (!until) return
+    const timer = window.setTimeout(invalidateWeeklyAccess, Math.max(0, until - Date.now()))
+    return () => window.clearTimeout(timer)
+  }, [current])
+
+  async function open(issue: WeeklyIssue, previewOnly = false): Promise<void> {
     if (opening) return
     const key = issueKey(issue)
     pending.current?.abort()
@@ -128,7 +137,8 @@ function Archive({
     setSelected(key)
     setError(null)
     const intent = getProjectionIntentRevision()
-    const windowReady = ensureProjectionOpen()
+    setPreview(previewOnly)
+    const windowReady = previewOnly ? Promise.resolve({ ok: true }) : ensureProjectionOpen()
     try {
       const [windowResult, document] = await Promise.all([
         windowReady,
@@ -152,7 +162,7 @@ function Archive({
         } else setError('open')
       }
       // Only dismiss the empty window opened for this request, never another live projection.
-      if (!isProjectionOpen) {
+      if (!previewOnly && !isProjectionOpen) {
         const result = await windowReady.catch(() => null)
         if (
           result?.ok &&
@@ -169,10 +179,13 @@ function Archive({
   }
 
   if (mode === 'present') {
-    if (!current) return <Navigate replace to="/bulletins" />
+    if (!current || (status === 'interrupted' && !current.document.validUntil))
+      return <Navigate replace to="/bulletins" />
     return (
       <BulletinPresentation
         {...current}
+        previewOnly={preview}
+        interrupted={status === 'interrupted'}
         accountId={owner}
         onExit={() => void navigate('/bulletins', { replace: true })}
       />
@@ -220,7 +233,7 @@ function Archive({
             disabled={opening !== null}
             onClick={() => {
               const issue = issues.find((item) => issueKey(item) === selected)
-              if (issue) void open(issue)
+              if (issue) void open(issue, preview)
             }}
           >
             {t('bulletins.retry')}
@@ -229,6 +242,24 @@ function Archive({
       )}
       {!loading && !listFailed && !error && !visible.length && (
         <p role="status">{t(search ? 'bulletins.noMatches' : 'bulletins.empty')}</p>
+      )}
+      {visible.length > 0 && (
+        <div className="flex gap-3">
+          {(['preview', 'present'] as const).map((action) => (
+            <button
+              type="button"
+              key={action}
+              disabled={opening !== null || !visible.some((issue) => issueKey(issue) === selected)}
+              className="rounded-lg border border-default px-4 py-2 font-semibold hover:bg-default/60 disabled:opacity-40"
+              onClick={() => {
+                const issue = visible.find((row) => issueKey(row) === selected)
+                if (issue) void open(issue, action === 'preview')
+              }}
+            >
+              {t(action === 'preview' ? 'bulletins.preview' : 'bulletins.present')}
+            </button>
+          ))}
+        </div>
       )}
       {opening && <p role="status">{t('bulletins.opening')}</p>}
       <ul className="divide-y divide-border">

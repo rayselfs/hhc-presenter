@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@heroui/react/button'
 import { Input } from '@heroui/react/input'
 import { Label } from '@heroui/react/label'
@@ -9,6 +9,7 @@ import type { FolderRecord } from '@shared/types/folder'
 import type { PersonalFolderGrant } from '@shared/personal-cloud'
 import type { PresenterAccountLabel } from '@shared/hhc-auth'
 import type { HhcLineCloudAuth } from '@renderer/lib/cloud-provider'
+import { openFileExplorerDB } from '@renderer/lib/file-explorer-db'
 import { createPersonalCloudProvider } from '@renderer/lib/personal-cloud-provider'
 import {
   resolvePersonalAccountLabels,
@@ -16,35 +17,76 @@ import {
 } from '@renderer/lib/personal-share-account'
 import { useTranslation } from 'react-i18next'
 
-export function ShareFolderDialog({
-  folder,
-  auth,
-  onClose
-}: {
+interface ShareFolderProps {
   folder: FolderRecord | null
   auth: HhcLineCloudAuth
   onClose(): void
-}): React.JSX.Element | null {
+}
+
+export function ShareFolderDialog(props: ShareFolderProps): React.JSX.Element | null {
+  const { auth, folder } = props
+  if (!folder?.personalOwnerId || folder.personalOwnerId !== auth.getSession()?.userId) return null
+  return (
+    <ShareFolderForm
+      key={JSON.stringify([folder.id, folder.personalOwnerId, auth.getAuthGeneration?.()])}
+      {...props}
+      folder={folder}
+    />
+  )
+}
+
+function ShareFolderForm({
+  folder,
+  auth,
+  onClose
+}: ShareFolderProps & { folder: FolderRecord }): React.JSX.Element {
   const { t } = useTranslation()
+  const lookup = useRef(0)
+  const [lookingUp, setLookingUp] = useState(false)
+  const [remoteId, setRemoteId] = useState<string>()
   const [email, setEmail] = useState('')
   const [target, setTarget] = useState<PresenterAccountLabel | null>(null)
   const [shares, setShares] = useState<PersonalFolderGrant[]>([])
   const [labels, setLabels] = useState<Record<string, PresenterAccountLabel>>({})
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const ownerId = folder?.personalOwnerId
-  const api = useMemo(
-    () => (ownerId ? createPersonalCloudProvider(auth, ownerId) : null),
-    [auth, ownerId]
-  )
+  const ownerId = folder.personalOwnerId!
+  const generation = auth.getAuthGeneration?.()
+  const api = useMemo(() => createPersonalCloudProvider(auth, ownerId), [auth, ownerId])
+
+  const readRemoteId = useCallback(async (): Promise<string | undefined> => {
+    const db = await openFileExplorerDB()
+    const tx = db.transaction(['personal-sync-nodes', 'folder-records'])
+    const [node, current] = await Promise.all([
+      tx.objectStore('personal-sync-nodes').get(folder.id),
+      tx.objectStore('folder-records').get(folder.id)
+    ])
+    if (
+      auth.getSession()?.userId !== ownerId ||
+      auth.getAuthGeneration?.() !== generation ||
+      !current ||
+      current.personalOwnerId !== ownerId ||
+      current.deletedAt ||
+      current.name !== folder.name ||
+      (node && (node.ownerId !== ownerId || node.kind !== 'folder' || node.remoteHead?.purged))
+    ) {
+      throw new Error('Personal folder unavailable')
+    }
+    return node?.remoteRevision ? node.remoteId : undefined
+  }, [auth, folder.id, folder.name, generation, ownerId])
 
   useEffect(() => {
-    if (!folder || !api) return
     let active = true
-    void api
-      .listFolderShares(folder.id)
-      .then(async (next) => {
+    void readRemoteId()
+      .then(async (id) => {
         if (!active) return
+        if (!id) {
+          setError(t('personalShare.pending'))
+          return
+        }
+        const next = await api.listFolderShares(id)
+        if (!active) return
+        setRemoteId(id)
         setShares(next)
         if (!next.length) return
         const accounts = await resolvePersonalAccountLabels(
@@ -54,39 +96,44 @@ export function ShareFolderDialog({
         if (active)
           setLabels(Object.fromEntries(accounts.map((account) => [account.userId, account])))
       })
-      .catch(
-        (reason) => active && setError(reason instanceof Error ? reason.message : String(reason))
-      )
+      .catch(() => active && setError(t('personalShare.failed')))
     return () => {
       active = false
     }
-  }, [api, auth, folder])
-
-  if (!folder || !api) return null
+  }, [api, auth, readRemoteId, t])
 
   const resolve = async (): Promise<void> => {
-    setBusy(true)
+    const request = ++lookup.current
+    setLookingUp(true)
     setError('')
+    setTarget(null)
     try {
-      setTarget(await resolvePersonalShareTarget(auth, email.trim()))
+      const account = await resolvePersonalShareTarget(auth, email.trim())
+      if (
+        request === lookup.current &&
+        auth.getSession()?.userId === ownerId &&
+        auth.getAuthGeneration?.() === generation
+      )
+        setTarget(account)
     } catch (reason) {
-      setTarget(null)
+      if (request !== lookup.current) return
       setError(
         reason && typeof reason === 'object' && 'status' in reason && reason.status === 404
           ? t('personalShare.notFound')
           : t('personalShare.failed')
       )
     } finally {
-      setBusy(false)
+      if (request === lookup.current) setLookingUp(false)
     }
   }
 
   const share = async (): Promise<void> => {
-    if (!target) return
+    if (!target || !remoteId || busy) return
     setBusy(true)
     setError('')
     try {
-      const grant = await api.createFolderShare(folder.id, target.userId)
+      if ((await readRemoteId()) !== remoteId) throw new Error('Folder changed')
+      const grant = await api.createFolderShare(remoteId, target.userId)
       setShares((current) => [...current.filter((item) => item.id !== grant.id), grant])
       setLabels((current) => ({ ...current, [target.userId]: target }))
       setEmail('')
@@ -101,7 +148,14 @@ export function ShareFolderDialog({
   const revoke = async (grant: PersonalFolderGrant): Promise<void> => {
     setBusy(true)
     try {
-      await api.revokeFolderShare(folder.id, grant.id)
+      if (
+        !remoteId ||
+        grant.folderItemId !== remoteId ||
+        grant.ownerUserId !== ownerId ||
+        (await readRemoteId()) !== remoteId
+      )
+        throw new Error('Folder changed')
+      await api.revokeFolderShare(remoteId, grant.id)
       setShares((current) => current.filter((item) => item.id !== grant.id))
     } catch {
       setError(t('personalShare.failed'))
@@ -120,13 +174,24 @@ export function ShareFolderDialog({
             </Modal.Header>
             <Modal.Body className="flex flex-col gap-4">
               <div className="flex items-end gap-2">
-                <TextField value={email} onChange={setEmail} className="flex-1">
+                <TextField
+                  value={email}
+                  isDisabled={busy || !remoteId}
+                  onChange={(value) => {
+                    lookup.current++
+                    setEmail(value)
+                    setTarget(null)
+                    setLookingUp(false)
+                    setError('')
+                  }}
+                  className="flex-1"
+                >
                   <Label>{t('personalShare.email')}</Label>
                   <Input type="email" variant="secondary" />
                 </TextField>
                 <Button
                   variant="secondary"
-                  isDisabled={busy || !email.trim()}
+                  isDisabled={busy || lookingUp || !remoteId || !email.trim()}
                   onPress={() => void resolve()}
                 >
                   {t('personalShare.find')}
@@ -135,6 +200,7 @@ export function ShareFolderDialog({
               {target && (
                 <div className="flex items-center justify-between rounded-xl bg-default-100 p-3">
                   <div>
+                    <div>{t('personalShare.readOnly', { name: folder.name })}</div>
                     <div>{target.displayName}</div>
                     <div className="text-sm text-muted">{target.email}</div>
                   </div>

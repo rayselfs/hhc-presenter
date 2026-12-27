@@ -245,24 +245,44 @@ export async function mutatePersonalNode(
 }
 
 export async function purgePersonalTrash(
-  input: { key: string; itemIds: string[] } | { key: string; all: true },
+  selection: ReadonlyArray<{ id: string; deletedAt?: number }>,
   auth: Pick<HhcAuthAdapter, 'getSession' | 'getAccessToken' | 'refreshAfterUnauthorized'>
 ): Promise<void> {
+  if (!selection.length) return
   const ownerId = activeOwner()
   const api = createPersonalCloudProvider(auth, ownerId)
-  let itemIds: string[] | undefined
-  if ('itemIds' in input) {
-    const db = await openFileExplorerDB()
-    const nodes = await Promise.all(input.itemIds.map((id) => db.get('personal-sync-nodes', id)))
-    if (nodes.some((node) => !node || node.ownerId !== ownerId)) {
+  const db = await openFileExplorerDB()
+  const sorted = [...selection].sort((a, b) => a.id.localeCompare(b.id))
+  for (let i = 0; i < sorted.length; i += 1000) {
+    const batch = sorted.slice(i, i + 1000)
+    const tx = db.transaction(['personal-sync-nodes', 'folder-records', 'folder-items'])
+    const itemIds = await Promise.all(
+      batch.map(async ({ id, deletedAt }) => {
+        const node = await tx.objectStore('personal-sync-nodes').get(id)
+        const record =
+          node?.kind === 'folder'
+            ? await tx.objectStore('folder-records').get(id)
+            : await tx.objectStore('folder-items').get(id)
+        if (
+          !node ||
+          node.ownerId !== ownerId ||
+          !record ||
+          record.personalOwnerId !== ownerId ||
+          !deletedAt ||
+          record.deletedAt !== deletedAt
+        )
+          throw new Error('Personal trash selection is unavailable')
+        return node.remoteId
+      })
+    )
+    const key = batch.map(({ id, deletedAt }) => id + '@' + deletedAt).join(',')
+    const operationId = await preparePersonalPurge(ownerId, key)
+    if ((await auth.getSession())?.userId !== ownerId || activeOwner() !== ownerId)
       throw new Error('Personal trash selection is unavailable')
-    }
-    itemIds = nodes.map((node) => node!.remoteId)
+    await api.purgeTrash({ operationId, itemIds })
+    window.dispatchEvent(new CustomEvent('hhc:personal-sync', { detail: ownerId }))
+    await completePersonalPurge(ownerId, key, operationId)
   }
-  const operationId = await preparePersonalPurge(ownerId, input.key)
-  await api.purgeTrash({ operationId, ...(itemIds ? { itemIds } : { all: true }) })
-  window.dispatchEvent(new CustomEvent('hhc:personal-sync', { detail: ownerId }))
-  await completePersonalPurge(ownerId, input.key, operationId)
   const usage = await api.getUsage().catch(() => undefined)
   if (!usage || usePersonalSyncStore.getState().activeOwnerId !== ownerId) return
   usePersonalSyncStore.setState({ usage })

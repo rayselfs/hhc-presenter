@@ -7,6 +7,7 @@ import { useProjection } from '@renderer/contexts/ProjectionContext'
 import { createFolderContextMenu } from '@renderer/lib/createFolderContextMenu'
 import type { UseFolderContextMenu } from '@renderer/lib/createFolderContextMenu'
 import type { ContextMenuEntry } from '@renderer/contexts/ContextMenuContext'
+import { useExplorerView } from '@renderer/stores/explorer-view'
 import { useFileExplorerStore } from '@renderer/stores/file-explorer'
 import { isPresentable } from '@renderer/lib/presentability'
 import { getExplorerProjectionPlaylist } from '@renderer/lib/file-explorer-projection'
@@ -36,7 +37,9 @@ function project(
   navigate: (path: string) => void,
   ensureProjectionOpen: ReturnType<typeof useProjection>['ensureProjectionOpen']
 ): void {
-  const playlist = getExplorerProjectionPlaylist(items, requestedItem)
+  const view = useExplorerView.getState().view
+  const playlist =
+    requestedItem && view ? view.playlist : getExplorerProjectionPlaylist(items, requestedItem)
   if (playlist.length === 0) return
   const startIndex = requestedItem
     ? playlist.findIndex((entry) => entry.id === requestedItem.id)
@@ -87,9 +90,18 @@ function getItemProjectActions(
       label: t('fileExplorer.contextMenu.project'),
       icon: React.createElement(Play, { size: 14 }),
       onAction: () => {
-        const { currentFolderId, getItems } = useFileExplorerStore.getState()
-        const items = getItems(currentFolderId)
-        project(items, item, t, navigate, ensureProjectionOpen)
+        const state = useFileExplorerStore.getState()
+        const latest = state.items[item.id]
+        const view = useExplorerView.getState().view
+        if (
+          !latest ||
+          !isFileItem(latest) ||
+          latest.deletedAt ||
+          latest.parentId !== item.parentId ||
+          (view && !view.selectedIds.includes(item.id))
+        )
+          return
+        project(state.getItems(item.parentId), latest, t, navigate, ensureProjectionOpen)
       }
     }
   ]
@@ -112,7 +124,19 @@ function getFolderProjectActions(
       id: 'project',
       label: t('fileExplorer.contextMenu.project'),
       icon: React.createElement(Play, { size: 14 }),
-      onAction: () => project(items, undefined, t, navigate, ensureProjectionOpen)
+      onAction: () => {
+        const state = useFileExplorerStore.getState()
+        const latest = state.folders[folder.id]
+        const view = useExplorerView.getState().view
+        if (
+          !latest ||
+          latest.deletedAt ||
+          latest.syncLink?.status === 'access-revoked' ||
+          (view && !view.selectedIds.includes(folder.id))
+        )
+          return
+        project(state.getItems(folder.id), undefined, t, navigate, ensureProjectionOpen)
+      }
     })
   }
 

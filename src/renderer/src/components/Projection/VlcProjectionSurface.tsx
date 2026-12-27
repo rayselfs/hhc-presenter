@@ -6,6 +6,7 @@ export default function VlcProjectionSurface({
   blobId,
   contentRevision,
   durationMs,
+  initialVolume,
   replayState,
   playbackVariant,
   startRevision
@@ -14,6 +15,7 @@ export default function VlcProjectionSurface({
   blobId?: string
   contentRevision?: number
   durationMs?: number
+  initialVolume?: number
   replayState?: ProjectionMediaReplayState | null
   playbackVariant?: 'source' | 'matroska-remux'
   startRevision?: number
@@ -36,7 +38,7 @@ export default function VlcProjectionSurface({
         playbackVariant,
         initialPositionSeconds:
           replayState?.itemId === itemId ? replayState.positionSeconds : undefined,
-        initialVolume: replayState?.itemId === itemId ? replayState.volume : undefined,
+        initialVolume: replayState?.itemId === itemId ? replayState.volume : initialVolume,
         initialPlaybackState:
           replayState?.itemId !== itemId
             ? undefined
@@ -52,7 +54,7 @@ export default function VlcProjectionSurface({
     return () => {
       void window.api?.projectionVlc?.stop({ itemId, attemptId })
     }
-  }, [blobId, durationMs, itemId, playbackVariant, replayState, startRevision])
+  }, [blobId, durationMs, initialVolume, itemId, playbackVariant, replayState, startRevision])
 
   return <div id="vlc-player" className="h-full w-full bg-black" />
 }

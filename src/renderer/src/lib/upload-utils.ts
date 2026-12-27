@@ -1,9 +1,8 @@
-import { notifyThumbnailReady } from './thumbnail-events'
+import { prepareFilePreview } from './file-previews'
 import { PPTX_MIME_TYPE } from './presentation-media'
 import { formatPptxCompatibilityError } from './pptx-compatibility-message'
 import { useMediaImportStore } from '@renderer/stores/media-import'
 import { openFileExplorerDB } from './file-explorer-db'
-import { getBlobId } from './blob-identity'
 import { assertPersonalUploadPolicy, PersonalUploadPolicyError } from './personal-upload-policy'
 import { toast } from '@heroui/react/toast'
 import {
@@ -11,8 +10,7 @@ import {
   createExplorerFolder,
   useFileExplorerStore
 } from '@renderer/stores/file-explorer'
-import { generateThumbnail, yieldToMain } from '@renderer/lib/thumbnail-generator'
-import { saveThumbnail } from '@renderer/lib/thumbnail-db'
+import { yieldToMain } from '@renderer/lib/thumbnail-generator'
 import { isWeb } from '@renderer/lib/env'
 import {
   canGenerateMediaThumbnail,
@@ -21,12 +19,9 @@ import {
 } from '@renderer/lib/media-capabilities'
 import { classifyMediaImport, type MediaImportDecision } from '@renderer/lib/media-import-policy'
 import { resolveUniqueName } from '@renderer/lib/file-naming'
-import { enqueueVideoPosterJob } from '@renderer/lib/video-poster-jobs'
 import { MAX_FILE_SIZE_WEB } from '@renderer/lib/media-limits'
 import { isIgnoredSystemFile } from '@shared/file-ignore-policy'
 import i18n from '@renderer/i18n'
-import { enqueueCoverThumbnailJob } from '@renderer/lib/cover-thumbnail-jobs'
-import { ensurePdfPageJob } from '@renderer/lib/pdf-page-jobs'
 
 export { MAX_FILE_SIZE_WEB }
 
@@ -219,39 +214,6 @@ async function prepareUploadCandidates(
   return candidates
 }
 
-async function enrichUploadedFile(
-  id: string,
-  sourceBlobId: string,
-  file: File,
-  classification: AcceptedMediaImportDecision
-): Promise<void> {
-  try {
-    if (canGenerateThumbnail(classification.mimeType, file.name)) {
-      if (classification.kind === 'video' && isWeb()) {
-        const dataUrl = await generateThumbnail(file, classification.mimeType)
-        if (typeof dataUrl === 'string') await saveThumbnail(sourceBlobId, dataUrl)
-        notifyThumbnailReady(id, sourceBlobId)
-      } else if (classification.kind !== 'video') {
-        await enqueueCoverThumbnailJob({
-          sourceBlobId,
-          itemId: id,
-          mimeType: classification.mimeType
-        })
-      }
-    }
-
-    if (classification.kind === 'video' && !isWeb()) {
-      await enqueueVideoPosterJob({ sourceBlobId, itemId: id })
-    }
-
-    if (classification.kind === 'pdf') {
-      await ensurePdfPageJob({ sourceBlobId, itemId: id, priority: -1 })
-    }
-  } catch (error) {
-    console.warn('[media-enrichment] Failed to enqueue upload enrichment', { blobId: id, error })
-  }
-}
-
 let failedImports: UploadDestination[] = []
 const activeImportBatches = new Set<string>()
 
@@ -352,7 +314,10 @@ async function uploadPreparedFiles(destinations: UploadDestination[]): Promise<n
         try {
           const item = await (await openFileExplorerDB()).get('folder-items', id)
           if (item?.type === 'file')
-            void enrichUploadedFile(id, getBlobId(item), file, classification)
+            void prepareFilePreview(
+              { ...item, name: file.name, mimeType: classification.mimeType },
+              file
+            )
         } catch (error) {
           console.warn('[media-enrichment] Failed to read persisted upload', { itemId: id, error })
         }

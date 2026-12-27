@@ -77,6 +77,7 @@ export function useThumbnails(
     let cancelled = false
     const thumbnailItems = itemsRef.current.filter((item) => canHaveThumbnail(item.mimeType))
     const requests = new Map<string, number>()
+    const timers = new Set<ReturnType<typeof setTimeout>>()
     const sources = new Map(thumbnailItems.map((item) => [item.id, getBlobId(item)]))
     for (const [id, url] of Object.entries(thumbnailsRef.current)) {
       if (sources.get(id) !== sourcesRef.current.get(id)) {
@@ -106,6 +107,25 @@ export function useThumbnails(
           revokeIfBlobUrl(url)
           return
         }
+        if (url === null && !ready && pendingAgeMs !== undefined && item.url.startsWith('blob:')) {
+          const age = Date.now() - (item.createdAt ?? 0)
+          // Allow the import pipeline to finish first. A lost notification must not leave a skeleton forever.
+          const timer = setTimeout(
+            () => {
+              if (!isCurrent()) return
+              void import('@renderer/lib/file-previews')
+                .then(async ({ repairMissingPreview }) => {
+                  if (isCurrent()) await repairMissingPreview(item.id, sourceBlobId)
+                })
+                .catch((error) => console.warn('[thumbnail] Repair failed', error))
+                .finally(() => {
+                  if (isCurrent()) void load(item, true)
+                })
+            },
+            Math.max(0, Math.min(3000, pendingAgeMs - age))
+          )
+          timers.add(timer)
+        }
         if (
           url !== null ||
           ready ||
@@ -127,15 +147,19 @@ export function useThumbnails(
 
     const onThumbnailReady = (event: Event): void => {
       const { itemId, sourceBlobId } = (event as CustomEvent<ThumbnailReadyDetail>).detail
-      const item = thumbnailItems.find(
-        (candidate) => candidate.id === itemId && getBlobId(candidate) === sourceBlobId
-      )
-      if (item) void load(item, true)
+      for (const item of thumbnailItems) {
+        if (
+          getBlobId(item) === sourceBlobId &&
+          (item.id === itemId || !thumbnailsRef.current[item.id])
+        )
+          void load(item, true)
+      }
     }
     window.addEventListener('hhc:thumbnail-ready', onThumbnailReady)
     for (const item of thumbnailItems) void load(item)
     return () => {
       cancelled = true
+      for (const timer of timers) clearTimeout(timer)
       window.removeEventListener('hhc:thumbnail-ready', onThumbnailReady)
     }
   }, [itemsKey, pendingAgeMs, semaphore])

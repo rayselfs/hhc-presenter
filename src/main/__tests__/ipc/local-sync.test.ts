@@ -93,6 +93,10 @@ function makeEvent(): Electron.IpcMainInvokeEvent {
   return { sender: {} } as Electron.IpcMainInvokeEvent
 }
 
+function getHandler(
+  channel: 'local-sync:scan-folder'
+): (...args: unknown[]) => Promise<import('../../../shared/ipc-channels').LocalSyncScanResult>
+function getHandler(channel: string): (...args: unknown[]) => unknown
 function getHandler(channel: string): (...args: unknown[]) => unknown {
   const handler = handleHandlers.get(channel)
   if (!handler) throw new Error(`Missing IPC handler: ${channel}`)
@@ -289,7 +293,12 @@ describe('local sync IPC', () => {
       }
     })
 
-    const result = await getHandler('local-sync:scan-folder')(makeEvent(), CONNECTION_ID)
+    const {
+      items: result,
+      unreadableRemoteIds,
+      truncated
+    } = await getHandler('local-sync:scan-folder')(makeEvent(), CONNECTION_ID)
+    expect(truncated).toBe(false)
 
     expect(result).toEqual(
       expect.arrayContaining([
@@ -308,6 +317,7 @@ describe('local sync IPC', () => {
         })
       ])
     )
+    expect(unreadableRemoteIds).toEqual([])
     expect(JSON.stringify(result)).not.toContain(ROOT_PATH)
     expect(result).not.toEqual(
       expect.arrayContaining([expect.objectContaining({ name: '.DS_Store' })])
@@ -366,7 +376,12 @@ describe('local sync IPC', () => {
       return { isDirectory: () => false, isFile: () => true, size: 2048, mtimeMs: 5 }
     })
 
-    const result = await getHandler('local-sync:scan-folder')(makeEvent(), CONNECTION_ID)
+    const {
+      items: result,
+      unreadableRemoteIds,
+      truncated
+    } = await getHandler('local-sync:scan-folder')(makeEvent(), CONNECTION_ID)
+    expect(truncated).toBe(false)
 
     expect(result).toEqual(
       expect.arrayContaining([
@@ -376,12 +391,21 @@ describe('local sync IPC', () => {
         expect.objectContaining({ kind: 'file', name: 'message.mp4' })
       ])
     )
+    expect(unreadableRemoteIds).toEqual([remoteId('Private'), remoteId('missing.mp4')])
     expect(result).not.toEqual(
       expect.arrayContaining([
         expect.objectContaining({ name: 'missing.mp4' }),
         expect.objectContaining({ name: 'Link' })
       ])
     )
+  })
+
+  it('marks the 10001st item as a partial scan', async () => {
+    mockReadFile.mockResolvedValue(storedConnectionJson())
+    mockReaddir.mockResolvedValue(Array.from({ length: 10_001 }, (_, i) => file(i + '.png')))
+    const result = await getHandler('local-sync:scan-folder')(makeEvent(), CONNECTION_ID)
+    expect(result.items).toHaveLength(10_000)
+    expect(result.truncated).toBe(true)
   })
 
   it('starts a recursive watcher without exposing the root path', async () => {
@@ -476,8 +500,14 @@ describe('local sync IPC', () => {
       return { isDirectory: () => false, isFile: () => true, size: 3 * 1024 ** 3, mtimeMs: 10 }
     })
 
-    const result = await getHandler('local-sync:scan-folder')(makeEvent(), CONNECTION_ID)
+    const {
+      items: result,
+      unreadableRemoteIds,
+      truncated
+    } = await getHandler('local-sync:scan-folder')(makeEvent(), CONNECTION_ID)
+    expect(truncated).toBe(false)
 
+    expect(unreadableRemoteIds).toEqual([])
     expect(result).toEqual([
       expect.objectContaining({
         kind: 'file',

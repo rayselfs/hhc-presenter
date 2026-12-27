@@ -633,3 +633,80 @@ test('PPTX editable import, focused F5, 22 slides and persisted reopen', async (
   ).toBeVisible()
   expect(errors).toEqual([])
 })
+
+// Opt in with the silent 8-minute UHD fixture described in e2e/fixtures/vlc/README.md.
+const uhdFixture = process.env.PACKAGED_UHD_FIXTURE
+if (uhdFixture) {
+  test('UHD continuous playback, repeated seeking, end and replay', async ({
+    browserName: _browserName
+  }, testInfo) => {
+    test.setTimeout(240_000)
+    const executable = process.env.PACKAGED_APP_PATH
+    if (!executable) throw new Error('PACKAGED_APP_PATH is required')
+    currentUserDataPath = testInfo.outputPath('user-data')
+    const launched = await launchPackaged(resolve(executable), currentUserDataPath)
+    electronApp = launched.app
+    const control = launched.control
+    currentControl = control
+    await control.evaluate(() => {
+      window.location.hash = '/files'
+    })
+    await installVlcEvidenceCapture(control)
+    await control
+      .locator('input[type="file"]:not([webkitdirectory])')
+      .first()
+      .setInputFiles(resolve(uhdFixture))
+    const row = control.locator('[data-item-id]').filter({ hasText: 'uhd-sample.mkv' }).first()
+    await expect(row).toBeVisible({ timeout: 30_000 })
+    const start = Date.now()
+    await row.dblclick()
+    await expect.poll(() => electronApp?.windows().length ?? 0).toBe(2)
+    await startCurrentVideo(control)
+    const frame = control.locator('img[data-vlc-live-preview="true"]')
+    await expect(frame).toBeVisible({ timeout: 30_000 })
+    const firstPreviewMs = Date.now() - start
+    await expect.poll(async () => (await latestState(control))?.isPlaying).toBe(true)
+    const initial = (await latestState(control))!
+    expect(initial.duration).toBeCloseTo(480, 0)
+    const started = Date.now()
+    const rss: number[] = []
+    for (let i = 1; i <= 12; i++) {
+      const before = await frame.getAttribute('src')
+      await expect
+        .poll(async () => (await latestState(control))?.currentTime, {
+          timeout: 15_000,
+          intervals: [500]
+        })
+        .toBeGreaterThanOrEqual(initial.currentTime + i * 10)
+      await expect(frame).toBeVisible()
+      expect(await frame.getAttribute('src')).not.toBe(before)
+      rss.push(
+        await electronApp.evaluate(({ app }) =>
+          app.getAppMetrics().reduce((total, process) => total + process.memory.workingSetSize, 0)
+        )
+      )
+    }
+    const elapsed = Date.now() - started
+    console.log(JSON.stringify({ firstPreviewMs, elapsed, rssKiB: rss }))
+    expect(elapsed).toBeLessThan(130_000)
+    for (const seconds of [30, 30, 30]) await seekCurrentVideo(control, seconds)
+    await expectConfirmedSeek(control, initial.itemId, 209)
+    await seekCurrentVideo(control, -60)
+    await expect.poll(async () => (await latestState(control))?.currentTime).toBeLessThan(160)
+    await seekCurrentVideo(control, 600)
+    await expect
+      .poll(async () => (await latestState(control))?.isEnded, { timeout: 10_000 })
+      .toBe(true)
+    await startCurrentVideo(control)
+    await expect
+      .poll(
+        async () => {
+          const state = await latestState(control)
+          return state?.isPlaying && state.currentTime < 10
+        },
+        { timeout: 10_000 }
+      )
+      .toBe(true)
+    expect((await evidence(control)).failures).toEqual([])
+  })
+}

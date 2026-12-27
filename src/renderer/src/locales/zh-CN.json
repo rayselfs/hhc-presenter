@@ -1,5 +1,8 @@
 {
   "bulletinPresentation": {
+    "page": "原版整页",
+    "width": "适合宽度",
+    "reading": "易读",
     "grid": "页面总览",
     "zoom": "文字大小",
     "note": "笔记模式",
@@ -24,6 +27,9 @@
     "trash": "回收站"
   },
   "bulletins": {
+    "preview": "预览",
+    "present": "投影",
+    "interrupted": "连接中断，正在重试权限确认…",
     "updated": "这一期的发布状态已变更，请从更新后的列表选择。",
     "search": "搜索期数、主标题或日期",
     "accessError": "无法确认周报权限。",
@@ -440,6 +446,21 @@
     "audioFile": "{{ext}} 音频"
   },
   "fileExplorer": {
+    "catalogError": "无法加载文件列表。",
+    "searchSummary": "“{{query}}” · 显示 {{count}} 条，共 {{total}} 条",
+    "moreResults": "显示更多结果",
+    "trashAction": "移到回收站",
+    "trashTitle": "将 {{count}} 个项目移到回收站？",
+    "trashDetails": "查看 {{count}} 个项目",
+    "trashRetention": "可在 {{days}} 天内从回收站还原。",
+    "trashManual": "项目会留在回收站，直到你永久删除。",
+    "trashCloud": "这项变更会同步到其他设备，保留时间以云端政策为准。",
+    "unavailable": "项目已无法使用，请确认位置与权限。",
+    "transferSummary": "{{folder}} · 已完成 {{done}}／{{total}}，失败 {{failed}}，跳过 {{skipped}}",
+    "transferRetry": "重试失败项目",
+    "scanIncomplete": "扫描未完成，已保留原有项目。请检查文件夹访问权限后重试。",
+    "refreshCounts": "变更 {{changed}}，排队中 {{queued}}，已下载 {{downloaded}}，失败 {{failed}}，无法使用 {{disabled}}",
+    "refreshIdle": "没有变更",
     "copyIntoSelf": "无法将文件夹复制到自身或子文件夹",
     "title": "文件",
     "search": {
@@ -532,6 +553,12 @@
       "addRepairedItem": "加入播放列表",
       "readinessReasonFallback": "请检查来源，或打开修复中心。",
       "pendingItems": "{{count}} 个项目需要处理",
+      "volume": "音量",
+      "mute": "静音",
+      "unmute": "取消静音",
+      "seek": "播放位置",
+      "networkReadiness": "本机已就绪 {{local}} · 需联网确认授权 {{remote}}",
+      "readinessReason": { "auth-required": "请确认账户与访问权限。" },
       "projectionStatus": {
         "preparing": "正在准备投影",
         "ready": "已确认投影",
@@ -539,6 +566,11 @@
       },
       "retryProjection": "重试投影",
       "projectionFailure": {
+        "auth-required": "请确认账户与访问权限。",
+        "network-error": "网络中断，请检查连接后重试。",
+        "unsupported-format": "不支持此音视频格式，请转换格式后重试。",
+        "buffer-timeout": "缓冲超时，请检查连接后重试。",
+        "play-rejected": "浏览器拒绝播放，请允许播放后重试。",
         "source-unavailable": "无法取得来源。请检查连接或还原文件后重试。",
         "decode-failed": "无法加载或解码文件。请重试，或重新导入有效文件。",
         "render-failed": "无法绘制文档。请重试，或重新导出文件。"
@@ -1317,6 +1349,9 @@
       "description": "已删除的文件与文件夹将显示在这里"
     },
     "permanentDeleteTitle": "永久删除？",
+    "descendants": "所选本机文件夹内有 {{count}} 个项目，文件大小共 {{size}} MiB，含重复内容。",
+    "changed": "回收站内容已更改，请重新确认所选项目。",
+    "selectionScope": "本机 {{local}} 项，所有设备的云端文件 {{cloud}} 项。",
     "permanentDeleteDescription": "此操作无法撤销。",
     "emptyTrash": "清空回收站",
     "restoreNameConflictTitle": "还原前重命名",
@@ -1394,6 +1429,8 @@
     "shareSource": "选择共享来源…"
   },
   "personalShare": {
+    "pending": "同步完成后即可分享",
+    "readOnly": "只读分享“{{name}}”及其内容给",
     "title": "分享 {{name}}",
     "share": "分享文件夹",
     "email": "HHC 帐号 Email",
