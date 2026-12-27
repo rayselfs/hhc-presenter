@@ -224,7 +224,11 @@ let activeImportBatches = new Set<string>()
 
 // Keep pending callbacks and retryable File handles within the same account session.
 usePersonalSyncStore.subscribe((state, previous) => {
-  if (state.activeOwnerId === previous.activeOwnerId) return
+  if (
+    state.activeOwnerId === previous.activeOwnerId &&
+    state.sessionUserId === previous.sessionUserId
+  )
+    return
   activeImportBatches = new Set()
   failedImports = []
   useMediaImportStore.setState(useMediaImportStore.getInitialState())

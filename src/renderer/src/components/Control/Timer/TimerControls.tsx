@@ -27,6 +27,7 @@ export default function TimerControls({
   const { startProjection } = useProjection()
   const isStopwatch = mode === 'stopwatch'
 
+  const switching = useTimerStore((s) => s.pendingModeChanges > 0)
   const timerStatus = useTimerStore((s) => s.status)
   const timerPhase = useTimerStore((s) => s.phase)
   const timerStart = useTimerStore((s) => s.start)
@@ -68,7 +69,11 @@ export default function TimerControls({
   }, [])
 
   const playAction = (): void => {
-    if (isRunning) return void pause()
+    if (switching) return
+    if (isRunning) {
+      void pause()
+      return
+    }
     if (isStopped && disableStart) return
     const nextMode = mode === 'clock' ? 'both' : mode
     if (useTimerStore.getState().mode !== nextMode) setMode(nextMode)
@@ -81,7 +86,7 @@ export default function TimerControls({
     {
       config: SHORTCUTS.TIMER.RESET,
       handler: () => {
-        if (!isStopped || isOvertime) reset()
+        if (!switching && (!isStopped || isOvertime)) reset()
       }
     }
   ])
@@ -102,7 +107,7 @@ export default function TimerControls({
           variant={isStopped ? 'primary' : 'secondary'}
           className={`h-14 w-14 rounded-full ${isStopped ? '' : 'bg-warning text-accent-foreground'}`}
           onPress={playAction}
-          isDisabled={isStopped && disableStart}
+          isDisabled={switching || (isStopped && disableStart)}
           data-testid={isStopped ? 'btn-start' : isRunning ? 'btn-pause' : 'btn-resume'}
           aria-label={playLabel}
         >
@@ -117,7 +122,7 @@ export default function TimerControls({
         variant="outline"
         className="h-14 w-14 rounded-full"
         onPress={reset}
-        isDisabled={isStopped && !isOvertime}
+        isDisabled={switching || (isStopped && !isOvertime)}
         data-testid="btn-reset"
         aria-label={t(isStopwatch ? 'timer.resetStopwatch' : 'timer.reset')}
       >

@@ -659,6 +659,19 @@ describe('import progress and recovery', () => {
     })
   })
 
+  it('isolates local retry files even when neither account has cloud access', async () => {
+    const { setAccount } = usePersonalSyncStore.getState()
+    setAccount('authenticated', 'local-user-1', false)
+    vi.mocked(addFileItemToStore).mockRejectedValueOnce(new Error('unavailable'))
+    await uploadFiles([makeFile('local.png', 10)], 'parent-1')
+    expect(useMediaImportStore.getState().failures).toHaveLength(1)
+    setAccount('authenticated', 'local-user-2', false)
+    expect(usePersonalSyncStore.getState().activeOwnerId).toBeNull()
+    expect(useMediaImportStore.getState().failures).toEqual([])
+    expect(await retryFailedImports()).toBe(0)
+    setAccount('anonymous')
+  })
+
   it('clears failures and ignores late import callbacks when the account changes', async () => {
     usePersonalSyncStore.setState({ activeOwnerId: 'A' })
     vi.mocked(addFileItemToStore).mockRejectedValueOnce(new Error('unavailable'))

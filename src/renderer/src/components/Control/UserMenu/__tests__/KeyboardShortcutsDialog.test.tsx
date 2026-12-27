@@ -56,7 +56,11 @@ describe('KeyboardShortcutsDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Slides' }))
     expect(screen.getByText('New slide').parentElement).toHaveTextContent(mac ? '⌘ShiftN' : 'CtrlM')
     expect(screen.getByText('Redo').parentElement).toHaveTextContent(mac ? '⌘ShiftZ' : 'CtrlY')
-    expect(screen.getByText(/In input fields, Save and both Present shortcuts.*editing slide text.*B, I or U/)).toBeVisible()
+    expect(
+      screen.getByText(
+        /In input fields, Save and both Present shortcuts.*editing slide text.*B, I or U/
+      )
+    ).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
     expect(screen.getByText('Clear selection').parentElement).toHaveTextContent('Esc')
     fireEvent.click(screen.getByRole('button', { name: 'Music & Pads' }))
