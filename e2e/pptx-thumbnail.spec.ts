@@ -10,7 +10,10 @@ test('imports a real PPTX as one editable deck with a cover thumbnail', async ({
   await page.goto('/#/files')
 
   const fixture = resolve('src/renderer/src/lib/__fixtures__/pptx/text-placeholder-layout.pptx')
-  await page.locator('input[type="file"]:not([webkitdirectory])').first().setInputFiles(fixture)
+  await page
+    .locator('input[type="file"][multiple]:not([webkitdirectory])')
+    .first()
+    .setInputFiles(fixture)
 
   await expect(page.getByText('text-placeholder-layout.lpdeck', { exact: true })).toBeVisible()
   await expect(page.getByText('text-placeholder-layout.pptx', { exact: true })).toHaveCount(0)
@@ -36,7 +39,7 @@ async function themeStyleSmoke(
 ): Promise<void> {
   await page.goto(page.url().replace(/#.*$/, '#/files'))
   await page
-    .locator('input[type="file"]:not([webkitdirectory])')
+    .locator('input[type="file"][multiple]:not([webkitdirectory])')
     .first()
     .setInputFiles(resolve('src/renderer/src/lib/__fixtures__/pptx/' + fixture.name + '.pptx'))
   await page.getByText(fixture.name + '.lpdeck', { exact: true }).click({ button: 'right' })
