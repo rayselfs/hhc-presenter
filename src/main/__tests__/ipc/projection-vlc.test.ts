@@ -794,38 +794,54 @@ describe('projection-vlc listener cleanup', () => {
     })
   })
 
-  it('does not publish a delayed old-item startup failure after newer media starts', async () => {
-    const oldEmbed = deferred<void>()
-    let embedCount = 0
-    mockEmbedImplementation = () => {
-      embedCount += 1
-      return embedCount === 1 ? oldEmbed.promise : Promise.resolve()
-    }
-    const start = getHandler('projection-vlc:start')
-    const oldError = new Error('old item failed')
-    const oldStart = Promise.resolve(
-      start(makeEvent(), {
-        itemId: 'item-old',
-        sourceFileId: '550e8400-e29b-41d4-a716-446655440000',
+  it.each([true, false])(
+    'cleans up a replaced pending embed (reject = %s) without breaking its successor',
+    async (reject) => {
+      const oldEmbed = deferred<void>()
+      let embedCount = 0
+      mockEmbedImplementation = () => {
+        embedCount += 1
+        return embedCount === 1 ? oldEmbed.promise : Promise.resolve()
+      }
+      const start = getHandler('projection-vlc:start')
+      const oldError = new Error('old item failed')
+      const oldStart = Promise.resolve(
+        start(makeEvent(), {
+          itemId: 'item-old',
+          sourceFileId: '550e8400-e29b-41d4-a716-446655440000',
+          container: '#vlc-player'
+        })
+      )
+      await vi.waitFor(() => expect(mockVlcPlayers).toHaveLength(1))
+
+      await start(makeEvent(), {
+        itemId: 'item-new',
+        sourceFileId: '550e8400-e29b-41d4-a716-446655440001',
         container: '#vlc-player'
       })
-    )
-    await vi.waitFor(() => expect(mockVlcPlayers).toHaveLength(1))
-
-    await start(makeEvent(), {
-      itemId: 'item-new',
-      sourceFileId: '550e8400-e29b-41d4-a716-446655440001',
-      container: '#vlc-player'
-    })
-    mockWindowManager.sendToMain.mockClear()
-    oldEmbed.reject(oldError)
-
-    await expect(oldStart).rejects.toThrow('VLC startup failed')
-    expect(mockWindowManager.sendToMain).not.toHaveBeenCalledWith(
-      'projection-vlc:failure',
-      expect.objectContaining({ itemId: 'item-old' })
-    )
-  })
+      mockWindowManager.sendToMain.mockClear()
+      if (reject) {
+        oldEmbed.reject(oldError)
+        await expect(oldStart).rejects.toThrow('VLC startup failed')
+      } else {
+        oldEmbed.resolve()
+        await oldStart
+      }
+      expect(mockVlcPlayers[0].destroy).toHaveBeenCalledOnce()
+      expect(mockVlcPlayers[1].destroy).not.toHaveBeenCalled()
+      mockProjectionWindow.emit('resize')
+      expect(mockVlcPlayers[1].notifyLayoutChange).toHaveBeenCalled()
+      await getHandler('projection-vlc:stop')(makeEvent())
+      for (const event of VLC_WINDOW_EVENTS)
+        expect(mockProjectionWindow.listenerCount(event)).toBe(0)
+      for (const event of VLC_WEB_CONTENTS_EVENTS)
+        expect(mockProjectionWindow.webContents.listenerCount(event)).toBe(0)
+      expect(mockWindowManager.sendToMain).not.toHaveBeenCalledWith(
+        'projection-vlc:failure',
+        expect.objectContaining({ itemId: 'item-old' })
+      )
+    }
+  )
 
   it('does not publish runtime failures from a replaced VLC player', async () => {
     const start = getHandler('projection-vlc:start')

@@ -758,6 +758,12 @@ async function startVlc(
       controls: false,
       autoAdvancePlaylist: false
     })
+    // A replacement must detach constructor listeners before taking its own snapshot.
+    session.listenerCleanup = createListenerCleanup(
+      projectionWindow,
+      beforeWindowListeners,
+      beforeWebContentsListeners
+    )
     // embed() can allocate the native player after destroy() has become a no-op.
     let embedding: Promise<void> | undefined
     try {
