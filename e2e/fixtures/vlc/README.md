@@ -36,6 +36,10 @@ ffmpeg -stream_loop 59 -i "$sample/loop.mp4" -c copy "$sample/uhd-sample.mkv"
 PACKAGED_UHD_FIXTURE="$sample/uhd-sample.mkv" npx playwright test --config playwright.electron.config.ts -g UHD
 ```
 
+For an 80-minute large-file comparison use 599 repeats instead of 59. Indexed MKV must skip remux and leave no
+duplicate cache file. Missing or damaged indexes exercise the repair path in
+the production matrix. The packaged harness checks for a clean process exit.
+
 The test measures time to the visible operator preview, working set samples
 and playback clock progress over two continuous minutes. It checks rapid
 seeks, seeking past the end and replay. It does not measure panel latency,

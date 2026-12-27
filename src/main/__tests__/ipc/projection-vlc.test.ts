@@ -156,7 +156,7 @@ vi.mock('../../ipc/native-fs', () => ({}))
 
 import { ipcMain, BrowserWindow } from 'electron'
 import * as electronVlcPlayer from 'electron-vlc-player'
-import { registerProjectionVlcHandlers } from '../../ipc/projection-vlc'
+import { registerProjectionVlcHandlers, shutdownVlc } from '../../ipc/projection-vlc'
 import { resolveVlcRuntime } from '../../video-engine-runtime'
 import type { VlcPlayerRuntimeResult } from '../../vlc-player-runtime'
 import type { WindowManager } from '../../windowManager'
@@ -204,6 +204,44 @@ beforeEach(() => {
 })
 
 describe('projection-vlc listener cleanup', () => {
+  it('detaches native events before exit, drains snapshots and rejects late starts', async () => {
+    const start = getHandler('projection-vlc:start')
+    const request = {
+      itemId: 'live-item',
+      sourceFileId: '550e8400-e29b-41d4-a716-446655440000',
+      container: '#vlc-player'
+    }
+    vi.mocked(BrowserWindow.fromWebContents).mockReturnValue(mockMainWindow as never)
+    await start(makeEvent(), request)
+    const player = mockVlcPlayers[0]
+    player.emit('playing')
+    const capture = deferred<null>()
+    mockCapturePreview.mockReturnValueOnce(capture.promise)
+    const frame = getHandler('projection-vlc:preview')(makeEvent(), 'live-item')
+    const closed = vi.fn()
+    const shutdown = shutdownVlc().then(closed)
+    expect(player.destroy).toHaveBeenCalledOnce()
+    await start(makeEvent(), request)
+    expect(mockVlcPlayers).toHaveLength(1)
+    expect(closed).not.toHaveBeenCalled()
+    capture.resolve(null)
+    await shutdown
+    expect(await frame).toBeNull()
+    expect(closed).toHaveBeenCalledOnce()
+    mockProjectionWindow.emit('closed')
+    expect(player.destroy).toHaveBeenCalledOnce()
+  })
+
+  it('releases the player on forced window destruction without a close event', async () => {
+    await getHandler('projection-vlc:start')(makeEvent(), {
+      itemId: 'item-1',
+      sourceFileId: '550e8400-e29b-41d4-a716-446655440000',
+      container: '#vlc-player'
+    })
+    mockProjectionWindow.emit('closed')
+    expect(mockVlcPlayers[0].destroy).toHaveBeenCalledOnce()
+  })
+
   it('destroys native playback at the persisted source deadline even without a renderer stop', async () => {
     vi.useFakeTimers()
     try {

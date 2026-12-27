@@ -237,16 +237,17 @@ export function createWeeklyClient(
 // Non-interactive paper decorations are omitted from the operator's reading order.
 const fixedLabels: Record<string, [string, string]> = {
   masthead: ['哈利路亞家教會 週報', '哈利路亚家教会 周报'],
-  welcomeLabel: ['Welcome', 'Welcome'],
-  worshipLabel: ['Worship', 'Worship'],
-  workLabel: ['Work', 'Work'],
-  wordLabel: ['Word', 'Word'],
+  welcomeLabel: ['一、Welcome', '一、Welcome'],
+  worshipLabel: ['二、Worship', '二、Worship'],
+  workLabel: ['三、Work', '三、Work'],
+  wordLabel: ['四、Word', '四、Word'],
   verseLabel: ['本週金句', '本周金句'],
   hymnLabel: ['小組詩歌', '小组诗歌'],
   summaryLabel: ['信息摘要', '信息摘要'],
   announcementsLabel: ['家教會公佈欄', '家教会公布栏'],
   prayersLabel: ['得勝與代求', '得胜与代求'],
   titleLabel: ['本週靈糧主題', '本周灵粮主题'],
+  speakerSeparator: ['～', '～'],
   speakerLabel: ['講員', '讲员'],
   bodySpeakerLabel: ['講員', '讲员'],
   transcriberLabel: ['謄修', '誊修'],
@@ -292,8 +293,13 @@ function fixedText(
   snapshot: Record<string, unknown>,
   locale: WeeklyEdition['locale']
 ): string {
-  if (element === 'title' || element === 'subtitle' || element === 'date')
-    return string(metadata[element])
+  if (element === 'date') {
+    const value = string(metadata.date)
+    const date = new Date(value + 'T00:00:00Z')
+    if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value) return value
+    return date.toUTCString().slice(8, 11) + '.' + date.getUTCDate() + '.' + date.getUTCFullYear()
+  }
+  if (element === 'title' || element === 'subtitle') return string(metadata[element])
   if (element === 'issueNumber') return '第' + integer(metadata.issueNumber, 1) + '期'
   const label = fixedLabels[element]?.[locale === 'zh-Hans' ? 1 : 0] ?? ''
   if (element.startsWith('vision') && typeof snapshot[element] === 'string' && label)
@@ -384,8 +390,11 @@ export function parseWeeklyDocument(
       else index(child, key === 'title' ? 'heading' : key === 'weeklyVerses' ? 'scripture' : kind)
     }
   }
-  for (const comp of array(content.components).map(object))
+  const componentTypes = new Map<unknown, unknown>()
+  for (const comp of array(content.components).map(object)) {
+    if (typeof comp.id === 'string') componentTypes.set(comp.id, comp.type)
     index(comp, comp.type === 'hymnLyrics' ? 'lyrics' : 'paragraph')
+  }
   const layouts = array(manifest.pages).map(object)
   const pages = array(content.pages).map((page, index): BulletinPage => {
     const pageId = string(object(page).id)
@@ -442,17 +451,42 @@ export function parseWeeklyDocument(
       })
       blocks.push({
         id: string(slot.id),
+        ...(typeof slot.blockId === 'string' ? { sourceBlockId: slot.blockId } : {}),
         kind,
         fragments,
         box: paperBox(slot.box),
         typography: typography(style, slot)
       })
     }
+    // Slot order follows each song down the column, including titles and song numbers.
+    // The final announcement can continue inside the printed prayer frame.
+    const songSlots = new Set(
+      slots.filter((s) => componentTypes.get(s.componentId) === 'hymnLyrics').map((s) => s.id)
+    )
+    const songs = blocks.filter((block) => songSlots.has(block.id))
     blocks.sort((a, b) => {
       const left = positions.get(a.id)!
       const right = positions.get(b.id)!
       return left.y - right.y || left.x - right.x
     })
+    let songIndex = 0
+    blocks.forEach((block, i) => {
+      if (songSlots.has(block.id)) blocks[i] = songs[songIndex++]
+    })
+    const prayer = slots.find(
+      (slot) => componentTypes.get(slot.componentId) === 'victoriesAndPrayers'
+    )
+    const heading = blocks.findIndex(
+      (block) => block.fragments[0]?.sentenceId === 'canonical-prayersLabel'
+    )
+    if (prayer && heading >= 0) {
+      const [title] = blocks.splice(heading, 1)
+      blocks.splice(
+        blocks.findIndex((block) => block.id === prayer.id),
+        0,
+        title
+      )
+    }
     for (const picture of pictures.filter((pic) => pic.pageId === pageId)) {
       const png = string(picture.png)
       requireValue(png.length <= 2796204 && /^iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(png))

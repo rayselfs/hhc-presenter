@@ -10,6 +10,7 @@ const {
   mockClearHhcLocalData,
   mockClearOneDriveCredentials,
   mockRelaunch,
+  mockQuit,
   mockExit
 } = vi.hoisted(() => ({
   ipcHandlers: new Map<string, (...args: unknown[]) => unknown>(),
@@ -20,6 +21,7 @@ const {
   mockClearHhcLocalData: vi.fn(),
   mockClearOneDriveCredentials: vi.fn(),
   mockRelaunch: vi.fn(),
+  mockQuit: vi.fn(),
   mockExit: vi.fn()
 }))
 
@@ -34,7 +36,12 @@ const mockWindowManager = {
 
 vi.mock('../../ipc/projection-vlc', () => ({ stopVlc: vi.fn(async () => undefined) }))
 vi.mock('electron', () => ({
-  app: { relaunch: mockRelaunch, exit: mockExit, getPath: vi.fn(() => '/tmp/hhc-user-data') },
+  app: {
+    relaunch: mockRelaunch,
+    quit: mockQuit,
+    exit: mockExit,
+    getPath: vi.fn(() => '/tmp/hhc-user-data')
+  },
   BrowserWindow: { fromWebContents: vi.fn() },
   dialog: { showOpenDialog: vi.fn() },
   ipcMain: {
@@ -97,6 +104,13 @@ beforeEach(() => {
 })
 
 describe('model IPC security', () => {
+  it('runs the normal shutdown handlers on relaunch', () => {
+    vi.mocked(BrowserWindow.fromWebContents).mockReturnValue(mockMainWindow as never)
+    ipcHandlers.get('app:relaunch')!(makeEvent())
+    expect(mockRelaunch).toHaveBeenCalledBefore(mockQuit)
+    expect(mockExit).not.toHaveBeenCalled()
+  })
+
   it('waits for HHC credential deletion before clearing app user data', async () => {
     vi.mocked(BrowserWindow.fromWebContents).mockReturnValue(mockMainWindow as never)
     let finishHhcClear!: () => void

@@ -45,6 +45,27 @@ beforeEach(async () => {
 })
 
 describe('video remux cache', () => {
+  it('opens indexed MKV directly and falls back on corrupt or truncated indexes', async () => {
+    const original = await fs.readFile('e2e/fixtures/vlc/healthy.mkv')
+    const source = getNativeFilePath(sourceId)
+    await writeSource('')
+    await fs.writeFile(source, original)
+    const phase = vi.fn()
+    expect(await resolveVideoPlaybackPath(sourceId, 'matroska-remux', phase)).toBe(source)
+    expect(phase.mock.calls).toEqual([['inspection']])
+    expect(mockRunFfmpeg).not.toHaveBeenCalled()
+    expect((await getVideoCacheUsage()).cacheBytes).toBe(0)
+    for (const offset of [original.indexOf('matroska'), 60, original.length - 1]) {
+      const changed = Buffer.from(original)
+      changed[offset] ^= 1
+      await fs.writeFile(source, changed)
+      expect(await resolveVideoPlaybackPath(sourceId, 'matroska-remux')).not.toBe(source)
+    }
+    await fs.writeFile(source, original.subarray(0, -1))
+    expect(await resolveVideoPlaybackPath(sourceId, 'matroska-remux')).not.toBe(source)
+    expect(mockRunFfmpeg).toHaveBeenCalledTimes(8)
+  })
+
   it('accounts for cache and temporary bytes and clears only idle derivatives', async () => {
     await writeSource('original')
     const output = await resolveVideoPlaybackPath(sourceId, 'matroska-remux')

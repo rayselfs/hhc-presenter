@@ -74,6 +74,7 @@ export function isBulletinView(value: unknown): value is BulletinProjectionView 
       (block: unknown) =>
         record(block) &&
         typeof block.id === 'string' &&
+        (block.sourceBlockId === undefined || typeof block.sourceBlockId === 'string') &&
         (block.box === undefined || isPaperBox(block.box)) &&
         (block.typography === undefined || isPaperType(block.typography)) &&
         (block.decoration === undefined ||

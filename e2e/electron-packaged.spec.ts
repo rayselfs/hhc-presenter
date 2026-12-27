@@ -3,7 +3,7 @@ import type { ElectronApplication, Page, TestInfo } from '@playwright/test'
 import { access, mkdir, readFile, readdir, stat, utimes, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { dirname, join, resolve } from 'node:path'
-import { launchPackaged as launchPackagedApp } from './helpers/packaged-app'
+import { launchPackaged as launchPackagedApp, closePackaged } from './helpers/packaged-app'
 import { pageDeck } from './helpers/presentation-fixtures'
 import { verifyVlcFixtures } from './helpers/vlc-fixtures'
 
@@ -206,13 +206,13 @@ test.afterEach(async ({ browserName: _browserName }, testInfo) => {
         contentType: 'application/json'
       })
     }
-    await testedApp?.close()
   } finally {
     clearTimeout(shutdownDeadline)
     electronApp = null
     currentControl = null
     currentUserDataPath = null
     processLogs = ''
+    if (testedApp) await closePackaged(testedApp)
   }
 })
 
@@ -302,9 +302,7 @@ test('VLC production matrix', async ({ browserName: _browserName }, testInfo) =>
   })
 
   let healthyMkvItemId = ''
-  let healthyCacheMetadataPath = ''
-  let healthyCacheMtime = 0
-  await test.step('queued VLC controls and healthy MKV cache', async () => {
+  await test.step('queued VLC controls and direct indexed MKV playback', async () => {
     await selectGridItem(control, 'healthy.mkv')
     await queueInitialVlcControls(control, itemIds['healthy.mkv'])
     await expectPlayingState(control, itemIds['healthy.mkv'])
@@ -423,13 +421,14 @@ test('VLC production matrix', async ({ browserName: _browserName }, testInfo) =>
     })
 
     const cache = join(userDataPath, 'video-remux-cache')
-    await expect
-      .poll(
-        async () => (await readdir(cache).catch(() => [])).filter((f) => f.endsWith('.json')).length
+    await expect(access(join(cache, healthyMkvItemId + '.mkv'))).rejects.toMatchObject({
+      code: 'ENOENT'
+    })
+    expect(
+      (await evidence(control)).states.some(
+        (state) => state.itemId === healthyMkvItemId && state.preparationPhase === 'remux'
       )
-      .toBe(1)
-    healthyCacheMetadataPath = join(cache, (await readdir(cache)).find((f) => f.endsWith('.json'))!)
-    healthyCacheMtime = (await stat(healthyCacheMetadataPath)).mtimeMs
+    ).toBe(false)
   })
 
   let brokenItemId = ''
@@ -454,12 +453,18 @@ test('VLC production matrix', async ({ browserName: _browserName }, testInfo) =>
     expect((await latestState(control))?.itemId).toBe(brokenItemId)
   })
 
-  await test.step('healthy MKV reuses its source-hash cache', async () => {
+  await test.step('repaired MKV reuses its source-hash cache', async () => {
+    const sidecar = join(userDataPath, 'video-remux-cache', brokenItemId + '.json')
+    const modified = (await stat(sidecar)).mtimeMs
     await selectGridItem(control, 'healthy.mkv')
     await waitForItemState(control, healthyMkvItemId)
     await startCurrentVideo(control)
     await expectPlayingState(control, healthyMkvItemId)
-    expect((await stat(healthyCacheMetadataPath)).mtimeMs).toBe(healthyCacheMtime)
+    await selectGridItem(control, 'broken-cues-readable.mkv')
+    await waitForItemState(control, brokenItemId)
+    await startCurrentVideo(control)
+    await expectPlayingState(control, brokenItemId)
+    expect((await stat(sidecar)).mtimeMs).toBe(modified)
   })
 
   await test.step('unreadable truncation fails and retry creates a fresh attempt', async () => {
@@ -517,7 +522,7 @@ test('VLC production matrix', async ({ browserName: _browserName }, testInfo) =>
 
   await test.step('packaged restart removes only stale remux temps', async () => {
     await attachEvidence(testInfo, userDataPath)
-    await electronApp!.close()
+    await closePackaged(electronApp!)
     electronApp = null
     const cache = join(userDataPath, 'video-remux-cache')
     await mkdir(cache, { recursive: true })
@@ -650,7 +655,7 @@ test('PPTX editable import, focused F5, 22 slides and persisted reopen', async (
   expect(errors).toEqual([])
 })
 
-// Opt in with the silent 8-minute UHD fixture described in e2e/fixtures/vlc/README.md.
+// Opt in with the silent UHD fixture described in e2e/fixtures/vlc/README.md.
 const uhdFixture = process.env.PACKAGED_UHD_FIXTURE
 if (uhdFixture) {
   test('UHD continuous playback, repeated seeking, end and replay', async ({
@@ -680,10 +685,23 @@ if (uhdFixture) {
     await startCurrentVideo(control)
     const frame = control.locator('img[data-vlc-live-preview="true"]')
     await expect(frame).toBeVisible({ timeout: 30_000 })
+    await frame.evaluate((image: HTMLImageElement) => image.decode())
     const firstPreviewMs = Date.now() - start
+    expect(
+      (await evidence(control)).states.some((state) => state.preparationPhase === 'remux')
+    ).toBe(false)
+    await expect(
+      access(
+        join(
+          currentUserDataPath,
+          'video-remux-cache',
+          (await latestState(control))!.itemId + '.mkv'
+        )
+      )
+    ).rejects.toMatchObject({ code: 'ENOENT' })
     await expect.poll(async () => (await latestState(control))?.isPlaying).toBe(true)
     const initial = (await latestState(control))!
-    expect(initial.duration).toBeCloseTo(480, 0)
+    expect([480, 4800]).toContain(Math.round(initial.duration))
     const started = Date.now()
     const rss: number[] = []
     for (let i = 1; i <= 12; i++) {
@@ -709,7 +727,7 @@ if (uhdFixture) {
     await expectConfirmedSeek(control, initial.itemId, 209)
     await seekCurrentVideo(control, -60)
     await expect.poll(async () => (await latestState(control))?.currentTime).toBeLessThan(160)
-    await seekCurrentVideo(control, 600)
+    await seekCurrentVideo(control, initial.duration + 1)
     await expect
       .poll(async () => (await latestState(control))?.isEnded, { timeout: 10_000 })
       .toBe(true)

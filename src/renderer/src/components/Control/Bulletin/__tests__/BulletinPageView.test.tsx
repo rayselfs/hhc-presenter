@@ -16,6 +16,28 @@ const page: BulletinPage = {
   ]
 }
 
+it('reflows printed lines without moving Unicode highlights or changing paper slots', () => {
+  const split = {
+    ...page,
+    blocks: [
+      { id: 'a', sourceBlockId: 'p', fragments: [{ sentenceId: 's', start: 0, text: '😀甲' }] },
+      { id: 'b', sourceBlockId: 'p', fragments: [{ sentenceId: 's', start: 2, text: '乙丙' }] }
+    ]
+  }
+  const { container } = render(
+    <BulletinPageView
+      page={split}
+      layout="reading"
+      fontScale={1}
+      highlights={[{ sentenceId: 's', start: 1, end: 3 }]}
+    />
+  )
+  expect(container.querySelectorAll('p')).toHaveLength(1)
+  expect(container.querySelector('p')?.textContent).toBe('😀甲乙丙')
+  expect(Array.from(container.querySelectorAll('mark'), (m) => m.textContent).join('')).toBe('甲乙')
+  expect(split.blocks[0].fragments).toHaveLength(1)
+})
+
 it('marks only the overlapping Unicode range of a split sentence', () => {
   expect(
     highlightRuns(page.blocks[0].fragments[0], [

@@ -26,6 +26,7 @@ export interface BulletinFragment {
 }
 
 export interface BulletinBlock {
+  sourceBlockId?: string
   box?: BulletinBox
   typography?: BulletinTypography
   decoration?: 'rule' | 'frame'

@@ -39,7 +39,7 @@ export default function BulletinPresentation({
   const [zoom, setZoom] = useState(false)
   const [noteMode, setNoteMode] = useState(false)
   const [scale, setScale] = useState(1)
-  const [layout, setLayout] = useState<BulletinLayout>('page')
+  const [layout, setLayout] = useState<BulletinLayout>('reading')
   const requested = useRef(!previewOnly)
   const [started, setStarted] = useState(!previewOnly)
   const page = document.pages[index]

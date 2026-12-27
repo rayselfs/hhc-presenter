@@ -15,7 +15,7 @@ import {
   registerNativeFsHandlers,
   registerNativeMediaProtocol
 } from './ipc/native-fs'
-import { registerProjectionVlcHandlers } from './ipc/projection-vlc'
+import { registerProjectionVlcHandlers, shutdownVlc } from './ipc/projection-vlc'
 import { registerVideoPosterHandlers } from './ipc/video-poster'
 import { cleanupStaleVideoRemuxTemps } from './ipc/video-remux'
 import { registerLocalSyncHandlers } from './ipc/local-sync'
@@ -174,8 +174,9 @@ if (gotSingleInstanceLock) {
     event.preventDefault()
     if (nativeMediaLeaseCleanupPending) return
     nativeMediaLeaseCleanupPending = true
-    void clearNativeMediaLeases()
-      .catch(() => undefined)
+    void shutdownVlc()
+      .then(clearNativeMediaLeases)
+      .catch((error) => console.error('[MAIN] Media shutdown failed:', error))
       .finally(() => {
         nativeMediaLeasesCleared = true
         app.quit()

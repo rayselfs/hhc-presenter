@@ -1,3 +1,4 @@
+import { hasMatroskaIndex } from '../lib/matroska-index'
 import { readNativeSourceDeadline } from '../lib/native-source-policy'
 import { app } from 'electron'
 import type { VideoCacheUsage } from '../../shared/ipc-channels'
@@ -200,8 +201,13 @@ async function ensureRemux(
   onPhase?: (phase: 'inspection' | 'remux') => void
 ): Promise<string> {
   onPhase?.('inspection')
+  const generation = state.generation
   const sourcePath = await getReadableNativeFilePath(sourceFileId)
+  const direct = await hasMatroskaIndex(sourcePath)
+  if (resetting || generation !== state.generation) throw new Error('source-replaced')
+  if (direct) return getReadableNativeFilePath(sourceFileId)
   const identity = await sourceIdentity(sourceFileId)
+  if (resetting || generation !== state.generation) throw new Error('source-replaced')
   await fs.mkdir(cacheDir(), { recursive: true })
   const reusable = await readReusableCache(sourceFileId, identity)
   if (reusable) return reusable
@@ -214,7 +220,6 @@ async function ensureRemux(
   const runtime = resolveFfmpegRuntime()
   if (runtime.status !== 'ready' || !runtime.path) throw new Error('runtime-missing')
   if (resetting) throw new Error('Storage reset in progress')
-  const generation = state.generation
   const controller = new AbortController()
   state.controller = controller
   const { output, sidecar } = paths(sourceFileId)

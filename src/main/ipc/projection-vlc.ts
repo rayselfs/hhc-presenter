@@ -66,6 +66,8 @@ const authoritativeContent = new WeakMap<
   }
 >()
 let activeSession: OwnedVlcSession | null = null
+let shuttingDown = false
+const pendingFrames = new Set<Promise<VlcLiveFrame | null>>()
 let lifecycleVersion = 0
 
 const VLC_PROGRESS_PUBLICATION_INTERVAL_MS = 250
@@ -490,6 +492,13 @@ function runOwnedNativeAction(
   }
 }
 
+// BrowserWindow.destroy() bypasses close. Detach libVLC callbacks while Node is still alive.
+export async function shutdownVlc(): Promise<void> {
+  shuttingDown = true
+  await stopVlc({ force: true })
+  await Promise.allSettled(pendingFrames)
+}
+
 export async function stopVlc(request?: ProjectionVlcStopRequest): Promise<void> {
   const session = activeSession
   if (!session) return
@@ -670,7 +679,11 @@ async function startVlc(
   activeSession = session
   const onClose = (): void => invalidateSession(session)
   projectionWindow.once('close', onClose)
-  session.closeCleanup = () => projectionWindow.removeListener('close', onClose)
+  projectionWindow.once('closed', onClose)
+  session.closeCleanup = () => {
+    projectionWindow.removeListener('close', onClose)
+    projectionWindow.removeListener('closed', onClose)
+  }
   if (previousSession) destroySessionResources(previousSession)
   const publishPreparing = (preparationPhase: VideoPreparationPhase): void => {
     if (!ownsSession(wm, session)) return
@@ -982,6 +995,7 @@ export function registerProjectionVlcHandlers(
   wm: WindowManager,
   loadRuntime: LoadVlcPlayerRuntime = loadVlcPlayerRuntime
 ): void {
+  shuttingDown = false
   authoritativeContent.delete(wm)
   ipcMain.handle('projection-vlc:get-info', async (event): Promise<ProjectionVlcInfo> => {
     if (!isKnownWindow(wm, event)) return { status: 'error', message: 'Unauthorized VLC access' }
@@ -995,18 +1009,23 @@ export function registerProjectionVlcHandlers(
     const session = activeSession
     if (!session || session.itemId !== itemId || session.phase !== 'ready' || !session.preview)
       return null
+    const capture = session.preview()
+    pendingFrames.add(capture)
     try {
-      const frame = await session.preview()
+      const frame = await capture
       return frame && ownsSession(wm, session)
         ? { ...frame, itemId, generation: session.generation, attemptId: session.attemptId }
         : null
     } catch (cause) {
       throw new Error('VLC live preview is unavailable', { cause })
+    } finally {
+      pendingFrames.delete(capture)
     }
   })
 
   ipcMain.handle('projection-vlc:start', async (event, request: unknown) => {
     if (!isProjectionOrMainWindow(wm, event)) throw new Error('Unauthorized VLC access')
+    if (shuttingDown) return
     const validatedRequest = validateVlcStartRequest(request)
     try {
       await startVlc(wm, loadRuntime, validatedRequest)

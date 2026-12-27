@@ -514,6 +514,8 @@ test('previews paper without taking over, keeps an authorized page on 503 and ex
   await page.locator('a[href="#/bulletins"]').click()
   await page.getByRole('button', { name: /1800-Testimony/ }).click()
   await page.getByRole('button', { name: 'Preview', exact: true }).click()
+  await expect(page.locator('[data-bulletin-layout="reading"]')).toBeVisible()
+  await page.getByRole('button', { name: 'Full page', exact: true }).click()
   const paper = page.locator('[data-bulletin-layout="page"]')
   await expect(paper).toBeVisible()
   expect(context.pages()).toHaveLength(1)

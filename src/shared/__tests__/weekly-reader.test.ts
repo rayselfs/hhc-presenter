@@ -90,6 +90,51 @@ function fixture(rendererVersion = 'v11'): {
 }
 describe('weekly reader contract', () => {
   afterEach(() => vi.unstubAllGlobals())
+  it('reads lyrics down each column and keeps a final announcement before prayers', () => {
+    const data = fixture('v13')
+    const slots = ['a', 'b', 'c', 'd', 'notice', 'prayer'].map((id, i) => ({
+      id,
+      componentId: i < 4 ? 'songs' : id,
+      blockId: id,
+      box: { x: i < 2 ? 0 : 0.6, y: i < 4 ? (i % 2) / 4 : i / 6 },
+      fragments: [{ sentenceId: id, start: 0, end: 1 }]
+    }))
+    data.document.content = {
+      schemaVersion: '1',
+      pages: [{ id: 'p' }],
+      layoutManifest: {
+        rendererVersion: 'v13',
+        pages: [
+          {
+            pageId: 'p',
+            slots,
+            fixedSlots: [{ id: 'heading', element: 'prayersLabel', box: { x: 0, y: 0.5 } }]
+          }
+        ]
+      },
+      components: [
+        {
+          id: 'songs',
+          type: 'hymnLyrics',
+          lines: slots.map(({ id }) => ({
+            id,
+            sentences: [{ id, spans: [{ text: id }] }]
+          }))
+        },
+        { id: 'prayer', type: 'victoriesAndPrayers' }
+      ]
+    }
+    expect(parseWeeklyDocument(data, issue, 'subject').pages[0].blocks.map((b) => b.id)).toEqual([
+      'a',
+      'b',
+      'c',
+      'd',
+      'notice',
+      'heading',
+      'prayer'
+    ])
+  })
+
   // hhc-web 07b9cb3c, src/features/weekly-reader/test-fixture.ts, readerFixture().
   it('reads the four published pages from the website golden fixture', () => {
     const document = webFixture.document

@@ -47,7 +47,7 @@ export function registerAppIpc(
       win?.webContents.reload()
     } else {
       app.relaunch()
-      app.exit(0)
+      app.quit()
     }
   })
 

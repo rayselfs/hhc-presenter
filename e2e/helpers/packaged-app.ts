@@ -33,9 +33,19 @@ export async function launchPackaged(
 }
 
 export async function closePackaged(app: ElectronApplication): Promise<void> {
-  const deadline = setTimeout(() => app.process().kill('SIGKILL'), 10_000)
+  const child = app.process()
+  const exited = new Promise<void>((resolve) => {
+    if (child.exitCode !== null || child.signalCode !== null) resolve()
+    else child.once('exit', () => resolve())
+  })
+  const deadline = setTimeout(() => child.kill('SIGKILL'), 10_000)
   try {
     await app.close()
+    await exited
+    expect({ exitCode: child.exitCode, signal: child.signalCode }).toEqual({
+      exitCode: 0,
+      signal: null
+    })
   } finally {
     clearTimeout(deadline)
   }

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import type {
   BulletinBlock,
   BulletinLayout,
@@ -6,6 +6,7 @@ import type {
   BulletinHighlight,
   BulletinPosition
 } from '@shared/bulletin-reader'
+import { readingBlocks } from './reading-blocks'
 import { followPosition, highlightRuns, readPosition, selectedHighlights } from './bulletin-text'
 
 interface Props {
@@ -58,6 +59,7 @@ export default function BulletinPageView({
   onHighlight
 }: Props): React.JSX.Element {
   const paper = layout === 'reading' ? undefined : page.paper
+  const blocks = useMemo(() => (paper ? page.blocks : readingBlocks(page)), [page, paper])
   const scroller = useRef<HTMLDivElement>(null)
   const anchor = useRef<BulletinPosition | null>(null)
   const frame = useRef<number | null>(null)
@@ -135,11 +137,11 @@ export default function BulletinPageView({
       <article
         data-bulletin-layout={paper ? layout : 'reading'}
         data-bulletin-renderer={paper?.version}
-        lang={paper?.locale}
+        lang={page.paper?.locale}
         className={
           paper
             ? 'relative mx-auto overflow-hidden bg-white text-black shadow-sm [container-type:inline-size]'
-            : 'mx-auto w-full max-w-[38em] px-[7%] py-[1.2em] leading-[1.65] [overflow-wrap:anywhere]'
+            : 'mx-auto w-full max-w-[43em] px-[5%] py-[1.2em] leading-[1.8] [overflow-wrap:anywhere]'
         }
         style={
           paper
@@ -151,16 +153,47 @@ export default function BulletinPageView({
                 aspectRatio: paper.width / paper.height,
                 fontFamily: '"Songti TC","Songti SC","PMingLiU","SimSun",serif'
               }
-            : { fontSize: `calc(clamp(1.25rem, 3.8cqw, 4.5rem) * ${fontScale})` }
+            : {
+                fontSize: `calc(clamp(1.125rem, 2.45cqw, 3.5rem) * ${fontScale})`,
+                fontFamily: '"Songti TC","Songti SC","PMingLiU","SimSun",serif'
+              }
         }
       >
-        {page.blocks.map((block) => {
+        {blocks.map((block) => {
+          const fixedId = block.fragments[0]?.sentenceId
+          const masthead = fixedId === 'canonical-masthead'
+          const footer = fixedId === 'canonical-contact'
           const Tag = block.kind === 'heading' ? 'h2' : 'p'
           return (
             <div
               key={block.id}
               data-slot-id={block.id}
-              style={paper ? paperStyle(block, paper.width) : undefined}
+              style={
+                paper
+                  ? paperStyle(block, paper.width)
+                  : {
+                      textAlign:
+                        block.kind === 'heading' && page.label === '封面'
+                          ? 'center'
+                          : block.kind === 'paragraph' && !footer
+                            ? 'justify'
+                            : 'start',
+                      fontSize: masthead
+                        ? '1.45em'
+                        : footer
+                          ? '0.9em'
+                          : block.kind === 'heading'
+                            ? '1.167em'
+                            : undefined,
+                      letterSpacing: masthead ? '0.08em' : undefined,
+                      lineHeight: block.kind === 'heading' ? 1.5 : 1.8,
+                      marginBottom: block.kind === 'lyrics' ? 0 : '0.6em',
+                      textIndent:
+                        block.kind === 'paragraph' && block.typography?.firstLineIndent
+                          ? block.typography.firstLineIndent + 'em'
+                          : undefined
+                    }
+              }
               className={paper ? '' : 'mb-[0.75em] last:mb-0'}
             >
               {block.image && block.image.src.startsWith('data:image/png;base64,') && (
@@ -186,7 +219,7 @@ export default function BulletinPageView({
                           ? '"Kaiti TC","KaiTi","DFKai-SB",serif'
                           : undefined,
                       fontSize:
-                        fragment.fontSize && block.typography
+                        paper && fragment.fontSize && block.typography
                           ? fragment.fontSize / block.typography.fontSize + 'em'
                           : undefined
                     }}
