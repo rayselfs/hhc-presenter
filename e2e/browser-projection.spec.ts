@@ -3,6 +3,15 @@ import { expect, test } from '@playwright/test'
 import { resolve } from 'node:path'
 import { completeOnboarding, seedRawPptx } from './helpers'
 
+import { tone } from './helpers/music-pads'
+import { multiPagePdf } from './helpers/pdf-fixtures'
+import { pageDeck } from './helpers/presentation-fixtures'
+
+const TINY_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+  'base64'
+)
+
 const TINY_MP4 = Buffer.from(
   'AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAMPbW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAAPoAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAjl0cmFrAAAAXHRra2QAAAADAAAAAAAAAAAAAAABAAAAAAAAAPoAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAABAAAAAQAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAD6AAAAAAABAAAAAAGxbWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAABAAAAAEABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAABXG1pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAARxzdGJsAAAAuHN0c2QAAAAAAAAAAQAAAKhhdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAABAAEABIAAAASAAAAAAAAAABFUxhdmM2Mi4yOC4xMDIgbGlieDI2NAAAAAAAAAAAAAAAGP//AAAALmF2Y0MBQsAe/+EAFmdCwB7ZHsBEAAADAAQAAAMAIDxYuSABAAVoy4PLIAAAABBwYXNwAAAAAQAAAAEAAAAUYnRydAAAAAAAAFBgAAAAAAAAABhzdHRzAAAAAAAAAAEAAAABAAAQAAAAABxzdHNjAAAAAAAAAAEAAAABAAAAAQAAAAEAAAAUc3RzegAAAAAAAAKDAAAAAQAAABRzdGNvAAAAAAAAAAEAAAM/AAAAYnVkdGEAAABabWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAbWRpcmFwcGwAAAAAAAAAAAAAAAAtaWxzdAAAACWpdG9vAAAAHWRhdGEAAAABAAAAAExhdmY2Mi4xMi4xMDIAAAAIZnJlZQAAAottZGF0AAACcAYF//9s3EXpvebZSLeWLNgg2SPu73gyNjQgLSBjb3JlIDE2NSByMzIyMiBiMzU2MDVhIC0gSC4yNjQvTVBFRy00IEFWQyBjb2RlYyAtIENvcHlsZWZ0IDIwMDMtMjAyNSAtIGh0dHA6Ly93d3cudmlkZW9sYW4ub3JnL3gyNjQuaHRtbCAtIG9wdGlvbnM6IGNhYmFjPTAgcmVmPTMgZGVibG9jaz0xOjA6MCBhbmFseXNlPTB4MToweDExMSBtZT1oZXggc3VibWU9NyBwc3k9MSBwc3lfcmQ9MS4wMDowLjAwIG1peGVkX3JlZj0xIG1lX3JhbmdlPTE2IGNocm9tYV9tZT0xIHRyZWxsaXM9MSA4eDhkY3Q9MCBjcW09MCBkZWFkem9uZT0yMSwxMSBmYXN0X3Bza2lwPTEgY2hyb21hX3FwX29mZnNldD0tMiB0aHJlYWRzPTEgbG9va2FoZWFkX3RocmVhZHM9MSBzbGljZWRfdGhyZWFkcz0wIG5yPTAgZGVjaW1hdGU9MSBpbnRlcmxhY2VkPTAgYmx1cmF5X2NvbXBhdD0wIGNvbnN0cmFpbmVkX2ludHJhPTAgYmZyYW1lcz0wIHdlaWdodHA9MCBrZXlpbnQ9MjUwIGtleWludF9taW49NCBzY2VuZWN1dD00MCBpbnRyYV9yZWZyZXNoPTAgcmNfbG9va2FoZWFkPTQwIHJjPWNyZiBtYnRyZWU9MSBjcmY9MjMuMCBxY29tcD0wLjYwIHFwbWluPTAgcXBtYXg9NjkgcXBzdGVwPTQgaXBfcmF0aW89MS40NCBhcT0xOjEuMDAAgAAAAAtliIQEPJigADQbgA==',
   'base64'
@@ -118,9 +127,16 @@ test('restores the HHC account session without storing the access token', async 
     createdAt: '2026-08-17T00:00:00Z',
     updatedAt: '2026-08-17T00:01:00Z'
   }
+  const mediaBytes: Record<string, Buffer> = {
+    'image-1': TINY_PNG,
+    'audio-1': tone(0),
+    'video-1': TINY_MP4,
+    'pdf-1': multiPagePdf(1),
+    'pptx-1': await pageDeck(1)
+  }
   const media = [
     ['image-1', 'Still.png', 'image/png'],
-    ['audio-1', 'Sermon.mp3', 'audio/mpeg'],
+    ['audio-1', 'Sermon.wav', 'audio/wav'],
     ['video-1', 'Welcome.mp4', 'video/mp4'],
     ['pdf-1', 'Bulletin.pdf', 'application/pdf'],
     [
@@ -136,7 +152,7 @@ test('restores the HHC account session without storing the access token', async 
     sourceRevision: `sha256-${index + 1}`,
     createdRevision: 1,
     mimeType,
-    sizeBytes: 128,
+    sizeBytes: mediaBytes[id].length,
     etag: `"etag-${index + 1}"`,
     createdAt: '2026-08-17T00:00:00Z'
   }))
@@ -344,17 +360,22 @@ test('restores the HHC account session without storing the access token', async 
       return
     }
     if (url.pathname === '/api/assets/content') {
+      const item = media.find(
+        (candidate) => url.searchParams.get('ticket') === 'ticket-' + candidate.id
+      )
+      if (!item) return route.fulfill({ status: 404 })
+      const bytes = mediaBytes[item.id]
       const range = request.headers().range
       const match = range?.match(/^bytes=(\d*)-(\d*)$/)
       let start = 0
-      let end = TINY_MP4.length - 1
+      let end = bytes.length - 1
       if (range) {
         if (!match || (!match[1] && !match[2])) {
           await route.fulfill({
             status: 416,
             headers: {
               ...corsHeaders,
-              'content-range': `bytes */${TINY_MP4.length}`
+              'content-range': `bytes */${bytes.length}`
             }
           })
           return
@@ -364,14 +385,14 @@ test('restores the HHC account session without storing the access token', async 
           end = match[2] ? Math.min(Number(match[2]), end) : end
         } else {
           const suffixLength = Number(match[2])
-          start = Math.max(0, TINY_MP4.length - suffixLength)
+          start = Math.max(0, bytes.length - suffixLength)
         }
-        if (start > end || start >= TINY_MP4.length) {
+        if (start > end || start >= bytes.length) {
           await route.fulfill({
             status: 416,
             headers: {
               ...corsHeaders,
-              'content-range': `bytes */${TINY_MP4.length}`
+              'content-range': `bytes */${bytes.length}`
             }
           })
           return
@@ -387,13 +408,13 @@ test('restores the HHC account session without storing the access token', async 
         status: range ? 206 : 200,
         headers: {
           ...corsHeaders,
-          'content-type': 'video/mp4',
-          etag: '"etag-video"',
+          'content-type': item.mimeType,
+          etag: item.etag,
           'accept-ranges': 'bytes',
           'content-length': String(end - start + 1),
-          ...(range ? { 'content-range': `bytes ${start}-${end}/${TINY_MP4.length}` } : {})
+          ...(range ? { 'content-range': `bytes ${start}-${end}/${bytes.length}` } : {})
         },
-        body: TINY_MP4.subarray(start, end + 1)
+        body: bytes.subarray(start, end + 1)
       })
       return
     }
@@ -544,16 +565,11 @@ test('restores the HHC account session without storing the access token', async 
 })
 
 test('excludes presentations from a mixed folder media playlist', async ({ page, context }) => {
-  const png = Buffer.from(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
-    'base64'
-  )
-
   await page.goto('/')
   await completeOnboarding(page)
   await page.getByRole('link', { name: /files/i }).click()
   const upload = page.locator('input[type="file"]:not([webkitdirectory])').first()
-  await upload.setInputFiles({ name: 'First.png', mimeType: 'image/png', buffer: png })
+  await upload.setInputFiles({ name: 'First.png', mimeType: 'image/png', buffer: TINY_PNG })
   await upload.setInputFiles({ name: 'Clip.mp4', mimeType: 'video/mp4', buffer: TINY_MP4 })
   await upload.setInputFiles({
     name: 'Bulletin.pdf',
@@ -585,18 +601,13 @@ test('uses full-window Media controls and closes from the control workspace', as
   context
 }) => {
   test.setTimeout(60_000)
-  const png = Buffer.from(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
-    'base64'
-  )
-
   await page.goto('/')
   await completeOnboarding(page)
   await page.getByRole('link', { name: /files/i }).click()
   await expect(page).toHaveURL(/#\/files$/)
 
   const upload = page.locator('input[type="file"]:not([webkitdirectory])').first()
-  await upload.setInputFiles({ name: 'First.png', mimeType: 'image/png', buffer: png })
+  await upload.setInputFiles({ name: 'First.png', mimeType: 'image/png', buffer: TINY_PNG })
   await expect(page.getByText('First.png')).toBeVisible()
   const projectionPromise = context.waitForEvent('page')
   await page.getByText('First.png').dblclick()
@@ -630,7 +641,7 @@ test('uses full-window Media controls and closes from the control workspace', as
   await expect(page).toHaveURL(/#\/files$/)
   await expect.poll(() => projection.isClosed()).toBe(true)
 
-  await upload.setInputFiles({ name: 'Second.png', mimeType: 'image/png', buffer: png })
+  await upload.setInputFiles({ name: 'Second.png', mimeType: 'image/png', buffer: TINY_PNG })
   await expect(page.getByText('Second.png')).toBeVisible()
   const headerProjectionPromise = context.waitForEvent('page')
   await page.getByRole('button', { name: /Start projection|開始投影/ }).click()

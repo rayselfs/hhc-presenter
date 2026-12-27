@@ -20,7 +20,20 @@ interface ExplorerPosition {
   limit: number
 }
 
+export interface Transfer {
+  source: ClipboardState
+  destination: string
+  folder: string
+  done: number
+  active: string | null
+  retrySource?: ClipboardState
+  completed: Map<string, string>
+  hidden?: boolean
+  failures: { id: string; name: string; reason: string }[]
+}
+
 interface ExplorerRuntime {
+  transfer: Transfer | null
   view: ExplorerView | null
   position?: ExplorerPosition
   clipboard: ClipboardState | null
@@ -29,14 +42,16 @@ interface ExplorerRuntime {
 
 export const useExplorerView = create<ExplorerRuntime>((set) => ({
   view: null,
+  transfer: null,
   clipboard: null,
   setClipboard: (action) =>
-    set((state) => ({
-      clipboard: typeof action === 'function' ? action(state.clipboard) : action
-    }))
+    set((state) => {
+      const clipboard = typeof action === 'function' ? action(state.clipboard) : action
+      return clipboard === state.clipboard ? state : { clipboard, transfer: null }
+    })
 }))
 
 usePersonalSyncStore.subscribe((state, previous) => {
   if (state.activeOwnerId !== previous.activeOwnerId || state.lastOwnerId !== previous.lastOwnerId)
-    useExplorerView.setState({ view: null, position: undefined, clipboard: null })
+    useExplorerView.setState({ view: null, position: undefined, clipboard: null, transfer: null })
 })

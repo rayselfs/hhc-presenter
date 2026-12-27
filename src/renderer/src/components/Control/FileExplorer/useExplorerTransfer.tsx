@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback } from 'react'
+import { useExplorerView, type Transfer } from '@renderer/stores/explorer-view'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@heroui/react/button'
 import { toast } from '@heroui/react/toast'
@@ -9,7 +10,7 @@ import {
   moveExplorerEntry,
   useFileExplorerStore
 } from '@renderer/stores/file-explorer'
-import { isPersonalRecordVisible, usePersonalSyncStore } from '@renderer/stores/personal-sync'
+import { isPersonalRecordVisible } from '@renderer/stores/personal-sync'
 import { isAccessibleFolder } from '@renderer/lib/file-explorer-search'
 import {
   hasNameConflict,
@@ -19,55 +20,25 @@ import {
 import { isFolderReadOnlyBySyncLink, isPersonalRootFolder } from '@renderer/lib/sync-readonly'
 import type { ClipboardState } from '@renderer/lib/createFolderContextMenu'
 
-interface Transfer {
-  source: ClipboardState
-  destination: string
-  folder: string
-  done: number
-  active: string | null
-  retrySource?: ClipboardState
-  failures: { id: string; name: string; reason: string }[]
-}
+// A transfer belongs to the current clipboard/account, even while FilesPage is unmounted.
+let running: AbortController | null = null
+useExplorerView.subscribe((state, previous) => {
+  if (previous.transfer && !state.transfer) {
+    running?.abort()
+    running = null
+  }
+})
 
-export function useExplorerTransfer(
-  clearSelection: () => void,
-  setClipboard: React.Dispatch<React.SetStateAction<ClipboardState | null>>
-): {
+export function useExplorerTransfer(clearSelection: () => void): {
   transfer: (source: ClipboardState, destination: string) => Promise<void>
   progress: React.JSX.Element | null
 } {
   const { t } = useTranslation()
-  const [batch, setBatch] = useState<Transfer | null>(null)
-  const running = useRef<AbortController | null>(null)
-  const progressByFolder = useRef<{
-    source: ClipboardState
-    destination: string
-    completed: Map<string, string>
-  } | null>(null)
-  useEffect(() => {
-    const unsubscribe = usePersonalSyncStore.subscribe((state, previous) => {
-      if (
-        state.activeOwnerId === previous.activeOwnerId &&
-        state.lastOwnerId === previous.lastOwnerId
-      )
-        return
-      running.current?.abort()
-      progressByFolder.current = null
-      setBatch(null)
-    })
-    return () => {
-      unsubscribe()
-      running.current?.abort()
-    }
-  }, [])
+  const batch = useExplorerView((state) => (state.transfer?.hidden ? null : state.transfer))
 
   const transfer = useCallback(
-    async (
-      source: ClipboardState,
-      destination: string,
-      retryIds = source.itemIds
-    ): Promise<void> => {
-      if (running.current || !source.itemIds.size) return
+    async (source: ClipboardState, destination: string): Promise<void> => {
+      if (running || !source.itemIds.size) return
       const initial = useFileExplorerStore.getState()
       const parent = initial.folders[destination]
       if (
@@ -84,16 +55,16 @@ export function useExplorerTransfer(
         return
       }
 
-      const previous = progressByFolder.current
+      const previous = useExplorerView.getState().transfer
       const completed =
-        previous?.source === source && previous.destination === destination
+        previous?.retrySource === source && previous.destination === destination
           ? previous.completed
           : new Map<string, string>()
-      const owner = usePersonalSyncStore.getState().activeOwnerId
       const controller = new AbortController()
-      running.current = controller
+      running = controller
       const result: Transfer = {
-        source: { ...source, itemIds: retryIds },
+        source,
+        completed,
         destination,
         folder: parent.name,
         active: '',
@@ -101,17 +72,17 @@ export function useExplorerTransfer(
         failures: []
       }
       const remaining = new Set(source.itemIds)
-      setBatch({ ...result })
+      useExplorerView.setState({ transfer: { ...result } })
       try {
         await initial.ensureItemsLoaded(destination)
-        for (const id of retryIds) {
+        for (const id of source.itemIds) {
           if (controller.signal.aborted) break
           const state = useFileExplorerStore.getState()
           const folder = state.folders[id]
           const item = state.items[id]
           const entry = folder ?? (item && isFileItem(item) ? item : undefined)
           const name = entry?.name ?? t('fileExplorer.unavailable')
-          setBatch({ ...result, active: name })
+          useExplorerView.setState({ transfer: { ...result, active: name } })
           try {
             const target = state.folders[destination]
             const sourceFolder = folder ? id : item?.parentId
@@ -172,31 +143,32 @@ export function useExplorerTransfer(
           }
         }
       } catch {
-        toast.danger(t('fileExplorer.catalogError'))
+        if (!controller.signal.aborted) toast.danger(t('fileExplorer.catalogError'))
       } finally {
-        running.current = null
-        const retrySource = { ...source, itemIds: remaining }
-        const sameAccount = owner === usePersonalSyncStore.getState().activeOwnerId
-        progressByFolder.current =
-          sameAccount && remaining.size ? { source: retrySource, destination, completed } : null
-        setBatch(sameAccount && remaining.size ? { ...result, retrySource, active: null } : null)
-        setClipboard((current) =>
-          current !== source
-            ? current
-            : remaining.size
-              ? retrySource
-              : source.mode === 'cut'
-                ? null
-                : current
-        )
-        if (
-          !remaining.size &&
-          useFileExplorerStore.getState().currentFolderId === initial.currentFolderId
-        )
-          clearSelection()
+        // An account switch or an explicit new clipboard supersedes late completions.
+        if (running === controller) {
+          running = null
+          const retrySource = { ...source, itemIds: remaining }
+          useExplorerView.setState(({ clipboard }) => ({
+            transfer: remaining.size ? { ...result, retrySource, active: null } : null,
+            clipboard:
+              clipboard !== source
+                ? clipboard
+                : remaining.size
+                  ? retrySource
+                  : source.mode === 'cut'
+                    ? null
+                    : clipboard
+          }))
+          if (
+            !remaining.size &&
+            useFileExplorerStore.getState().currentFolderId === initial.currentFolderId
+          )
+            clearSelection()
+        }
       }
     },
-    [clearSelection, setClipboard, t]
+    [clearSelection, t]
   )
 
   const progress = batch && (
@@ -217,27 +189,41 @@ export function useExplorerTransfer(
         {batch.active !== null ? (
           <>
             <span className="max-w-60 truncate">{batch.active}</span>
-            <Button size="sm" variant="secondary" onPress={() => running.current?.abort()}>
+            <Button
+              size="sm"
+              variant="secondary"
+              onPress={() => {
+                if (useExplorerView.getState().transfer === batch) running?.abort()
+              }}
+            >
               {t('fileExplorer.importProgress.cancel')}
             </Button>
           </>
         ) : (
           <>
-            {batch.failures.length > 0 && batch.retrySource && (
+            {batch.retrySource && (
               <Button
                 size="sm"
-                onPress={() =>
-                  void transfer(
-                    batch.retrySource!,
-                    batch.destination,
-                    new Set(batch.failures.map((failure) => failure.id))
-                  )
-                }
+                onPress={() => {
+                  if (batch.retrySource && useExplorerView.getState().transfer === batch)
+                    void transfer(batch.retrySource, batch.destination)
+                }}
               >
-                {t('fileExplorer.transferRetry')}
+                {t(
+                  batch.failures.length === batch.retrySource.itemIds.size
+                    ? 'fileExplorer.transferRetry'
+                    : 'fileExplorer.transferResume'
+                )}
               </Button>
             )}
-            <Button size="sm" variant="ghost" onPress={() => setBatch(null)}>
+            <Button
+              size="sm"
+              variant="ghost"
+              onPress={() => {
+                if (useExplorerView.getState().transfer === batch)
+                  useExplorerView.setState({ transfer: { ...batch, hidden: true } })
+              }}
+            >
               {t('common.close')}
             </Button>
           </>

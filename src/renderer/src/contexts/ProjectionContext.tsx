@@ -287,8 +287,7 @@ export function ProjectionProvider({ children }: { children: React.ReactNode }):
         renderStatus?.itemId === data.itemId &&
         renderStatus.contentRevision === data.contentRevision &&
         data.phase !== 'preparing' &&
-        (renderStatus.status === 'preparing' ||
-          coordinator.getSnapshot()?.media.show?.playbackMode === 'vlc-embedded')
+        coordinator.getSnapshot()?.media.show?.playbackMode === 'vlc-embedded'
       )
         useMediaProjectionStore.setState({
           projectionRenderStatus: { ...renderStatus, status: 'ready', reason: undefined }

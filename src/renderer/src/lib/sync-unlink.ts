@@ -379,19 +379,20 @@ export async function removeRevokedSyncItem(
   connectionId: string,
   remoteItemId: string
 ): Promise<void> {
-  const entry = await getSyncEntryByRemoteItem(connectionId, remoteItemId)
-  if (!entry?.itemId) return
-  const tombstone = await putSyncTombstone({
-    providerConnectionId: connectionId,
-    remoteItemId,
-    itemId: entry.itemId,
-    blobId: entry.blobId,
-    reason: 'remote-delete'
+  await withSyncConnectionMutation(connectionId, async () => {
+    const entry = await getSyncEntryByRemoteItem(connectionId, remoteItemId)
+    if (!entry?.itemId) return
+    const tombstone = await putSyncTombstone({
+      providerConnectionId: connectionId,
+      remoteItemId,
+      itemId: entry.itemId,
+      blobId: entry.blobId,
+      reason: 'remote-delete'
+    })
+    // A download may report its own revocation; abort without waiting on that same task.
+    cancelSyncDownloads({ providerConnectionId: connectionId, remoteItemId })
+    const result = await cleanupSyncFileResources({ folderIds: [], itemIds: [entry.itemId] })
+    removeCleanedEntriesFromStore(result)
+    await deleteSyncTombstones([tombstone.id])
   })
-  // A download may report its own revocation; abort without waiting on that same task.
-  cancelSyncDownloads({ providerConnectionId: connectionId, remoteItemId })
-  const result = await cleanupSyncFileResources({ folderIds: [], itemIds: [entry.itemId] })
-  removeCleanedEntriesFromStore(result)
-  await deleteSyncEntries([entry.id])
-  await deleteSyncTombstones([tombstone.id])
 }

@@ -1,5 +1,6 @@
 import { Blob as NodeBlob } from 'node:buffer'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { recoverPendingSyncResourceCleanups } from '../sync-unlink'
 import { useFileExplorerStore } from '@renderer/stores/file-explorer'
 import type { FolderRecord, FileItemRecord, SyncOfflinePolicy } from '@shared/types/folder'
 import type { SyncEntryRecord } from '../sync-db'
@@ -7,6 +8,7 @@ import { openFileExplorerDB, resetFileExplorerDBForTests } from '../file-explore
 import {
   getSyncEntryByRemoteItem,
   listSyncTombstones,
+  putSyncTombstone,
   putSyncEntry,
   resetSyncDBForTests
 } from '../sync-db'
@@ -692,6 +694,28 @@ describe('buildSyncRefreshPlan', () => {
       }
     ])
     expect(plan.removedItemIds).toEqual([])
+  })
+
+  it('finishes LINE catalog and offline cache cleanup after a crash following the tombstone commit', async () => {
+    const db = await openFileExplorerDB()
+    const providerConnectionId = 'hhc-line:recipient'
+    await db.put('folder-items', existingItem)
+    await db.put('file-blobs', { id: existingItem.id, blob: new Blob(['offline']), refCount: 1 })
+    await putSyncEntry({ ...existingEntry, providerConnectionId })
+    await putSyncTombstone({
+      providerConnectionId,
+      remoteItemId: existingEntry.remoteItemId,
+      itemId: existingItem.id,
+      blobId: existingItem.id,
+      reason: 'remote-delete'
+    })
+    await recoverPendingSyncResourceCleanups()
+    expect(await db.get('folder-items', existingItem.id)).toBeUndefined()
+    expect(await db.get('file-blobs', existingItem.id)).toBeUndefined()
+    expect(await listSyncTombstones()).toEqual([])
+    expect(
+      await getSyncEntryByRemoteItem(providerConnectionId, existingEntry.remoteItemId)
+    ).toBeUndefined()
   })
 
   it('applies a remote-delete tombstone to persisted items and cached bytes', async () => {

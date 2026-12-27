@@ -7,6 +7,7 @@ import {
   useFileExplorerStore
 } from '@renderer/stores/file-explorer'
 import { usePersonalSyncStore } from '@renderer/stores/personal-sync'
+import { captureTrashTarget } from '../explorer-trash-target'
 import { openFileExplorerDB, resetFileExplorerDBForTests } from '../file-explorer-db'
 
 const root: FolderRecord = {
@@ -70,7 +71,10 @@ afterEach(async () => {
 })
 
 it('awaits a durable trash marker without deleting bytes or metadata', async () => {
-  await removeFileItemFromStore(file.id)
+  await removeFileItemFromStore(
+    file.id,
+    captureTrashTarget(file, useFileExplorerStore.getState().folders)
+  )
   const db = await openFileExplorerDB()
   const trashed = await db.get('folder-items', file.id)
   expect(trashed).toMatchObject({
@@ -84,7 +88,10 @@ it('awaits a durable trash marker without deleting bytes or metadata', async () 
 })
 
 it('commits a folder trash marker and descendant favorite changes together', async () => {
-  await deleteFolderFromStore(parent.id)
+  await deleteFolderFromStore(
+    parent.id,
+    captureTrashTarget(parent, useFileExplorerStore.getState().folders)
+  )
   const db = await openFileExplorerDB()
   expect(await db.get('folder-records', parent.id)).toMatchObject({
     deletedAt: expect.any(Number),
@@ -282,7 +289,16 @@ async function seedPersonal(): Promise<void> {
 
 it('preserves an offline personal delete and its real revision/outbox transaction', async () => {
   await seedPersonal()
-  await removeFileItemFromStore(file.id)
+  await removeFileItemFromStore(
+    file.id,
+    captureTrashTarget(
+      { ...file, personalOwnerId: 'alice' },
+      {
+        [root.id]: root,
+        [parent.id]: { ...parent, personalOwnerId: 'alice' }
+      }
+    )
+  )
   const db = await openFileExplorerDB()
   expect(await db.get('folder-items', file.id)).toMatchObject({
     deletedAt: expect.any(Number),
@@ -323,3 +339,89 @@ it('aborts personal deletion when its owner switches away and back during the tr
   expect(await db.get('personal-sync-nodes', file.id)).toMatchObject({ localRevision: 2 })
   expect(await db.getAll('personal-sync-outbox')).toEqual([])
 })
+
+it.each([
+  { name: 'Renamed.txt' },
+  { parentId: child.id },
+  { createdAt: 100 },
+  { url: 'blob:replacement' }
+])('refuses a file changed in another tab after confirmation %o', async (change) => {
+  const target = captureTrashTarget(file, useFileExplorerStore.getState().folders)
+  const db = await openFileExplorerDB()
+  const changed = { ...file, ...change }
+  await db.put('folder-items', changed)
+  await expect(removeFileItemFromStore(file.id, target)).rejects.toThrow('changed')
+  expect(await db.get('folder-items', file.id)).toEqual(changed)
+  expect(useFileExplorerStore.getState().items[file.id]).toEqual(file)
+})
+
+it.each(['name', 'parentId', 'ancestor'] as const)(
+  'protects a folder changed through its %s during confirmation',
+  async (change) => {
+    const target = captureTrashTarget(child, useFileExplorerStore.getState().folders)
+    const db = await openFileExplorerDB()
+    const changed =
+      change === 'ancestor'
+        ? { ...parent, name: 'Other' }
+        : { ...child, [change]: change === 'name' ? 'Other' : root.id }
+    await db.put('folder-records', changed)
+    await expect(deleteFolderFromStore(child.id, target)).rejects.toThrow('changed')
+    expect(await db.get('folder-records', child.id)).toEqual(
+      change === 'ancestor' ? child : changed
+    )
+  }
+)
+
+it.each(['personal', 'local'] as const)(
+  'keeps a stale %s selection out of the personal delete outbox',
+  async (scope) => {
+    await seedPersonal()
+    const db = await openFileExplorerDB()
+    const personal = { ...file, personalOwnerId: 'alice' }
+    const target = captureTrashTarget(scope === 'personal' ? personal : file, {
+      [root.id]: root,
+      [parent.id]: scope === 'personal' ? { ...parent, personalOwnerId: 'alice' } : parent
+    })
+    await db.put('folder-records', { ...parent, personalOwnerId: 'alice', name: 'Changed' })
+    await expect(removeFileItemFromStore(file.id, target)).rejects.toThrow('changed')
+    expect(await db.get('folder-items', file.id)).toEqual(personal)
+    expect(await db.get('personal-sync-nodes', file.id)).toMatchObject({ localRevision: 2 })
+    expect(await db.getAll('personal-sync-outbox')).toEqual([])
+  }
+)
+
+it.each(['local', 'personal'] as const)(
+  'checks the %s file in the write transaction even if it changed after routing',
+  async (scope) => {
+    const db = await openFileExplorerDB()
+    if (scope === 'personal') await seedPersonal()
+    const personalOwnerId = scope === 'personal' ? 'alice' : undefined
+    const initial = { ...file, personalOwnerId }
+    const target = captureTrashTarget(initial, {
+      [root.id]: root,
+      [parent.id]: { ...parent, personalOwnerId }
+    })
+    const moved = { ...initial, name: 'Other tab.txt' }
+    const get = IDBObjectStore.prototype.get
+    let reads = 0
+    vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementation(function (
+      this: IDBObjectStore,
+      key
+    ) {
+      const request = get.call(this, key)
+      if (this.name === 'folder-items' && key === file.id && this.transaction.mode === 'readonly') {
+        reads++
+        if (reads === (scope === 'personal' ? 2 : 1)) {
+          this.transaction.db
+            .transaction('folder-items', 'readwrite')
+            .objectStore('folder-items')
+            .put(moved)
+        }
+      }
+      return request
+    })
+    await expect(removeFileItemFromStore(file.id, target)).rejects.toThrow('changed')
+    expect(await db.get('folder-items', file.id)).toEqual(moved)
+    expect(await db.getAll('personal-sync-outbox')).toEqual([])
+  }
+)

@@ -1,4 +1,11 @@
-import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test'
+import {
+  expect,
+  test,
+  type Browser,
+  type BrowserContext,
+  type Locator,
+  type Page
+} from '@playwright/test'
 import { completeOnboarding } from './helpers'
 import type {
   PersonalMutationRequest,
@@ -296,7 +303,8 @@ test('opens a nested shared image and stops displaying it when the grant is with
   await page.goto('/')
   await completeOnboarding(page)
   await page.goto('/#/shared-files')
-  const row = (name: string) => page.locator('[data-item-id]').filter({ hasText: name }).first()
+  const row = (name: string): Locator =>
+    page.locator('[data-item-id]').filter({ hasText: name }).first()
   await expect(row('Photos')).toBeVisible({ timeout: 10_000 })
   await row('Photos').dblclick()
   await row('Event').dblclick()

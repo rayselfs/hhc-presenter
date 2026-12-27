@@ -129,6 +129,44 @@ describe('sync unlink', () => {
     })
   })
 
+  it.each([false, true])(
+    'replays an interrupted LINE revocation unless reauthorized (%s)',
+    async (reauthorized) => {
+      const entry = await putSyncEntry({
+        providerConnectionId: 'hhc-line:user',
+        remoteItemId: 'remote',
+        parentRemoteItemId: 'root',
+        kind: 'file',
+        name: 'file.png',
+        itemId: 'local',
+        blobId: 'local',
+        status: 'available-offline'
+      })
+      mockCleanupFileResources.mockRejectedValueOnce(new Error('interrupted'))
+      await expect(
+        removeRevokedSyncItem(entry.providerConnectionId, entry.remoteItemId)
+      ).rejects.toThrow('interrupted')
+      expect(await listSyncTombstones()).toMatchObject([
+        { reason: 'remote-delete', itemId: 'local' }
+      ])
+      expect(
+        await getSyncEntryByRemoteItem(entry.providerConnectionId, entry.remoteItemId)
+      ).toMatchObject({ status: 'deleted-pending-release' })
+      if (reauthorized) await putSyncEntry({ ...entry, etag: 'new' })
+      mockCleanupFileResources.mockClear()
+      await recoverPendingSyncResourceCleanups()
+      const current = await getSyncEntryByRemoteItem(entry.providerConnectionId, entry.remoteItemId)
+      if (reauthorized) {
+        expect(mockCleanupFileResources).not.toHaveBeenCalled()
+        expect(current).toMatchObject({ status: 'available-offline', etag: 'new' })
+      } else {
+        expect(mockCleanupFileResources).toHaveBeenCalledWith({ folderIds: [], itemIds: ['local'] })
+        expect(current).toBeUndefined()
+      }
+      expect(await listSyncTombstones()).toEqual([])
+    }
+  )
+
   it('waits for active downloads before cleaning a connection', async () => {
     let resolveCancelled!: () => void
     mockCancelSyncDownloadsAndWait.mockReturnValueOnce(

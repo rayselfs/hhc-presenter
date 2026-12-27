@@ -1,3 +1,4 @@
+import { assertTrashTarget, type TrashTarget } from './explorer-trash-target'
 import {
   assertWritablePresentationFolder,
   assertPresentationDraftPromotion
@@ -47,6 +48,7 @@ export interface PersonalSyncState {
   pullRevision?: number
   lease?: { workerId: string; expiresAt: number }
   pendingPurge?: { key: string; operationId: string }
+  confirmedPurgeKeys?: string[]
 }
 
 export interface PersonalOutboxRecord {
@@ -74,6 +76,7 @@ export interface PersonalOutboxRecord {
 }
 
 export interface PersonalLocalMutationWrite {
+  trashTarget?: TrashTarget
   presentationDraft?: { id: string; revision?: number }
   ownerId: string
   nodeId: string
@@ -230,6 +233,10 @@ export async function commitPersonalLocalMutation(
     const existingCatalog = await tx
       .objectStore(isFile ? 'folder-items' : 'folder-records')
       .get(write.nodeId)
+    if (write.mutation.type === 'delete' && write.trashTarget)
+      await assertTrashTarget(write.trashTarget, existingCatalog, (id) =>
+        tx.objectStore('folder-records').get(id)
+      )
     if (!node && existingCatalog) throw new Error('Personal node collides with an existing item')
     let remoteParentId = ''
     if (write.catalog.parentId !== state.rootId) {
@@ -670,14 +677,15 @@ export async function preparePersonalPurge(ownerId: string, key: string): Promis
 export async function completePersonalPurge(
   ownerId: string,
   key: string,
-  operationId: string
+  operationId: string,
+  confirmedPurgeKeys?: string[]
 ): Promise<void> {
   const db = await openFileExplorerDB()
   const tx = db.transaction('personal-sync-state', 'readwrite')
   const state = await tx.store.get(ownerId)
   if (!state) throw new Error('Personal owner is missing')
   if (state.pendingPurge?.key === key && state.pendingPurge.operationId === operationId) {
-    await tx.store.put({ ...state, pendingPurge: undefined })
+    await tx.store.put({ ...state, pendingPurge: undefined, confirmedPurgeKeys })
   }
   await tx.done
 }

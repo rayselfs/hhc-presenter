@@ -1297,8 +1297,27 @@ it.each(['video/mp4', 'audio/mpeg'])(
   'replaces the document status with %s transport feedback',
   (mimeType) => {
     vi.mocked(isElectron).mockReturnValue(false)
-    useMediaProjectionStore.setState({ isEnded: false, projectionRenderStatus: null })
-    const { result } = renderProjection()
+    const previous = useMediaProjectionStore.getState()
+    useMediaProjectionStore.setState({
+      isEnded: false,
+      projectionRenderStatus: null,
+      currentIndex: 0,
+      playlist: [
+        {
+          id: 'transport',
+          name: 'transport',
+          mimeType,
+          type: 'file',
+          sortIndex: 0,
+          parentId: 'root',
+          size: 100,
+          url: 'blob:transport',
+          createdAt: 1,
+          expiresAt: null
+        }
+      ]
+    })
+    const { result, unmount } = renderProjection()
     act(() => {
       void result.current.startProjection('media', [
         [
@@ -1332,6 +1351,20 @@ it.each(['video/mp4', 'audio/mpeg'])(
     })
     const show = result.current.getProjectionSnapshot()!.media.show!
     act(() =>
+      mockAdapter._trigger('file:playback-state', {
+        itemId: 'transport',
+        blobId: 'transport',
+        contentRevision: show.contentRevision!,
+        phase: 'ready',
+        currentTime: 0,
+        duration: 100,
+        isPlaying: false,
+        isEnded: false
+      })
+    )
+    expect(useMediaProjectionStore.getState().typeStates.video?.duration).toBe(100)
+    expect(useMediaProjectionStore.getState().projectionRenderStatus?.status).toBe('preparing')
+    act(() =>
       mockAdapter._trigger('file:render-status', {
         itemId: show.itemId,
         blobId: show.blobId,
@@ -1357,6 +1390,8 @@ it.each(['video/mp4', 'audio/mpeg'])(
       status: 'failed',
       reason: 'play-rejected'
     })
+    unmount()
+    useMediaProjectionStore.setState(previous)
   }
 )
 

@@ -299,7 +299,7 @@ export default function VideoPreview({ item }: VideoPreviewProps): React.JSX.Ele
     if (usesProjectionVlc || !videoRef.current) {
       if (displayedIsEnded) {
         triggerFlash('play')
-        sendCommand({ action: 'seek', itemId: item.id, value: 0 })
+        if (!usesProjectionVlc) sendCommand({ action: 'seek', itemId: item.id, value: 0 })
         sendCommand({ action: 'play', itemId: item.id })
       } else if (displayedIsPlaying) {
         triggerFlash('pause')

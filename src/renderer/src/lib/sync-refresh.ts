@@ -701,21 +701,6 @@ export async function applySyncRefreshPlan(
         blobId: entry.blobId,
         reason: 'remote-delete'
       })
-      await putSyncEntry({
-        providerConnectionId: entry.providerConnectionId,
-        remoteItemId: entry.remoteItemId,
-        parentRemoteItemId: entry.parentRemoteItemId,
-        kind: entry.kind,
-        name: entry.name,
-        itemId: entry.itemId,
-        folderId: entry.folderId,
-        blobId: entry.blobId,
-        mimeType: entry.mimeType,
-        size: entry.size,
-        etag: entry.etag,
-        contentHash: entry.contentHash,
-        status: 'deleted-pending-release'
-      })
     })
   )
   await cleanupFileResources({

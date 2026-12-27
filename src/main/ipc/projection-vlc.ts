@@ -366,7 +366,9 @@ function sendState(
     if (duration === 0) duration = Math.max(0, ownerPlayer.getLength()) / 1000
     if (next?.isPlaying === undefined) isPlaying = ownerPlayer.isPlaying()
     if (next?.isEnded === undefined) isEnded = session.ended || ownerPlayer.getState() === 6
-    seekable = ownerPlayer.isSeekable()
+    // Native inputs can lose their seekable flag once the decoder reaches EOF.
+    seekable = session.ended ? (session.seekable ?? undefined) : ownerPlayer.isSeekable()
+    if (seekable !== undefined) session.seekable = seekable
     const nativeVolume = ownerPlayer.getVolume()
     if (Number.isFinite(nativeVolume) && nativeVolume >= 0) {
       volume = Math.max(0, Math.min(100, nativeVolume)) / 100
@@ -507,6 +509,15 @@ function applyPendingVolume(wm: WindowManager, session: OwnedVlcSession): boolea
   return runOwnedNativeAction(wm, session, (player) => {
     player.setVolume(Math.round(Math.max(0, Math.min(1, volume)) * 100))
   })
+}
+
+function armStartupWatchdog(wm: WindowManager, session: OwnedVlcSession): void {
+  if (session.watchdog) clearTimeout(session.watchdog)
+  session.watchdog = setTimeout(() => {
+    if (!ownsSession(wm, session)) return
+    publishFailure(wm, 'media-open-failed', session)
+    invalidateSession(session)
+  }, VLC_START_WATCHDOG_MS)
 }
 
 function finishStartup(wm: WindowManager, session: OwnedVlcSession, isPlaying: boolean): void {
@@ -698,11 +709,7 @@ async function startVlc(
   }
   if (!ownsSession(wm, session)) return
   publishPreparing('player')
-  session.watchdog = setTimeout(() => {
-    if (!ownsSession(wm, session)) return
-    publishFailure(wm, 'media-open-failed', session)
-    invalidateSession(session)
-  }, VLC_START_WATCHDOG_MS)
+  armStartupWatchdog(wm, session)
 
   const { info, runtime, vlcDir } = await resolveVlcInfo(loadRuntime)
   if (!ownsSession(wm, session)) return
@@ -854,6 +861,7 @@ async function startVlc(
       if (!ownsSession(wm, session, embeddedPlayer)) return
       const endedPrematurely = didPlaybackEndPrematurely(session)
       session.ended = !endedPrematurely
+      session.pending.transport = undefined
       if (endedPrematurely) {
         sendState(wm, session, { isPlaying: false, isEnded: true })
         publishFailure(wm, 'playback-failed', session)
@@ -904,6 +912,7 @@ function controlVlc(wm: WindowManager, command: ProjectionVlcControlRequest): vo
   switch (command.action) {
     case 'play':
       session.pending.transport = 'play'
+      if (session.phase !== 'ready') session.ended = false
       if (session.phase === 'ready')
         runOwnedNativeAction(wm, session, (player) => {
           const replay = player.shouldReplayFromStart() || session.ended
@@ -922,10 +931,31 @@ function controlVlc(wm: WindowManager, command: ProjectionVlcControlRequest): vo
       break
     case 'seek':
       session.pending.seekSeconds = command.value
+      if (session.phase !== 'ready' && session.seekable !== false) session.ended = false
       if (session.phase === 'ready' && session.seekable === true) {
         runOwnedNativeAction(wm, session, (player) => {
           const duration = session.durationMs || player.getLength()
           const requested = Math.max(0, Math.round(command.value * 1000))
+          if (session.ended) {
+            if (duration > 0 && requested >= duration) {
+              session.pending.seekSeconds = undefined
+              return
+            }
+            // An ended libVLC decoder ignores setTime. Restart out of view and
+            // reuse the initial seek confirmation before restoring sound and transport.
+            session.ended = false
+            session.confirmedPlaybackStarted = true
+            session.pending.transport = 'pause'
+            session.pending.seekSeconds = requested > 0 ? requested / 1000 : undefined
+            session.mediaReady = false
+            session.phase = 'waiting-media'
+            clearTimeout(session.progressTimer)
+            session.progressTimer = undefined
+            armStartupWatchdog(wm, session)
+            setNativePlayerWindowVisible(session, player, false)
+            if (applyPendingVolume(wm, session)) player.replayFromStart()
+            return
+          }
           player.setTime(duration > 0 ? Math.min(duration, requested) : requested)
           session.pending.seekSeconds = undefined
         })

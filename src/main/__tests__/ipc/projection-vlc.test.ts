@@ -1024,6 +1024,81 @@ describe('projection-vlc listener cleanup', () => {
     }
   })
 
+  it.each(['natural', 'restored', 'immediate-play'])(
+    'leaves EOF after a confirmed seek and plays from that position (%s)',
+    async (scenario) => {
+      await getHandler('projection-vlc:start')(makeEvent(), {
+        itemId: 'ended',
+        sourceFileId: '550e8400-e29b-41d4-a716-446655440000',
+        container: '#vlc-player',
+        initialPlaybackState: scenario === 'restored' ? 'ended' : 'playing',
+        initialVolume: 0.35,
+        durationMs: 100000
+      })
+      const player = mockVlcPlayers[0]
+      player.emit('playing')
+      if (scenario === 'restored') player.emit('paused')
+      else {
+        player.getTime.mockReturnValue(100000)
+        player.isSeekable.mockReturnValue(false)
+        player.emit('endReached')
+      }
+      expect(mockWindowManager.sendToMain).toHaveBeenCalledWith(
+        'projection:message',
+        4,
+        'file:playback-state',
+        expect.objectContaining({ isEnded: true, currentTime: 100, seekable: true })
+      )
+      const control = getHandler('projection-vlc:control')
+      const play = (): void => {
+        control(makeEvent(), { action: 'play', itemId: 'ended' })
+      }
+      mockWindowManager.sendToMain.mockClear()
+      control(makeEvent(), { action: 'seek', itemId: 'ended', value: 42 })
+      expect(player.setVolume).toHaveBeenLastCalledWith(0)
+      expect(player.setTime).not.toHaveBeenCalled()
+      if (scenario === 'immediate-play') play()
+      player.isSeekable.mockReturnValue(true)
+      player.emit('playing')
+      expect(player.setTime).toHaveBeenCalledWith(42000)
+      expect(mockWindowManager.sendToMain).not.toHaveBeenCalled()
+      player.getTime.mockReturnValue(42000)
+      player.isPlaying.mockReturnValue(scenario === 'immediate-play')
+      player.emit('timeChanged')
+      if (scenario !== 'immediate-play') {
+        player.emit('paused')
+        expect(mockWindowManager.sendToMain).toHaveBeenCalledWith(
+          'projection:message',
+          4,
+          'file:playback-state',
+          expect.objectContaining({
+            phase: 'paused',
+            isPlaying: false,
+            isEnded: false,
+            currentTime: 42
+          })
+        )
+        player.play.mockClear()
+        play()
+        expect(player.play).toHaveBeenCalledOnce()
+        player.emit('playing')
+      }
+      expect(player.replayFromStart).toHaveBeenCalledOnce()
+      expect(player.setVolume).toHaveBeenLastCalledWith(35)
+      expect(mockWindowManager.sendToMain).toHaveBeenCalledWith(
+        'projection:message',
+        4,
+        'file:playback-state',
+        expect.objectContaining({
+          phase: 'playing',
+          isPlaying: true,
+          isEnded: false,
+          currentTime: 42
+        })
+      )
+    }
+  )
+
   it('uses the native replay path after media ends', async () => {
     await getHandler('projection-vlc:start')(makeEvent(), {
       itemId: 'item-1',

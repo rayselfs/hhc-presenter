@@ -316,12 +316,26 @@ export default function TrashPage(): React.JSX.Element {
         })
         if (!confirmed) return
         if (cloud.length) {
-          const { purgePersonalTrash } = await import('@renderer/lib/personal-file-actions')
-          await purgePersonalTrash(cloud, {
-            getSession: async () => sessionRef.current,
-            getAccessToken,
-            refreshAfterUnauthorized
-          })
+          const { purgePersonalTrash, PersonalPurgeIncompleteError } =
+            await import('@renderer/lib/personal-file-actions')
+          try {
+            await purgePersonalTrash(cloud, {
+              getSession: async () => sessionRef.current,
+              getAccessToken,
+              refreshAfterUnauthorized
+            })
+          } catch (error) {
+            if (!(error instanceof PersonalPurgeIncompleteError)) throw error
+            setSelectedIds(new Set([...error.unconfirmedIds, ...local.map((item) => item.id)]))
+            toast.warning(
+              t('trash.cloudIncomplete', {
+                confirmed: error.confirmedCount,
+                unconfirmed: error.unconfirmedIds.length,
+                local: local.length
+              })
+            )
+            return
+          }
         }
         await deleteLocalTrashSelection(local, preview.descendants)
         clearSelection()
@@ -339,7 +353,7 @@ export default function TrashPage(): React.JSX.Element {
         } else toast.danger(error instanceof Error ? error.message : t('personalCloud.failed'))
       }
     },
-    [clearSelection, confirm, entries, getAccessToken, refreshAfterUnauthorized, t]
+    [clearSelection, confirm, entries, getAccessToken, refreshAfterUnauthorized, setSelectedIds, t]
   )
 
   const handleContextMenu = useCallback(

@@ -136,6 +136,8 @@ async function assertLocalSourceAvailable(
   entry: SyncEntryRecord,
   requireActiveRoot = false
 ): Promise<void> {
+  if (entry.status === 'deleted-pending-release')
+    throw new HhcAssetApiError('access-revoked', 410, 'item-revoked')
   if (entry.sourceExpiresAt === undefined && !requireActiveRoot) return
   const scope = {
     kind: 'root' as const,

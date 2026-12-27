@@ -940,6 +940,28 @@ describe('media projection sync', () => {
     await waitFor(() => expect(releaseContentLease).toHaveBeenCalledTimes(2))
   })
 
+  it.each(['personalOwnerId', 'sharedRecipientId'] as const)(
+    'drops cached playlist entries tagged with %s on account switch',
+    async (field) => {
+      let userId = 'user-1'
+      const auth = {
+        getSession: () => ({ userId, displayName: 'Reader', roles: [] }),
+        getAccessToken: vi.fn(),
+        refreshAfterUnauthorized: vi.fn(),
+        endSession: vi.fn()
+      }
+      useMediaProjectionStore.setState({
+        playlist: [makeFile('a', 'a.png'), { ...makeFile('b', 'b.png'), [field]: userId }]
+      })
+      const { rerender } = renderHook(() => useMediaProjectionSync({ auth }))
+      await act(async () => Promise.resolve())
+      userId = 'user-2'
+      rerender()
+      expect(useMediaProjectionStore.getState().playlist).toEqual([])
+      expect(mockStopProjection).toHaveBeenCalled()
+    }
+  )
+
   it('releases an Electron lease and stops presentation when the HHC session ends', async () => {
     const releaseContentLease = vi.fn(async () => undefined)
     Object.defineProperty(window, 'api', {

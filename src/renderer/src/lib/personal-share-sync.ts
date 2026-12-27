@@ -105,6 +105,7 @@ async function importOrRefresh(
   auth: HhcLineCloudAuth,
   recipientId: string,
   shared: SharedFolderRoot,
+  provider: PersonalShareProvider,
   index: number,
   forceRetry = false
 ): Promise<{ reachable: string[]; summary: CloudRefreshSummary }> {
@@ -131,7 +132,6 @@ async function importOrRefresh(
       status: 'active'
     }
   }
-  const provider = await createPersonalShareProvider(auth, recipientId)
   await provider.connect()
   const cursor = await getSyncCursor(connectionId, rootRemoteFolderId)
   // Rebuild pre-v2 cursors once. Older clients may have discarded an unchanged snapshot.
@@ -317,11 +317,13 @@ async function reconcile(
   for (const [index, root] of roots.entries()) {
     const id = localRootId(recipientId, root.grantId)
     if (rootFolderId && active.has(rootFolderId) && id !== rootFolderId) continue
+    const provider = await createPersonalShareProvider(auth, recipientId)
     try {
       const result = await importOrRefresh(
         auth,
         recipientId,
         root,
+        provider,
         index,
         forceRetry && id === rootFolderId
       )
@@ -329,13 +331,8 @@ async function reconcile(
       for (const itemId of result.reachable) reachable.add(itemId)
     } catch (error) {
       if (auth.getSession()?.userId !== recipientId) throw error
-      if (
-        error &&
-        typeof error === 'object' &&
-        'classification' in error &&
-        error.classification === 'access-revoked'
-      ) {
-        const revoked = useFileExplorerStore.getState().folders[id]
+      if (provider.classifyError(error) === 'access-revoked') {
+        const revoked = await db.get('folder-records', id)
         if (revoked) await unlinkSyncRootFolderFromApp(revoked)
       }
       const cached = await listSyncEntriesByProviderConnection(

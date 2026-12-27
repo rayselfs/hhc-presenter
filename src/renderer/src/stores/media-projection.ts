@@ -676,10 +676,9 @@ export const useMediaProjectionStore = create<MediaProjectionStore>()((set, get)
     const target = readyFiles[resolvedIndex]
     const entry = snapshot.entries[resolvedIndex]
     if (
-      get().isPresenting &&
-      (entry.remoteItem ||
-        target.mimeType.startsWith('image/') ||
-        target.mimeType === 'application/pdf')
+      (get().isPresenting && entry.remoteItem) ||
+      target.mimeType.startsWith('image/') ||
+      target.mimeType === 'application/pdf'
     ) {
       const current = (): boolean =>
         isCurrentProjectionAction(generation) && validatesPreflight(preflight)

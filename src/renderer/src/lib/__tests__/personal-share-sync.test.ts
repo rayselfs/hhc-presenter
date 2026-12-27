@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { SharedFolderRoot } from '@shared/personal-cloud'
+import { PersonalCloudHttpError, type SharedFolderRoot } from '@shared/personal-cloud'
 import { useFileExplorerStore } from '@renderer/stores/file-explorer'
 import { useSettingsStore } from '@renderer/stores/settings'
 import { openFileExplorerDB, resetFileExplorerDBForTests } from '../file-explorer-db'
@@ -112,6 +112,32 @@ it('keeps three idle refreshes and a reconnect offline, then unlinks an explicit
   expect(await db.get('folder-items', item.id)).toBeUndefined()
   expect(await db.get('file-blobs', item.id)).toBeUndefined()
 })
+
+it.each([403, 404, 410])('revokes the cached grant on a snapshot HTTP %i', async (status) => {
+  const item = await seedOffline()
+  const db = await openFileExplorerDB()
+  api.listSharedFolders.mockResolvedValue([{ ...shared, collectionRevision: 5 }])
+  const error = new PersonalCloudHttpError(status, 'access-denied')
+  api.getSharedFolderSnapshot.mockRejectedValueOnce(error)
+  await expect(reconcilePersonalShares(auth)).rejects.toBe(error)
+  expect(await db.get('folder-records', rootId)).toBeUndefined()
+  expect(await db.get('folder-items', item.id)).toBeUndefined()
+  expect(await db.get('file-blobs', item.id)).toBeUndefined()
+  expect(await ensurePersonalShareItemAvailableForPresentation(auth, item)).not.toBe(true)
+})
+
+it.each([0, 401, 429, 503])(
+  'preserves the cache on a snapshot HTTP %i without explicit revocation',
+  async (status) => {
+    const item = await seedOffline()
+    api.listSharedFolders.mockResolvedValue([{ ...shared, collectionRevision: 5 }])
+    const error = new PersonalCloudHttpError(status, 'snapshot-unavailable')
+    api.getSharedFolderSnapshot.mockRejectedValueOnce(error)
+    await expect(reconcilePersonalShares(auth)).rejects.toBe(error)
+    expect(await (await openFileExplorerDB()).get('file-blobs', item.id)).toBeDefined()
+    expect(await listSyncTombstones()).toEqual([])
+  }
+)
 
 it('rebuilds a damaged legacy cursor without replaying its stale deletion on restart', async () => {
   const item = await seedOffline()

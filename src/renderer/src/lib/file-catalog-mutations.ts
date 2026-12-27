@@ -1,3 +1,4 @@
+import { assertTrashTarget, type TrashTarget } from './explorer-trash-target'
 import { publishCatalogDeletion } from './file-catalog-events'
 import {
   FOLDER_DURATION_MS,
@@ -362,7 +363,8 @@ export async function createLocalCatalogFolder(
 
 export async function softDeleteLocalCatalogEntry(
   kind: 'folder' | 'file',
-  id: string
+  id: string,
+  expected?: TrashTarget
 ): Promise<{ folders: FolderRecord[]; items: FileItemRecord[] }> {
   const db = await openFileExplorerDB()
   const tx = db.transaction(['folder-items', 'folder-records', 'catalog-deletions'], 'readwrite')
@@ -381,6 +383,7 @@ export async function softDeleteLocalCatalogEntry(
       throw new Error('Trash source is unavailable')
     const folders = await tx.objectStore('folder-records').getAll()
     const byId = Object.fromEntries(folders.map((folder) => [folder.id, folder]))
+    if (expected) await assertTrashTarget(expected, record, (id) => byId[id])
     if (isFolderReadOnlyBySyncLink(kind === 'folder' ? id : record.parentId, byId))
       throw new Error('Trash source is read-only')
     let ancestor: string | null = id

@@ -1,3 +1,4 @@
+import type { TrashTarget } from '@renderer/lib/explorer-trash-target'
 import { assertFolderCopyTarget } from '@renderer/lib/folder-copy-target'
 import { validateDisplayName } from '@renderer/lib/file-naming'
 import { createPersistenceOperationQueue } from '@renderer/lib/persistence-operation-queue'
@@ -539,8 +540,8 @@ async function addLocalFileItem(
   return id
 }
 
-export function removeFileItemFromStore(id: string): Promise<void> {
-  return softDeleteExplorerEntry('file', id)
+export function removeFileItemFromStore(id: string, expected?: TrashTarget): Promise<void> {
+  return softDeleteExplorerEntry('file', id, expected)
 }
 
 export function removeCleanedEntriesFromStore(result: CleanupResult): void {
@@ -644,8 +645,8 @@ export async function loadTrashCatalog(): Promise<void> {
   })
 }
 
-export function deleteFolderFromStore(folderId: string): Promise<void> {
-  return softDeleteExplorerEntry('folder', folderId)
+export function deleteFolderFromStore(folderId: string, expected?: TrashTarget): Promise<void> {
+  return softDeleteExplorerEntry('folder', folderId, expected)
 }
 
 export async function purgeExpiredTrashFromStore(retentionMs: number): Promise<void> {
@@ -947,7 +948,11 @@ function publishPersistedExplorerFolders(records: FolderRecord[]): void {
   })
 }
 
-export function softDeleteExplorerEntry(kind: 'folder' | 'file', id: string): Promise<void> {
+export function softDeleteExplorerEntry(
+  kind: 'folder' | 'file',
+  id: string,
+  expected?: TrashTarget
+): Promise<void> {
   if (kind === 'folder')
     pendingExplorerTrashRoots.set(id, (pendingExplorerTrashRoots.get(id) ?? 0) + 1)
   return withExplorerEntryWrite(id, async () => {
@@ -956,11 +961,11 @@ export function softDeleteExplorerEntry(kind: 'folder' | 'file', id: string): Pr
       kind === 'folder' ? await db.get('folder-records', id) : await db.get('folder-items', id)
     if (!record || !isPersonalRecordVisible(record)) throw new Error('Trash source is unavailable')
     if (record.personalOwnerId) {
-      await mutateExplorerPersonalNode(record.personalOwnerId, id, { type: 'delete' })
+      await mutateExplorerPersonalNode(record.personalOwnerId, id, { type: 'delete', expected })
       return
     }
     await filePersistenceQueue.commit(async () => {
-      const committed = await softDeleteLocalCatalogEntry(kind, id)
+      const committed = await softDeleteLocalCatalogEntry(kind, id, expected)
       if (committed.folders.length > 0) publishPersistedExplorerFolders(committed.folders)
       for (const item of committed.items) publishPersistedFileItem(item)
     })
@@ -1188,6 +1193,7 @@ export async function copyExplorerFolder(
     throw new Error('Copy source is unavailable')
   assertFolderCopyTarget(id, parentId, state.folders)
   await state.ensureItemsLoaded(id)
+  options.signal?.throwIfAborted()
   const loaded = useFileExplorerStore.getState()
   const items = loaded._itemsArray.filter(
     (item) => item.parentId === id && (options.includeDeleted || !item.deletedAt)
@@ -1213,6 +1219,8 @@ export async function copyExplorerFolder(
       )
   if (!target) throw new Error('Copy destination is unavailable')
   progress?.set(id, target)
+  // A route change or catalog refresh can unload already copied children.
+  if (resume) await loaded.ensureItemsLoaded(target)
   for (const item of items) {
     options.signal?.throwIfAborted()
     const done = progress?.get(item.id)

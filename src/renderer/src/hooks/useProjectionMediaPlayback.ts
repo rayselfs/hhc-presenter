@@ -172,11 +172,13 @@ export function useProjectionMediaPlayback({
         phase:
           (next?.isEnded ?? video.ended)
             ? 'ended'
-            : (next?.isPlaying ?? !video.paused)
-              ? 'playing'
-              : video.currentTime > 0
-                ? 'paused'
-                : 'ready',
+            : video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || video.seeking
+              ? 'preparing'
+              : (next?.isPlaying ?? !video.paused)
+                ? 'playing'
+                : video.currentTime > 0
+                  ? 'paused'
+                  : 'ready',
         currentTime: Number.isFinite(video.currentTime) ? video.currentTime : 0,
         duration,
         isPlaying: next?.isPlaying ?? !video.paused,

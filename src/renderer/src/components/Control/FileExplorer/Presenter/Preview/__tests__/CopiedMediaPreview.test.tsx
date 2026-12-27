@@ -517,6 +517,24 @@ describe('copied media preview identity', () => {
     expect(mockSendCommand).toHaveBeenCalledWith({ action: 'play', itemId: 'copy-id' })
   })
 
+  it('sends one native replay intent without a competing seek after VLC reaches the end', () => {
+    setVlcPlaybackMode()
+    storeState.typeStates.video = {
+      phase: 'ended',
+      hasStarted: true,
+      isPlaying: false,
+      isEnded: true,
+      currentTime: 100,
+      duration: 100,
+      seekable: true
+    }
+    render(<VideoPreview item={makeCopy('video/x-matroska', 'movie.mkv')} />)
+    act(() => {
+      window.dispatchEvent(new CustomEvent('media:togglePlay'))
+    })
+    expect(mockSendCommand.mock.calls).toEqual([[{ action: 'play', itemId: 'copy-id' }]])
+  })
+
   it('keeps VLC pause and seek projection-authoritative', async () => {
     setVlcPlaybackMode()
     storeState.typeStates.video = {

@@ -171,10 +171,11 @@ function FileProjectionContent({
     },
     []
   )
-  const onPlayRejected = useCallback(
-    () => reportRenderStatus('failed', undefined, 'play-rejected'),
-    [reportRenderStatus]
-  )
+  const rejectedSequence = useRef<number | null>(null)
+  const onPlayRejected = useCallback(() => {
+    rejectedSequence.current = loadSequenceRef.current
+    reportRenderStatus('failed', rejectedSequence.current, 'play-rejected')
+  }, [reportRenderStatus])
   const {
     mediaRef,
     isControlForCurrentItem,
@@ -748,11 +749,23 @@ function FileProjectionContent({
 
   if ((mimeType?.startsWith('video/') || mimeType?.startsWith('audio/')) && objectUrl) {
     const MediaElement = mimeType.startsWith('audio/') ? 'audio' : 'video'
-    const ready = (element: HTMLMediaElement): void => {
-      if (element !== mediaRef.current || loadedContentRevision !== initialContentRevision) return
-      clearTimeout(bufferingTimer.current)
+    const ready = (element: HTMLMediaElement, playing = false): void => {
+      if (
+        element !== mediaRef.current ||
+        loadedContentRevision !== initialContentRevision ||
+        renderedLoadSequence !== loadSequenceRef.current
+      )
+        return
       applyPendingVideoControl()
       reportMediaPlayback(element)
+      if (playing) rejectedSequence.current = null
+      if (
+        element.readyState < HTMLMediaElement.HAVE_CURRENT_DATA ||
+        element.seeking ||
+        rejectedSequence.current === renderedLoadSequence
+      )
+        return
+      clearTimeout(bufferingTimer.current)
       reportRenderStatus('ready', renderedLoadSequence)
     }
     return (
@@ -814,8 +827,10 @@ function FileProjectionContent({
             applyPendingVideoControl()
             reportMediaPlayback(event.currentTarget)
           }}
+          onLoadedData={(event) => ready(event.currentTarget)}
+          onSeeked={(event) => ready(event.currentTarget)}
           onCanPlay={(event) => ready(event.currentTarget)}
-          onPlaying={(event) => ready(event.currentTarget)}
+          onPlaying={(event) => ready(event.currentTarget, true)}
           onWaiting={() => {
             clearTimeout(bufferingTimer.current)
             bufferingTimer.current = setTimeout(() => {

@@ -250,7 +250,21 @@ export function useMediaProjectionSync(options: MediaProjectionSyncOptions = {})
               const { loadPdfjsLib } = await import('./pdfjs-loader')
               const task = (await loadPdfjsLib()).getDocument({ url })
               try {
-                await (await task.promise).getPage(1)
+                const page = await (await task.promise).getPage(1)
+                if (!valid()) return false
+                // Decode the first page before changing owners, keeping the probe bitmap small.
+                const size = page.getViewport({ scale: 1 })
+                const viewport = page.getViewport({
+                  scale: 128 / Math.max(size.width, size.height)
+                })
+                const canvas = document.createElement('canvas')
+                canvas.width = Math.max(1, Math.ceil(viewport.width))
+                canvas.height = Math.max(1, Math.ceil(viewport.height))
+                try {
+                  await page.render({ canvas, viewport }).promise
+                } finally {
+                  canvas.width = canvas.height = 0
+                }
               } finally {
                 await task.destroy()
               }
@@ -296,6 +310,7 @@ export function useMediaProjectionSync(options: MediaProjectionSyncOptions = {})
                   : 'source-unavailable'
           }
         })
+        if (!isElectron() && !getProjectionSnapshot()) void stopProjection()
         if (revoked && entry.remoteItem)
           await onAccessRevoked?.({
             providerConnectionId: entry.remoteItem.providerConnectionId,
@@ -310,7 +325,15 @@ export function useMediaProjectionSync(options: MediaProjectionSyncOptions = {})
       active = false
       unregister()
     }
-  }, [acquireSource, canPresent, getProjectionIntentRevision, onAccessRevoked, releasePrepared])
+  }, [
+    acquireSource,
+    canPresent,
+    getProjectionIntentRevision,
+    getProjectionSnapshot,
+    onAccessRevoked,
+    releasePrepared,
+    stopProjection
+  ])
 
   const clearRemoteSource = useCallback((): void => {
     if (renewalTimerRef.current) clearTimeout(renewalTimerRef.current)
@@ -772,9 +795,13 @@ export function useMediaProjectionSync(options: MediaProjectionSyncOptions = {})
       projectSequenceRef.current += 1
       clearRemoteSource()
       const playback = useMediaProjectionStore.getState()
-      const item = playback.currentItem()
       if (getProjectionSnapshot()?.owner === 'media') void stopProjection()
-      if (item && isLinePresentation(item)) playback.endLiveSession()
+      if (
+        playback.playlist.some(
+          (item) => item.sharedRecipientId || item.personalOwnerId || isLinePresentation(item)
+        )
+      )
+        playback.endLiveSession()
     }
   }, [clearRemoteSource, sessionUserId, getProjectionSnapshot, stopProjection])
 

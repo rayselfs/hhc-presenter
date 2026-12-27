@@ -488,14 +488,16 @@ describe('FilesPage folder paste', () => {
     usePersonalSyncStore.setState({ activeOwnerId: null })
   })
 
-  it('reuses nested copy progress only on retry', async () => {
+  it('reuses nested copy progress on retry even after leaving the page', async () => {
     mocks.copyExplorerFolder.mockRejectedValueOnce(new Error('Storage full'))
-    render(<FilesPage />)
+    const view = render(<FilesPage />)
     await userEvent.click(screen.getByRole('button', { name: 'Copy folder A' }))
     await userEvent.click(screen.getByRole('button', { name: 'Open file context menu' }))
     await act(async () => {
       await mocks.showEmptyAreaMenu.mock.calls.at(-1)![0].onPaste()
     })
+    view.unmount()
+    render(<FilesPage />)
     await userEvent.click(screen.getByRole('button', { name: 'Retry failed items' }))
     const calls: unknown[][] = mocks.copyExplorerFolder.mock.calls
     const progress = calls.map((args) => (args[2] as { progress: Map<string, string> }).progress)
@@ -659,6 +661,16 @@ describe.each(['file', 'folder'] as const)('FilesPage ordinary %s deletion', (ki
         })
       )
       expect(remove).toHaveBeenCalledTimes(outcome === 'cancel' ? 0 : 1)
+      if (outcome !== 'cancel')
+        expect(remove).toHaveBeenCalledWith('target', [
+          expect.objectContaining({
+            id: 'target',
+            kind,
+            name: kind === 'folder' ? 'Audio folder' : 'Audio.wav',
+            parentId: 'file-root'
+          }),
+          expect.objectContaining({ id: 'file-root', name: 'Files' })
+        ])
       expect(
         kind === 'folder' ? mocks.removeFileItemFromStore : mocks.deleteFolderFromStore
       ).not.toHaveBeenCalled()

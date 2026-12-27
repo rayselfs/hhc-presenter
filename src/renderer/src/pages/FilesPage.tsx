@@ -1,3 +1,8 @@
+import {
+  captureTrashTarget,
+  TrashTargetChanged,
+  type TrashTarget
+} from '@renderer/lib/explorer-trash-target'
 import { useMusicEngine } from '@renderer/contexts/MusicEngineContext'
 import { useMusicStore } from '@renderer/stores/music'
 import { openFileExplorerDB } from '@renderer/lib/file-explorer-db'
@@ -184,7 +189,7 @@ function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
   const { selectedIds, setSelectedIds, clearSelection } = selection
   const clipboard = useExplorerView((state) => (shared ? null : state.clipboard))
   const setClipboard = useExplorerView((state) => state.setClipboard)
-  const { transfer, progress } = useExplorerTransfer(clearSelection, setClipboard)
+  const { transfer, progress } = useExplorerTransfer(clearSelection)
   const [isCreateFolderModalOpen, setIsCreateFolderModalOpen] = useState(false)
   const [isCreateSubmitting, setIsCreateSubmitting] = useState(false)
   const createSubmittingRef = useRef(false)
@@ -644,8 +649,17 @@ function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
       if (syncRoot) return handleUnlinkSyncRoot(syncRoot)
       if (areIdsReadOnly(targetIds)) return false
       const initial = useFileExplorerStore.getState()
-      const paths = [...targetIds].map((id) => {
-        const record = initial.folders[id] ?? initial.items[id]
+      const targets: TrashTarget[] = []
+      try {
+        for (const id of targetIds)
+          targets.push(
+            captureTrashTarget(initial.folders[id] ?? initial.items[id], initial.folders)
+          )
+      } catch {
+        toast.danger(t('fileExplorer.unavailable'))
+        return false
+      }
+      const paths = targets.map(([record]) => {
         const path = explorerPath(
           record.parentId ?? FILE_EXPLORER_ROOT_ID,
           initial,
@@ -721,11 +735,13 @@ function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
       })
       if (!confirmed) return false
       try {
-        for (const id of targetIds) {
+        // Process nested selections before trashing an ancestor.
+        for (const target of targets.sort((a, b) => b.length - a.length)) {
+          const { id } = target[0]
           const state = useFileExplorerStore.getState()
           const latest = useExplorerView.getState().view
           const current = state.folders[id] ?? state.items[id]
-          const previous = initial.folders[id] ?? initial.items[id]
+          const previous = target[0]
           if (
             state.currentFolderId !== initial.currentFolderId ||
             (view &&
@@ -737,16 +753,22 @@ function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
           )
             throw new Error(t('fileExplorer.unavailable'))
           if (state.folders[id]) {
-            await deleteFolderFromStore(id)
+            await deleteFolderFromStore(id, target)
           } else {
-            await removeFileItemFromStore(id)
+            await removeFileItemFromStore(id, target)
           }
           for (const source of affected.get(id) ?? []) music?.forget(source)
         }
         clearSelection()
         return true
       } catch (error) {
-        toast.danger(error instanceof Error ? error.message : String(error))
+        toast.danger(
+          error instanceof TrashTargetChanged
+            ? t('fileExplorer.trashChanged')
+            : error instanceof Error
+              ? error.message
+              : String(error)
+        )
         return false
       }
     },
@@ -1136,7 +1158,7 @@ function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
               </Button>
             </section>
           )}
-        {progress}
+        {!shared && progress}
         <PresentationDraftRecovery />
         {cloud && <PersonalCloudStatus />}
         <FolderPersistenceStatus
