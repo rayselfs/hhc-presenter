@@ -137,7 +137,7 @@ export default function BulletinPageView({
       <article
         data-bulletin-layout={paper ? layout : 'reading'}
         data-bulletin-renderer={paper?.version}
-        lang={page.paper?.locale}
+        lang={page.paper?.locale ?? page.locale}
         className={
           paper
             ? 'relative mx-auto overflow-hidden bg-white text-black shadow-sm [container-type:inline-size]'

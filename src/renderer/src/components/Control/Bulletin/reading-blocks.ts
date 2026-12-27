@@ -79,6 +79,12 @@ export function readingBlocks(page: BulletinPage): BulletinBlock[] {
     } else result.push(block)
   }
   if (back)
-    result.push(label('canonical-contact', contact(page.paper?.locale === 'zh-Hans'), 'paragraph'))
+    result.push(
+      label(
+        'canonical-contact',
+        contact((page.paper?.locale ?? page.locale) === 'zh-Hans'),
+        'paragraph'
+      )
+    )
   return result
 }

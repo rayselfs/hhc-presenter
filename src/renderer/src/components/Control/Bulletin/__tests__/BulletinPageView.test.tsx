@@ -38,6 +38,30 @@ it('reflows printed lines without moving Unicode highlights or changing paper sl
   expect(split.blocks[0].fragments).toHaveLength(1)
 })
 
+it('keeps simplified back-cover text and marks when paper styles are unavailable', () => {
+  const back: BulletinPage = {
+    id: 'back',
+    label: '封底',
+    locale: 'zh-Hans',
+    blocks: [
+      {
+        id: 'h',
+        kind: 'heading',
+        fragments: [{ sentenceId: 'canonical-announcementsLabel', start: 0, text: '家教会公布栏' }]
+      }
+    ]
+  }
+  const { container } = render(
+    <BulletinPageView
+      page={back}
+      fontScale={1}
+      highlights={[{ sentenceId: 'canonical-contact', start: 0, end: 4 }]}
+    />
+  )
+  expect(container.querySelector('article')?.lang).toBe('zh-Hans')
+  expect(container.querySelector('mark')?.textContent).toBe('教会地址')
+})
+
 it('marks only the overlapping Unicode range of a split sentence', () => {
   expect(
     highlightRuns(page.blocks[0].fragments[0], [

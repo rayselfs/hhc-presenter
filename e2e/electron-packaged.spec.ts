@@ -687,6 +687,7 @@ if (uhdFixture) {
     await expect(frame).toBeVisible({ timeout: 30_000 })
     await frame.evaluate((image: HTMLImageElement) => image.decode())
     const firstPreviewMs = Date.now() - start
+    expect(firstPreviewMs).toBeLessThan(5000)
     expect(
       (await evidence(control)).states.some((state) => state.preparationPhase === 'remux')
     ).toBe(false)

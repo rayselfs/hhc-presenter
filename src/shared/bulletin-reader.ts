@@ -37,6 +37,7 @@ export interface BulletinBlock {
 }
 
 export interface BulletinPage {
+  locale?: 'zh-Hant' | 'zh-Hans' | 'en'
   paper?: { width: number; height: number; locale: string; version: string }
   id: string
   label: string

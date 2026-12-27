@@ -67,7 +67,7 @@ const authoritativeContent = new WeakMap<
 >()
 let activeSession: OwnedVlcSession | null = null
 let shuttingDown = false
-const pendingFrames = new Set<Promise<VlcLiveFrame | null>>()
+const pendingNative = new Set<Promise<unknown>>()
 let lifecycleVersion = 0
 
 const VLC_PROGRESS_PUBLICATION_INTERVAL_MS = 250
@@ -496,7 +496,7 @@ function runOwnedNativeAction(
 export async function shutdownVlc(): Promise<void> {
   shuttingDown = true
   await stopVlc({ force: true })
-  await Promise.allSettled(pendingFrames)
+  await Promise.allSettled(pendingNative)
 }
 
 export async function stopVlc(request?: ProjectionVlcStopRequest): Promise<void> {
@@ -758,18 +758,27 @@ async function startVlc(
       controls: false,
       autoAdvancePlaylist: false
     })
-    session.player = nextPlayer
+    // embed() can allocate the native player after destroy() has become a no-op.
+    let embedding: Promise<void> | undefined
+    try {
+      embedding = nextPlayer.embed()
+      pendingNative.add(embedding)
+      await embedding
+    } finally {
+      if (embedding) pendingNative.delete(embedding)
+      session.player = nextPlayer
+    }
+    if (!ownsSession(wm, session, nextPlayer)) {
+      destroySessionResources(session)
+      if (!activeSession && !projectionWindow.isDestroyed())
+        createListenerCleanup(projectionWindow, beforeWindowListeners, beforeWebContentsListeners)()
+      return
+    }
+    if (!nextPlayer.isEmbedded()) throw new Error('VLC player failed to embed')
     const previewPlayer = nextPlayer
     session.preview = createVlcLivePreview(previewPlayer, () =>
       ownsSession(wm, session, previewPlayer)
     )
-    await nextPlayer.embed()
-    if (!ownsSession(wm, session, nextPlayer)) {
-      createListenerCleanup(projectionWindow, beforeWindowListeners, beforeWebContentsListeners)()
-      if (session.player === nextPlayer) destroySessionResources(session)
-      return
-    }
-    if (!nextPlayer.isEmbedded()) throw new Error('VLC player failed to embed')
 
     session.listenerCleanup = createListenerCleanup(
       projectionWindow,
@@ -896,7 +905,11 @@ async function startVlc(
     if (!applyPendingVolume(wm, session)) return
     if (!runOwnedNativeAction(wm, session, (player) => player.play())) return
   } catch (error) {
-    if (!session.listenerCleanup) {
+    if (
+      !session.listenerCleanup &&
+      (!activeSession || activeSession === session) &&
+      !projectionWindow.isDestroyed()
+    ) {
       try {
         session.listenerCleanup = createListenerCleanup(
           projectionWindow,
@@ -1010,7 +1023,7 @@ export function registerProjectionVlcHandlers(
     if (!session || session.itemId !== itemId || session.phase !== 'ready' || !session.preview)
       return null
     const capture = session.preview()
-    pendingFrames.add(capture)
+    pendingNative.add(capture)
     try {
       const frame = await capture
       return frame && ownsSession(wm, session)
@@ -1019,7 +1032,7 @@ export function registerProjectionVlcHandlers(
     } catch (cause) {
       throw new Error('VLC live preview is unavailable', { cause })
     } finally {
-      pendingFrames.delete(capture)
+      pendingNative.delete(capture)
     }
   })
 

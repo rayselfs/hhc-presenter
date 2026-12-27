@@ -135,6 +135,14 @@ describe('weekly reader contract', () => {
     ])
   })
 
+  it('keeps the edition locale when paper styles are missing', () => {
+    const data = fixture()
+    data.document.contentLocale = data.access.contentLocale = 'zh-Hans'
+    const doc = parseWeeklyDocument(data, { ...issue, locale: 'zh-Hans' }, 'subject')
+    expect(doc.pages[1].paper).toBeUndefined()
+    expect(doc.pages[1].locale).toBe('zh-Hans')
+  })
+
   // hhc-web 07b9cb3c, src/features/weekly-reader/test-fixture.ts, readerFixture().
   it('reads the four published pages from the website golden fixture', () => {
     const document = webFixture.document

@@ -10,6 +10,7 @@ import {
   useBulletinHighlightsStore
 } from '@renderer/stores/bulletin-highlights'
 import BulletinPageView from './BulletinPageView'
+import { readingBlocks } from './reading-blocks'
 
 const control =
   'inline-flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-lg px-2 hover:bg-default/60 focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-40 aria-pressed:bg-accent aria-pressed:text-accent-foreground'
@@ -52,11 +53,13 @@ export default function BulletinPresentation({
   )
   const groups = useBulletinHighlightsStore((state) => state.byEdition[edition])
   const highlights = useMemo(() => {
+    if (!page || !groups?.length) return []
+    const blocks = layout === 'reading' || !page.paper ? readingBlocks(page) : page.blocks
     const ids = new Set(
-      page?.blocks.flatMap((block) => block.fragments.map((fragment) => fragment.sentenceId))
+      blocks.flatMap((block) => block.fragments.map((fragment) => fragment.sentenceId))
     )
-    return groups?.flat().filter((range) => ids.has(range.sentenceId)) ?? []
-  }, [groups, page])
+    return groups.flat().filter((range) => ids.has(range.sentenceId))
+  }, [groups, page, layout])
   const add = useCallback(
     (ranges: BulletinHighlight[]) => useBulletinHighlightsStore.getState().add(edition, ranges),
     [edition]

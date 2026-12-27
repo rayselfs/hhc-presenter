@@ -66,6 +66,10 @@ export function isBulletinView(value: unknown): value is BulletinProjectionView 
         value.validUntil > Date.now())) &&
     (value.layout === undefined ||
       (typeof value.layout === 'string' && ['page', 'width', 'reading'].includes(value.layout))) &&
+    (page.locale === undefined ||
+      page.locale === 'zh-Hant' ||
+      page.locale === 'zh-Hans' ||
+      page.locale === 'en') &&
     (page.paper === undefined || isPaperSize(page.paper)) &&
     typeof page.id === 'string' &&
     typeof page.label === 'string' &&

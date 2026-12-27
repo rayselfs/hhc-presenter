@@ -935,6 +935,27 @@ describe('projection-vlc listener cleanup', () => {
     expect(mockSetPlayerWindowVisible).toHaveBeenCalledWith(7, false)
   })
 
+  it('drains pending embedding before quitting and destroys the late player exactly once', async () => {
+    const embed = deferred<void>()
+    mockEmbedImplementation = () => embed.promise
+    const started = getHandler('projection-vlc:start')(makeEvent(), {
+      itemId: 'starting',
+      sourceFileId: '550e8400-e29b-41d4-a716-446655440000',
+      container: '#vlc-player'
+    })
+    await vi.waitFor(() => expect(mockVlcPlayers).toHaveLength(1))
+    const closed = vi.fn()
+    const quitting = shutdownVlc().then(closed)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(closed).not.toHaveBeenCalled()
+    expect(mockVlcPlayers[0].destroy).not.toHaveBeenCalled()
+    embed.resolve()
+    await quitting
+    expect(mockVlcPlayers[0].destroy).toHaveBeenCalledOnce()
+    expect(mockVlcPlayers[0].play).not.toHaveBeenCalled()
+    await started
+  })
+
   it('destroys a stale VLC player when stop runs while embed is pending', async () => {
     const start = getHandler('projection-vlc:start')
     const stop = getHandler('projection-vlc:stop')

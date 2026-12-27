@@ -514,7 +514,7 @@ export function parseWeeklyDocument(
       blocks.every((block) => block.box && (block.typography || block.image || block.decoration))
     )
       return { id: pageId, label, blocks, paper }
-    return { id: pageId, label, blocks }
+    return { id: pageId, label, blocks, locale: issue.locale }
   })
   requireValue(
     pages.length > 0 &&

@@ -40,7 +40,8 @@ For an 80-minute large-file comparison use 599 repeats instead of 59. Indexed MK
 duplicate cache file. Missing or damaged indexes exercise the repair path in
 the production matrix. The packaged harness checks for a clean process exit.
 
-The test measures time to the visible operator preview, working set samples
+The opt-in check requires a visible decoded preview in under 5 seconds on the
+reference machine. It measures working set samples
 and playback clock progress over two continuous minutes. It checks rapid
 seeks, seeking past the end and replay. It does not measure panel latency,
 frame drops, audio drift, native-detail UHD complexity or HDMI behavior.
