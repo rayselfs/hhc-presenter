@@ -303,3 +303,32 @@ it('keeps frames, plain announcements and song sections separate from the origin
     'stanza'
   )
 })
+
+it('preserves a wrapped song title and its marks after merging the number', () => {
+  const box = { x: 0, y: 0.2, width: 0.1, height: 0.02 }
+  const heading = { kind: 'heading' as const, sourceBlockId: 'title' }
+  const song: BulletinPage = {
+    ...page,
+    blocks: [
+      { id: 'n', box, kind: 'lyrics', fragments: [{ sentenceId: 'no', start: 0, text: '1' }] },
+      { id: 'a', box, ...heading, fragments: [{ sentenceId: 's', start: 0, text: 'AB' }] },
+      {
+        id: 'b',
+        box: { ...box, y: 0.22 },
+        ...heading,
+        fragments: [{ sentenceId: 's', start: 2, text: 'CD' }]
+      }
+    ]
+  }
+  const { container } = render(
+    <BulletinPageView
+      page={song}
+      layout="reading"
+      fontScale={1}
+      highlights={[{ sentenceId: 's', start: 1, end: 3 }]}
+    />
+  )
+  const title = container.querySelector('.bulletin-song-title')
+  expect(title).toHaveTextContent('ABCD')
+  expect(Array.from(title!.querySelectorAll('mark'), (m) => m.textContent).join('')).toBe('BC')
+})

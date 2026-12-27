@@ -70,10 +70,12 @@ export function readingBlocks(page: BulletinPage): ReadingBlock[] {
       }
     }
     // A paper line can split a paragraph and even a highlighted sentence.
-    const continuation =
-      block.sourceBlockId &&
-      previous?.sourceBlockId === block.sourceBlockId &&
-      block.kind !== 'lyrics'
+    const continuedPart =
+      block.sourceBlockId && block.kind !== 'lyrics'
+        ? (previous?.songParts ?? (previous ? [previous] : [])).find(
+            (part) => part.sourceBlockId === block.sourceBlockId
+          )
+        : undefined
     const byline =
       previous?.kind === 'heading' &&
       (key === 'speakerSeparator' ||
@@ -83,11 +85,21 @@ export function readingBlocks(page: BulletinPage): ReadingBlock[] {
       previous.box.y === block.box?.y &&
       ((block.kind === 'heading' && previous.kind === 'lyrics') ||
         (previous.kind === 'heading' && block.kind === 'lyrics'))
-    if (previous && (continuation || byline || songTitle)) {
+    if (previous && (continuedPart || byline || songTitle)) {
+      let songParts = previous.songParts
+      if (songParts && continuedPart) {
+        songParts = songParts.map((part) =>
+          part === continuedPart
+            ? { ...part, fragments: [...part.fragments, ...block.fragments] }
+            : part
+        )
+      } else if (songTitle || songParts) {
+        songParts = [...(songParts ?? [previous]), block]
+      }
       result[result.length - 1] = {
         ...previous,
         kind: songTitle ? 'heading' : previous.kind,
-        ...(songTitle ? { songParts: [...(previous.songParts ?? [previous]), block] } : {}),
+        songParts,
         fragments: [...previous.fragments, ...block.fragments]
       }
     } else result.push(block)
