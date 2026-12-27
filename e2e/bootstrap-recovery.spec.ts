@@ -1,6 +1,9 @@
 import { expect, test } from '@playwright/test'
 import { completeOnboarding } from './helpers'
 
+// A precached chunk bypasses the network failure injected below.
+test.use({ serviceWorkers: 'block' })
+
 test('retries a failed initial IndexedDB open and reaches the control workspace', async ({
   page,
   context
