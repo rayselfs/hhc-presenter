@@ -5,7 +5,10 @@ import { BiblePreview } from '../BiblePreview'
 import SpeechRecognitionCard from '../SpeechRecognitionCard'
 import { useBibleSettingsStore } from '@renderer/stores/bible-settings'
 import { useBibleStore } from '@renderer/stores/bible'
-const audio = vi.hoisted(() => ({ emit: (_text: string): void => {} }))
+const audio = vi.hoisted(() => ({
+  emit: (_text: string): void => {},
+  start: vi.fn().mockResolvedValue(undefined)
+}))
 const projection = vi.hoisted(() => ({ startProjection: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('@renderer/contexts/ProjectionContext', () => ({ useProjection: () => projection }))
 vi.mock('@renderer/lib/openai-key', () => ({ hasSpeechKey: async () => true }))
@@ -14,10 +17,33 @@ vi.mock('@renderer/lib/openai-transcription', () => ({
     constructor(options: { onText: (text: string) => void }) {
       audio.emit = options.onText
     }
-    start = vi.fn().mockResolvedValue(undefined)
+    start = audio.start
     close = vi.fn()
   }
 }))
+it('leaves Bible retries to the preview and reconnects speech only on request', async () => {
+  useBibleSettingsStore.setState({ selectedVersionId: 1 })
+  useBibleStore.setState({ content: new Map(), isLoading: false })
+  audio.start.mockClear()
+  render(<SpeechRecognitionCard />)
+  expect(screen.getByRole('switch')).toBeDisabled()
+  expect(screen.queryByRole('button', { name: /Retry|Reload|Reconnect/ })).toBeNull()
+  act(() =>
+    useBibleStore.setState({
+      content: new Map([
+        [1, [{ number: 19, name: 'Psalms', abbreviation: 'Ps', code: 'psa', chapters: [] }]]
+      ])
+    })
+  )
+  audio.start.mockRejectedValueOnce(new DOMException('Denied', 'NotAllowedError'))
+  fireEvent.click(screen.getByRole('switch'))
+  const retry = await screen.findByRole('button', { name: 'Reconnect speech' })
+  expect(audio.start).toHaveBeenCalledTimes(1)
+  fireEvent.click(retry)
+  await waitFor(() => expect(audio.start).toHaveBeenCalledTimes(2))
+  expect(screen.queryByRole('button', { name: 'Reconnect speech' })).toBeNull()
+})
+
 it('offers a chapter then a specific verse and only navigates after selection', async () => {
   useBibleSettingsStore.setState({ selectedVersionId: 1 })
   const initial = { bookNumber: 19, chapter: 23, verse: 1 }

@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { AlertTriangle, X } from 'lucide-react'
-import { Button } from '@heroui/react'
+import { Button, Tooltip } from '@heroui/react'
+import { useProjection } from '@renderer/contexts/ProjectionContext'
+import { isPresentationWorkspaceItem } from '@renderer/lib/presentation-media'
 import { useMediaProjectionStore } from '@renderer/stores/media-projection'
 import ReadinessIssueDrawer from './ReadinessIssueDrawer'
 
@@ -32,7 +34,30 @@ export default function PresenterHeader({ onExit }: PresenterHeaderProps): React
   const renderStatus = useMediaProjectionStore((state) => state.projectionRenderStatus)
   const readinessReport = useMediaProjectionStore((state) => state.lastReadinessReport)
   const playlist = useMediaProjectionStore((state) => state.playlist)
-  const transition = useMediaProjectionStore((state) => state.sourceTransition)
+  const currentIndex = useMediaProjectionStore((state) => state.currentIndex)
+  const current = playlist[currentIndex]
+  const { isProjectionOpen, sessionSummary } = useProjection()
+  const disconnected = sessionSummary.status === 'failed' || sessionSummary.status === 'closed'
+  const exitLabel = isProjectionOpen
+    ? t('fileExplorer.presenter.endAndReturn')
+    : current && isPresentationWorkspaceItem(current)
+      ? t('fileExplorer.presenter.backToEditor')
+      : t('fileExplorer.presenter.backToFiles')
+  const source = useMediaProjectionStore((state) => state.sourceTransition)
+  const sameItem = source && source.itemId === renderStatus?.itemId
+  const transition = sameItem && renderStatus?.status === 'failed' ? null : source
+  const showRenderStatus =
+    !disconnected &&
+    !(sameItem && renderStatus?.status === 'preparing') &&
+    (renderStatus?.status !== 'ready' ||
+      (sessionSummary.status === 'projecting' && sessionSummary.owner === 'media'))
+  const retry = (itemId: string): void => {
+    const state = useMediaProjectionStore.getState()
+    const index = state.playlist.findIndex((item) => item.id === itemId)
+    if (index < 0) return
+    if (index === state.currentIndex) state.retryCurrentProjection()
+    else void state.jumpTo(index)
+  }
   const pdf = useMediaProjectionStore((state) => state.typeStates?.pdf)
   const slide = useMediaProjectionStore((state) => state.typeStates?.presentation)
   const rendered = playlist.find((item) => item.id === renderStatus?.itemId)
@@ -41,7 +66,7 @@ export default function PresenterHeader({ onExit }: PresenterHeaderProps): React
       ? pdf.viewMode === 'scroll'
         ? Math.floor(pdf.scrollPage ?? 0) + 1
         : pdf.currentPage
-      : slide
+      : slide && rendered?.id === current?.id
         ? slide.slideIndex + 1
         : undefined
   const pendingIndex = playlist.findIndex((item) => item.id === transition?.itemId)
@@ -71,18 +96,26 @@ export default function PresenterHeader({ onExit }: PresenterHeaderProps): React
   return (
     <div className="relative flex min-h-12 shrink-0 items-center justify-between gap-2 px-3 py-1">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <Button
-          variant="ghost"
-          isIconOnly
-          data-testid="media-back-to-files"
-          onPress={onExit}
-          aria-label={t('common.close')}
-          className="text-foreground/70 hover:text-foreground"
-        >
-          <X size={20} />
-        </Button>
+        <Tooltip delay={250}>
+          <Button
+            variant="ghost"
+            isIconOnly
+            data-testid="media-back-to-files"
+            onPress={onExit}
+            aria-label={exitLabel}
+            className="text-foreground/70 hover:text-foreground"
+          >
+            <X size={20} />
+          </Button>
+          <Tooltip.Content placement="bottom">{exitLabel}</Tooltip.Content>
+        </Tooltip>
         <span className="text-foreground/70 text-lg font-mono">{formatElapsed(elapsed)}</span>
-        {renderStatus && !isEnded && (
+        {sessionSummary.status === 'failed' && !isEnded && (
+          <span role="status" className="text-xs text-foreground">
+            {t('fileExplorer.presenter.notSent')}
+          </span>
+        )}
+        {renderStatus && showRenderStatus && !isEnded && (
           <span role="status" className="min-w-0 break-words text-xs text-default-500">
             {t(
               `fileExplorer.presenter.projectionStatus.${renderStatus.status}`,
@@ -107,11 +140,7 @@ export default function PresenterHeader({ onExit }: PresenterHeaderProps): React
                     `fileExplorer.presenter.projectionFailure.${renderStatus.reason ?? 'render-failed'}`
                   )}
                 </span>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onPress={() => useMediaProjectionStore.getState().retryCurrentProjection()}
-                >
+                <Button size="sm" variant="ghost" onPress={() => retry(renderStatus.itemId)}>
                   {t('fileExplorer.presenter.retryProjection', 'Retry projection')}
                 </Button>
                 <Button
@@ -125,8 +154,9 @@ export default function PresenterHeader({ onExit }: PresenterHeaderProps): React
             )}
           </span>
         )}
-        {transition && !isEnded && (
-          <span role="status" className="min-w-0 text-xs text-warning">
+        {transition && !isEnded && (transition.status === 'failed' || !disconnected) && (
+          <span role="status" className="min-w-0 text-xs text-foreground">
+            {pendingIndex !== currentIndex && <>{t('fileExplorer.presenter.nextFile')} · </>}
             {t(`fileExplorer.presenter.projectionStatus.${transition.status}`)}
             <span className="inline-block max-w-44 truncate align-middle" title={transition.name}>
               {' '}
@@ -142,15 +172,7 @@ export default function PresenterHeader({ onExit }: PresenterHeaderProps): React
                   )}
                 </span>
                 {pendingIndex >= 0 && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onPress={() => {
-                      const state = useMediaProjectionStore.getState()
-                      if (pendingIndex === state.currentIndex) state.retryCurrentProjection()
-                      else void state.jumpTo(pendingIndex)
-                    }}
-                  >
+                  <Button size="sm" variant="ghost" onPress={() => retry(transition.itemId)}>
                     {t('fileExplorer.presenter.retryProjection')}
                   </Button>
                 )}

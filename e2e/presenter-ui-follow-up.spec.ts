@@ -52,7 +52,9 @@ test('formatting controls show selected and disabled states', async ({ page }) =
   await page.getByRole('menuitem', { name: 'Create Presentation', exact: true }).click()
   const font = page.getByRole('button', { name: 'Font family', exact: true })
   await expect(font).toBeDisabled()
-  await expect(font).toHaveCSS('opacity', '0.3')
+  await expect(font).toHaveCSS('opacity', '1')
+  await expect(font).toContainText('Select text to format')
+  await expect(font).toHaveCSS('cursor', 'not-allowed')
   await page.getByRole('button', { name: 'Text', exact: true }).click()
   await page
     .locator('.presentation-stage [data-slide-surface]')

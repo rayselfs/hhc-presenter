@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from '@testing-library/react'
+import { act, render, screen, fireEvent } from '@testing-library/react'
 import type { RenderResult } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { I18nextProvider } from 'react-i18next'
@@ -92,6 +92,19 @@ describe('PresetChips — applyPreset', () => {
 })
 
 describe('PresetChips — removePreset via right-click', () => {
+  it('undoes consecutive removals in original order without resetting the active timer', async () => {
+    const user = userEvent.setup()
+    renderWithI18n()
+    fireEvent.contextMenu(screen.getByRole('button', { name: '05:00' }))
+    fireEvent.contextMenu(screen.getByRole('button', { name: '10:00' }))
+    expect(useTimerStore.getState().presets).toEqual([SAMPLE_PRESETS[2]])
+    act(() => useTimerStore.setState({ status: 'running', remainingSeconds: 172 }))
+    await user.click(screen.getByRole('button', { name: 'Undo' }))
+    await user.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(useTimerStore.getState().presets).toEqual(SAMPLE_PRESETS)
+    expect(useTimerStore.getState().remainingSeconds).toBe(172)
+  })
+
   it('right-clicking chip directly calls removePreset with correct id', () => {
     const removePresetSpy = vi.fn()
     useTimerStore.setState({ removePreset: removePresetSpy } as never)

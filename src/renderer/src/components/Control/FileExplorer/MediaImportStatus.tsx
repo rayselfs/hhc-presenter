@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react'
+import { isFilesRoute } from '@renderer/lib/routes'
+import { useLayoutEffect, useRef } from 'react'
 import { Button } from '@heroui/react/button'
 import { toast } from '@heroui/react/toast'
 import { useTranslation } from 'react-i18next'
@@ -71,16 +72,29 @@ function ImportDescription(): React.JSX.Element {
   )
 }
 
-export function MediaImportStatus(): null {
+export function MediaImportStatus({ pathname }: { pathname: string }): null {
+  const origin = useRef(pathname)
   const current = useRef<{ key?: string; running: boolean; initialized: boolean }>({
     running: false,
     initialized: false
   })
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const presenting = pathname === '/media' || /^\/presentations(?:\/|$)/.test(pathname)
     const sync = (): void => {
       const state = useMediaImportStore.getState()
       const previous = current.current
+      const success = !state.running && state.total > 0 && state.total === state.succeeded
+      if (state.running && !previous.running) origin.current = pathname
+      if ((success && (!isFilesRoute(pathname) || origin.current !== pathname)) || presenting) {
+        const key = previous.key
+        previous.key = undefined
+        previous.initialized = false
+        previous.running = state.running
+        if (key) toast.close(key)
+        if (success) dismissImportResults()
+        return
+      }
       const started = state.running && !previous.running
       const finished = !state.running && previous.running
       const initialResult = !previous.initialized && state.total > 0
@@ -112,7 +126,7 @@ export function MediaImportStatus(): null {
     }
     sync()
     return useMediaImportStore.subscribe(sync)
-  }, [])
+  }, [pathname])
 
   return null
 }

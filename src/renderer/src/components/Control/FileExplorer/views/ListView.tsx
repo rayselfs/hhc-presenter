@@ -5,7 +5,7 @@ import { useVirtualizer } from '@tanstack/react-virtual'
 import { formatFileKind } from '@renderer/lib/format-file-kind'
 import type { SortField, SortDir } from '@renderer/stores/file-explorer'
 import { getFileIcon } from './getFileIcon'
-import type { GridViewItem } from './GridView'
+import { FavoriteButton, type GridViewItem } from './GridView'
 import { InlineRenameInput } from '../InlineRenameInput'
 import { splitFileName } from '@renderer/lib/file-naming'
 import { FileItemStatus } from '../FileItemStatus'
@@ -21,6 +21,7 @@ export interface ListViewProps {
   onItemClick: (id: string, event: React.MouseEvent) => void
   onItemDoubleClick: (id: string, event: React.MouseEvent) => void
   onItemContextMenu: (id: string, event: React.MouseEvent) => void
+  onItemFavoriteToggle?: (id: string) => void
   renamingItemId?: string | null
   onRenameSubmit?: (id: string, baseName: string) => boolean | void | Promise<boolean | void>
   onRenameCancel?: () => void
@@ -46,6 +47,7 @@ export const ListView = React.memo(function ListView({
   onItemClick,
   onItemDoubleClick,
   onItemContextMenu,
+  onItemFavoriteToggle,
   renamingItemId,
   onRenameSubmit,
   onRenameCancel,
@@ -105,19 +107,6 @@ export const ListView = React.memo(function ListView({
     estimateSize: () => 40,
     overscan: 3
   })
-
-  if (items.length === 0) {
-    return (
-      <div className="flex h-full flex-col items-center justify-center text-center p-4">
-        <h3 className="text-lg font-medium text-foreground">
-          {t('fileExplorer.empty.title', 'No files yet')}
-        </h3>
-        <p className="text-sm text-default-400 mt-1">
-          {t('fileExplorer.empty.description', 'Upload files to get started')}
-        </p>
-      </div>
-    )
-  }
 
   return (
     <div className="flex flex-col h-full">
@@ -203,7 +192,8 @@ export const ListView = React.memo(function ListView({
               <div
                 data-file-item
                 data-item-id={item.id}
-                className={`flex items-center rounded-md px-3 py-2 cursor-default transition-colors hover:bg-content2/60 ${
+                tabIndex={-1}
+                className={`group flex items-center rounded-md px-3 py-2 cursor-default transition-colors hover:bg-content2/60 ${
                   item.isSelected ? 'bg-surface' : ''
                 }`}
                 onClick={(e) => onItemClick(item.id, e)}
@@ -254,6 +244,9 @@ export const ListView = React.memo(function ListView({
                     >
                       {item.name}
                     </div>
+                    {item.isFolder && onItemFavoriteToggle && (
+                      <FavoriteButton item={item} onToggle={onItemFavoriteToggle} />
+                    )}
                     <FileItemStatus
                       personalStatus={item.personalStatus}
                       variant="badge"

@@ -43,6 +43,7 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
+  --color-control-accent: oklch(0.54 0.19 255);
   --font-sans: 'Inter Variable', 'Noto Sans TC Variable', sans-serif;
 }
 

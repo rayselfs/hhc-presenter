@@ -9,9 +9,7 @@ import TimerControls from '@renderer/components/Control/Timer/TimerControls'
 import TimeAdjustment from '@renderer/components/Control/Timer/TimeAdjustment'
 import PresetChips from '@renderer/components/Control/Timer/PresetChips'
 import { useProjection } from '@renderer/contexts/ProjectionContext'
-import { useKeyboardShortcuts } from '@renderer/hooks/useKeyboardShortcuts'
-import { SHORTCUTS } from '@renderer/config/shortcuts'
-import { getTimerProjectionPayloads, startTimerProjection } from '@renderer/lib/projection-actions'
+import { getTimerProjectionPayloads } from '@renderer/lib/projection-actions'
 import { toast } from '@heroui/react/toast'
 import { useTranslation } from 'react-i18next'
 
@@ -29,11 +27,12 @@ export default function TimerPage(): React.JSX.Element {
   const timerStatus = useTimerStore((s) => s.status)
   const setDuration = useTimerStore((s) => s.setDuration)
 
+  const stopwatchActive = useStopwatchStore((s) => s.status !== 'stopped')
   const swFormattedTime = useStopwatchStore(selectFormattedTime)
 
-  const { claimProjection, isProjectionOpen, startProjection, send } = useProjection()
+  const { claimProjection, isProjectionOpen, send } = useProjection()
 
-  const isTimerActive = timerStatus === 'running' || timerStatus === 'paused'
+  const isTimerActive = mode === 'stopwatch' ? stopwatchActive : timerStatus !== 'stopped'
   const isTimerActiveRef = useRef(isTimerActive)
   useEffect(() => {
     isTimerActiveRef.current = isTimerActive
@@ -57,31 +56,6 @@ export default function TimerPage(): React.JSX.Element {
     for (const [channel, payload] of getTimerProjectionPayloads()) send(channel, payload)
   }, [isProjectionOpen, claimProjection, send])
 
-  useKeyboardShortcuts([
-    {
-      config: SHORTCUTS.TIMER.TOGGLE,
-      handler: () => {
-        const { status, start, pause } = useTimerStore.getState()
-        if (status === 'running') {
-          pause()
-          return
-        }
-        if (status === 'stopped' || status === 'paused') {
-          startTimerProjection({ startProjection }).catch(() => {})
-          start()
-        }
-      },
-      preventDefault: true
-    },
-    {
-      config: SHORTCUTS.TIMER.RESET,
-      handler: () => {
-        useTimerStore.getState().reset()
-      },
-      preventDefault: true
-    }
-  ])
-
   const displayValues = getDisplayValues({
     phase,
     remainingSeconds,
@@ -99,8 +73,9 @@ export default function TimerPage(): React.JSX.Element {
         <>
           <div className="w-18 shrink-0 max-lg:hidden" />
           <div className="flex flex-col items-center gap-4 flex-1">
-            <div className="flex flex-col items-center gap-4 lg:scale-125 lg:origin-top">
+            <div className="flex flex-col items-center gap-4 lg:[@media(min-height:700px)]:scale-125 lg:origin-top">
               <TimerDisplay
+                className="max-w-[max(10rem,calc(100dvh-18rem))] max-h-[max(10rem,calc(100dvh-18rem))]"
                 progress={progress}
                 mainDisplay={displayValues.mainDisplay}
                 subDisplay={displayValues.subDisplay}
@@ -121,7 +96,7 @@ export default function TimerPage(): React.JSX.Element {
 
       {mode === 'stopwatch' && (
         <div className="flex flex-col items-center gap-4 flex-1 w-full">
-          <div className="flex flex-col items-center gap-4 lg:scale-125 lg:origin-top">
+          <div className="flex flex-col items-center gap-4 lg:[@media(min-height:700px)]:scale-125 lg:origin-top">
             <StopwatchDisplay formattedTime={swFormattedTime} />
             <TimerControls mode="stopwatch" />
           </div>

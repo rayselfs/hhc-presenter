@@ -159,3 +159,83 @@ it('anchors scroll to a Unicode character across differently wrapped viewports',
     else Reflect.deleteProperty(Range.prototype, 'getBoundingClientRect')
   }
 })
+
+it('groups the masthead and byline without changing highlights or the paper layout', () => {
+  const fixed = (name: string, text: string): BulletinPage['blocks'][number] => ({
+    id: name,
+    kind: 'heading' as const,
+    fragments: [{ sentenceId: 'canonical-' + name, start: 0, text }]
+  })
+  const article: BulletinPage = {
+    id: 'cover',
+    label: '封面',
+    blocks: [
+      fixed('date', 'Date'),
+      fixed('issueNumber', 'Issue'),
+      fixed('title', 'Title'),
+      fixed('masthead', 'Weekly'),
+      {
+        id: 'topic',
+        kind: 'heading',
+        fragments: [{ sentenceId: 'title', start: 0, text: 'Topic' }]
+      },
+      fixed('speakerSeparator', '~'),
+      {
+        id: 'person',
+        kind: 'paragraph',
+        fragments: [{ sentenceId: 'author', start: 0, text: 'Author' }]
+      }
+    ]
+  }
+  const { container } = render(
+    <BulletinPageView
+      page={article}
+      layout="reading"
+      fontScale={1}
+      highlights={[{ sentenceId: 'author', start: 0, end: 3 }]}
+    />
+  )
+  expect(
+    Array.from(container.querySelectorAll('[data-reading-kind]'), (x) =>
+      x.getAttribute('data-reading-kind')
+    )
+  ).toEqual(['masthead', 'title', 'issueNumber', 'date', 'topic'])
+  expect(container.querySelector('.bulletin-topic-title')?.textContent).toBe('Topic')
+  expect(container.querySelector('mark')?.textContent).toBe('Aut')
+  expect(article.blocks[0].id).toBe('date')
+})
+
+it('uses paragraph indents and stanza spacing independently of the printed line geometry', () => {
+  const style = {
+    fontSize: 10,
+    lineHeight: 14,
+    letterSpacing: 0,
+    align: 'justify' as const,
+    indent: 1,
+    firstLineIndent: -1,
+    spaceBefore: 0,
+    spaceAfter: 0,
+    sourceLine: false
+  }
+  const reading: BulletinPage = {
+    ...page,
+    blocks: [
+      { ...page.blocks[0], kind: 'paragraph', readingTypography: style },
+      { ...page.blocks[1], kind: 'lyrics', box: { x: 0, y: 0.4, width: 1, height: 0.02 } },
+      {
+        id: 'c',
+        kind: 'lyrics',
+        box: { x: 0, y: 0.5, width: 1, height: 0.02 },
+        fragments: [{ sentenceId: 's3', start: 0, text: 'Line' }]
+      }
+    ]
+  }
+  const { container } = render(
+    <BulletinPageView page={reading} layout="reading" fontScale={1} highlights={[]} />
+  )
+  expect(container.querySelector('[data-slot-id="a"]')).toHaveStyle({
+    paddingInlineStart: '1em',
+    textIndent: '-1em'
+  })
+  expect(container.querySelector('[data-slot-id="c"]')).toHaveAttribute('data-verse-gap')
+})

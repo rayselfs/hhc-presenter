@@ -135,13 +135,22 @@ export default function CameraWorkspacePage(): React.JSX.Element {
       <div className="flex shrink-0 justify-center">
         <Button
           type="button"
-          variant="danger"
+          variant="primary"
+          aria-description={!state.capturing ? t('camera.empty') : undefined}
           className="min-h-11 rounded-full px-6 font-semibold"
           isDisabled={!state.capturing || projecting}
           onPress={() => void startProjection('camera')}
         >
           <Monitor size={16} aria-hidden="true" />
-          {t(projecting ? 'camera.presenting' : 'camera.present')}
+          {t(
+            !projecting || !state.capturing
+              ? 'camera.present'
+              : state.connection === 'live'
+                ? 'camera.presenting'
+                : state.connection === 'unavailable'
+                  ? 'camera.disconnected'
+                  : 'camera.connecting'
+          )}
         </Button>
       </div>
       {state.error && (

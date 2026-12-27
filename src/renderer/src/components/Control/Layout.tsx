@@ -138,6 +138,9 @@ export default function Layout(): React.JSX.Element {
                         ) : fullWorkspace ? null : (
                           <Header />
                         )}
+                        {(fullWorkspace || isPresentationWorkspace) && (
+                          <ProjectionRecoveryNotice mediaWorkspace={isMediaWorkspace} />
+                        )}
                         <main
                           className={
                             isPresentationWorkspace || fullWorkspace
@@ -167,7 +170,6 @@ export default function Layout(): React.JSX.Element {
                     <TimerProjectionBridge />
                     <MediaProjectionBridge onHhcAccessRevoked={handleHhcProjectionAccessRevoked} />
                     <LanRemoteBridge />
-                    <ProjectionRecoveryNotice mediaWorkspace={isMediaWorkspace} />
                   </ConfirmDialogProvider>
                 </ContextMenuProvider>
               </CameraSessionProvider>

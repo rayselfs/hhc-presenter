@@ -1,4 +1,6 @@
 .music-workbench {
+  container-type: inline-size;
+  --matrix-min-width: 990px;
   --edge: #18191a;
   --panel: #37383b;
   --rim: #4b4d50;
@@ -116,7 +118,7 @@
 .mp-top,
 .mp-body,
 .mp-bottom {
-  min-width: 990px;
+  min-width: var(--matrix-min-width);
 }
 .mp-top,
 .mp-browser,
@@ -278,6 +280,21 @@
   padding: 0 8px;
   max-width: 200px;
 }
+.mp-sub .mp-enable {
+  position: sticky;
+  right: 5px;
+  flex: none;
+}
+.mp-sub:has(.mp-enable) .mp-spacer {
+  min-width: max(0px, var(--matrix-min-width) - 100cqw);
+}
+.mp-sub:has(.mp-enable) button {
+  flex-shrink: 0;
+}
+.mp-sub:has(.mp-enable) b {
+  min-width: 64px;
+  flex-shrink: 3;
+}
 .mp-warning {
   background: #ffcb73;
   color: #341d00;
@@ -289,7 +306,7 @@
   display: grid;
   gap: 2px;
   grid-template-columns: repeat(8, minmax(0, 1fr)) minmax(82px, 1.08fr);
-  grid-template-rows: 26px repeat(8, minmax(26px, 1fr)) 23px clamp(136px, 20vh, 218px);
+  grid-template-rows: 26px repeat(8, minmax(26px, 1fr)) 24px clamp(136px, 20vh, 218px);
   background: var(--edge);
   overflow: auto;
 }
@@ -448,8 +465,16 @@
 }
 .music-workbench .mp-switches button {
   padding: 1px 6px;
-  min-height: 20px;
+  min-width: 24px;
+  min-height: 24px;
   font-weight: 650;
+}
+.mp-strip .mp-switches {
+  margin-block: -2px;
+}
+.music-workbench :is(.mp-switches button, .mp-trackstop):focus-visible {
+  outline-color: var(--text);
+  box-shadow: inset 0 0 0 3px var(--edge);
 }
 .mp-switches button[aria-pressed='true'] {
   background: #ffc35e;

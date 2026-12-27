@@ -1,4 +1,3 @@
-import { useTranslation } from 'react-i18next'
 import TimerRing from './TimerRing'
 import TimeInputPopover from './TimeInputPopover'
 
@@ -33,28 +32,25 @@ export default function TimerDisplay({
   className,
   digitClassName
 }: TimerDisplayProps): React.JSX.Element {
-  const { t } = useTranslation()
   const isWarning = phase === 'warning'
   const isOvertime = phase === 'overtime'
   const useCustomColor = (isWarning || isOvertime) && warningColor
 
   const innerContent = isOvertime ? overtimeDisplay || '00:00' : mainDisplay
 
-  const digitButton = (
-    <button
-      type="button"
+  const digits = (
+    <span
       className={[
-        'timer-digits bg-transparent border-0 p-0 focus:outline-none',
+        'timer-digits block',
         'text-[32cqi] leading-none tabular-nums',
         isWarning && !warningColor ? 'text-danger' : '',
         canEditTime ? 'hover:opacity-80 cursor-pointer' : 'pointer-events-none',
         digitClassName
       ].join(' ')}
       style={useCustomColor ? { color: warningColor } : undefined}
-      aria-label={canEditTime ? t('timer.inputDialog.title') : undefined}
     >
       {innerContent}
-    </button>
+    </span>
   )
 
   return (
@@ -68,9 +64,9 @@ export default function TimerDisplay({
     >
       <div className="relative flex flex-col items-center">
         {canEditTime && onTimeConfirm ? (
-          <TimeInputPopover onConfirm={onTimeConfirm}>{digitButton}</TimeInputPopover>
+          <TimeInputPopover onConfirm={onTimeConfirm}>{digits}</TimeInputPopover>
         ) : (
-          digitButton
+          digits
         )}
         {!isOvertime && subDisplay && (
           <span className="absolute top-[85%] timer-digits text-[14cqi] text-default-500">

@@ -81,6 +81,7 @@ export function isBulletinView(value: unknown): value is BulletinProjectionView 
         (block.sourceBlockId === undefined || typeof block.sourceBlockId === 'string') &&
         (block.box === undefined || isPaperBox(block.box)) &&
         (block.typography === undefined || isPaperType(block.typography)) &&
+        (block.readingTypography === undefined || isPaperType(block.readingTypography)) &&
         (block.decoration === undefined ||
           block.decoration === 'rule' ||
           block.decoration === 'frame') &&
@@ -97,6 +98,8 @@ export function isBulletinView(value: unknown): value is BulletinProjectionView 
             record(fragment) &&
             typeof fragment.sentenceId === 'string' &&
             offset(fragment.start) &&
+            (fragment.readingScripture === undefined ||
+              typeof fragment.readingScripture === 'boolean') &&
             (fragment.role === undefined || isFontRole(fragment.role)) &&
             (fragment.fontSize === undefined ||
               (typeof fragment.fontSize === 'number' &&

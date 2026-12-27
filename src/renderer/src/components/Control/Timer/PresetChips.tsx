@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'react'
+import type { TimerPreset } from '@shared/types/timer'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@heroui/react/button'
 import { Plus } from 'lucide-react'
@@ -26,6 +28,13 @@ export default function PresetChips({ className }: PresetChipsProps): React.JSX.
   const removePreset = useTimerStore((s) => s.removePreset)
   const addPreset = useTimerStore((s) => s.addPreset)
 
+  const [removed, setRemoved] = useState<{ preset: TimerPreset; index: number }[]>([])
+  useEffect(() => {
+    if (!removed.length) return
+    const timeout = window.setTimeout(() => setRemoved([]), 7000)
+    return () => window.clearTimeout(timeout)
+  }, [removed])
+
   const isRunning = status !== 'stopped'
   const hasDuplicate = presets.some((p) => p.durationSeconds === totalDuration)
 
@@ -38,12 +47,25 @@ export default function PresetChips({ className }: PresetChipsProps): React.JSX.
   const handleContextMenu = (e: React.MouseEvent, presetId: string): void => {
     e.preventDefault()
     if (isRunning) return
+    const index = presets.findIndex((p) => p.id === presetId)
+    setRemoved([...removed, { preset: presets[index], index }])
     removePreset(presetId)
+  }
+
+  const last = removed.at(-1)
+  const undo = (): void => {
+    if (!last) return
+    if (!presets.some((p) => p.durationSeconds === last.preset.durationSeconds)) {
+      const restored = [...presets]
+      restored.splice(last.index, 0, last.preset)
+      useTimerStore.setState({ presets: restored })
+    }
+    setRemoved(removed.slice(0, -1))
   }
 
   return (
     <div className={className}>
-      <div className="flex flex-col items-stretch gap-3 w-18">
+      <div className="flex flex-wrap gap-3 lg:w-18 lg:flex-col">
         {presets.map((preset) => (
           <Button
             key={preset.id}
@@ -69,6 +91,14 @@ export default function PresetChips({ className }: PresetChipsProps): React.JSX.
           <Plus className="size-4" />
         </Button>
       </div>
+      {last && (
+        <div role="status" className="mt-2 text-center text-xs lg:w-18">
+          <span>{t('timer.presetRemoved', { time: last.preset.name })}</span>
+          <Button size="sm" variant="outline" className="mx-1 mt-1" onPress={undo}>
+            {t('presentationWorkspace.undo')}
+          </Button>
+        </div>
+      )}
     </div>
   )
 }

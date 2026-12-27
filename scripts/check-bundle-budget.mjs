@@ -4,7 +4,6 @@ import { join } from 'node:path'
 
 const outputDir = join(process.cwd(), 'out', 'renderer')
 const assetsDir = join(outputDir, 'assets')
-// Shared Chinese normalization is embedded in both the renderer and search Worker.
 const MAX_PRECACHE_BYTES = 5.25 * 1024 * 1024
 const MAX_FONT_ASSETS_BYTES = 10 * 1024 * 1024
 const MAX_JS_CHUNK_BYTES = 2.25 * 1024 * 1024
@@ -24,6 +23,9 @@ const serviceWorker = await readFile(join(outputDir, 'sw.js'), 'utf8')
 const precacheUrls = new Set(
   Array.from(serviceWorker.matchAll(/url:"([^"]+)"/g), (match) => match[1])
 )
+if ([...precacheUrls].filter((url) => /assets\/opencc-phrases-.*\.js$/.test(url)).length !== 1) {
+  throw new Error('Expected one shared, offline OpenCC dictionary')
+}
 let precacheBytes = 0
 for (const url of precacheUrls) {
   const filePath = join(outputDir, url.replace(/^\//, ''))

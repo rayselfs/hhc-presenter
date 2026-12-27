@@ -1,0 +1,157 @@
+/* Match the website's easy edition. Keep print geometry and operator chrome independent. */
+@font-face {
+  font-family: 'Presenter Weekly Serif';
+  src: url('./fonts/body.woff2') format('woff2');
+  ascent-override: 88%;
+  descent-override: 12%;
+  line-gap-override: 0%;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Presenter Weekly Serif';
+  src: url('./fonts/body-bold.woff2') format('woff2');
+  font-weight: 700;
+  ascent-override: 88%;
+  descent-override: 12%;
+  line-gap-override: 0%;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Presenter Weekly Scripture';
+  src: url('./fonts/scripture.woff2') format('woff2');
+  ascent-override: 88%;
+  descent-override: 12%;
+  line-gap-override: 0%;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'HHC Weekly Symbols';
+  src: url('./fonts/symbol.woff2') format('woff2');
+  ascent-override: 88%;
+  descent-override: 12%;
+  line-gap-override: 0%;
+  font-display: swap;
+}
+
+.bulletin-reading {
+  --reader-serif: 'Presenter Weekly Serif', 'Noto Serif CJK TC', 'Songti TC', 'PMingLiU', serif;
+  margin: auto;
+  /* 48em × 16px, with 32px section and 20px article padding per side. */
+  max-inline-size: 768px;
+  padding: 36px calc(clamp(12px, 4cqw, 32px) + 20px);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  line-height: 1.8;
+  font-family: var(--reader-serif);
+  text-rendering: geometricPrecision;
+  letter-spacing: normal;
+}
+.bulletin-reading:lang(zh-Hans) {
+  --reader-serif: 'Presenter Weekly Serif', 'Noto Serif CJK SC', 'Songti SC', 'SimSun', serif;
+}
+@media (width < 1024px) {
+  .bulletin-reading {
+    max-inline-size: 704px;
+  }
+}
+@media (width < 768px) {
+  .bulletin-reading {
+    padding: 16px calc(clamp(12px, 4cqw, 32px) + 16px);
+  }
+}
+.bulletin-reading[data-audience] {
+  max-inline-size: 42.667em;
+  padding: 1em min(2.889em, 5cqw);
+}
+.bulletin-reading [data-font-role='scripture'] {
+  font: inherit;
+  font-family: 'Presenter Weekly Scripture', 'Kaiti TC', 'KaiTi', 'DFKai-SB', serif;
+  font-size: calc(1em + 1px);
+}
+.bulletin-reading [data-font-role='symbol'] {
+  font-family: 'HHC Weekly Symbols', var(--reader-serif);
+}
+.bulletin-reading [data-slot-id] {
+  margin-block-end: 0.6em;
+}
+.bulletin-reading [data-reading-kind='heading'] {
+  font-size: 1.333em;
+  line-height: 1.5;
+  margin-block: 1.125em 0.5em;
+  font-weight: 700;
+}
+.bulletin-reading [data-reading-kind='masthead'] {
+  text-align: center;
+  font-size: 1.45em;
+  font-weight: 900;
+  line-height: 1.5;
+  letter-spacing: 0.08em;
+  border-block: 3px double;
+}
+.bulletin-reading [data-reading-kind='title'] {
+  font-size: 1.556em;
+  font-weight: 700;
+  line-height: 1.5;
+  padding: 0.3em 0.5em;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+.bulletin-reading [data-reading-kind='subtitle'] {
+  font-size: 1.222em;
+  line-height: 1.5;
+}
+.bulletin-reading [data-reading-kind='issueNumber']:has(+ [data-reading-kind='date']),
+.bulletin-reading [data-reading-kind='issueNumber'] + [data-reading-kind='date'] {
+  display: inline-block;
+  vertical-align: baseline;
+  width: 50%;
+}
+.bulletin-reading [data-reading-kind='date'] {
+  text-align: end;
+}
+.bulletin-reading [data-reading-kind='visionFellowship'] {
+  margin-inline-start: 1em;
+}
+.bulletin-reading [data-reading-kind='visionCommitment'] {
+  margin-inline-start: 2em;
+}
+.bulletin-reading [data-divider] {
+  border-block-start: 1px solid #d7d2cb;
+  padding-block-start: var(--divider-gap, 1.5em);
+  margin-block-start: var(--divider-gap, 1.5em);
+}
+.bulletin-reading [data-reading-kind='heading'][data-divider] {
+  --divider-gap: 1.125em;
+}
+.bulletin-reading [data-reading-kind='contact'] {
+  border-block-start: 1px solid;
+  font-size: 0.9em;
+}
+.bulletin-reading [data-reading-kind='topic'] {
+  margin-block: 1.5em 0.8em;
+}
+.bulletin-reading [data-reading-kind='topic'] h2 {
+  display: inline;
+  font-weight: 400;
+}
+.bulletin-reading .bulletin-topic-title {
+  display: inline-block;
+  max-width: 100%;
+  font-size: 1.167em;
+  border: 1px solid;
+  padding: 0.1em 0.25em;
+  line-height: 1.5;
+  margin-inline-end: 0.35em;
+}
+.bulletin-reading [data-reading-kind='song'] {
+  font-size: 1.167em;
+  line-height: 1.5;
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
+  margin-block-end: 0.686em;
+}
+.bulletin-reading [data-reading-kind='lyrics'] {
+  margin-block: 0;
+}
+.bulletin-reading [data-verse-gap] {
+  padding-block-start: 1em;
+}

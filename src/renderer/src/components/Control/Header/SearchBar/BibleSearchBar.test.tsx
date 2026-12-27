@@ -79,6 +79,23 @@ describe('BibleSearchBar', () => {
     expect(input).toHaveClass('opacity-0')
   })
 
+  it('disables hidden input, respects composition and restores focus on Escape', () => {
+    render(<BibleSearchBar />)
+    const toggle = screen.getByRole('button')
+    const input = screen.getByPlaceholderText('bible.search.placeholder')
+    expect(input).toBeDisabled()
+    fireEvent.click(toggle)
+    expect(input).toHaveFocus()
+    fireEvent.change(input, { target: { value: '約' } })
+    fireEvent.keyDown(input, { key: 'Escape', isComposing: true })
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
+    expect(input).toHaveValue('約')
+    expect(mockSearch).not.toHaveBeenCalled()
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(input).toBeDisabled()
+    expect(toggle).toHaveFocus()
+  })
+
   it('is disabled when index is not ready', () => {
     mockIsIndexReady = false
     render(<BibleSearchBar />)

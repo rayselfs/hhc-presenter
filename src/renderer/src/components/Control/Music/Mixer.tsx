@@ -50,7 +50,7 @@ export function MixSwitches({ index, label }: { index: number; label: string }):
         <button
           key={mode}
           aria-label={t(mode === 'mute' ? 'music.mute' : 'music.solo') + ' ' + label}
-          title={t(mode === 'mute' ? 'music.mute' : 'music.solo')}
+          title={t(mode === 'mute' ? 'music.mute' : 'music.solo') + ' · Enter / Space'}
           aria-pressed={(mode === 'mute' ? mute : solo)?.includes(index) ?? false}
           onClick={() => engine?.toggleMix(mode, index)}
         >

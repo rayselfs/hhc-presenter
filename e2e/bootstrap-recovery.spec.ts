@@ -27,3 +27,35 @@ test('retries a failed initial IndexedDB open and reaches the control workspace'
   await expect(page.getByTestId('btn-start')).toBeVisible()
   await expect(page.getByText('Synthetic initial open failure')).not.toBeVisible()
 })
+
+test('returns past two failed modules and retries a real chunk without resetting the workspace', async ({
+  page
+}) => {
+  let blocked = true
+  let requests = 0
+  await page.route(/\/(Favorites|Trash)Page-[\w-]+\.js/, (route) => {
+    requests++
+    return blocked ? route.abort() : route.continue()
+  })
+  await page.goto('/')
+  await completeOnboarding(page)
+  await page.locator('a[href="#/files"]').click()
+  const upload = page.locator('input[type=file]').first()
+  await expect(upload).toBeAttached()
+  for (const path of ['favorites', 'trash']) {
+    await page.locator(`a[href="#/${path}"]`).click()
+    await expect(page.locator('code')).toContainText('module')
+  }
+  await page.getByRole('button', { name: 'Return to a safe page' }).click()
+  await expect(upload).toBeAttached()
+  await expect(page).toHaveURL(/#\/files$/)
+  await page.locator('a[href="#/favorites"]').click()
+  await expect(page.locator('code')).toContainText('module')
+  blocked = false
+  const previous = requests
+  const start = await page.evaluate(() => performance.timeOrigin)
+  await page.getByRole('button', { name: 'Try again' }).click()
+  await expect(page.locator('main a[href="#/files"]')).toBeVisible()
+  expect(requests).toBeGreaterThan(previous)
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(start)
+})

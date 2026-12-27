@@ -207,20 +207,74 @@ test('folder context paste target', async ({ page }) => {
     await page.locator('[data-item-id="box"]').first().dblclick()
   await expect(page.getByText('Alpha.txt', { exact: true }).first()).toBeVisible()
 })
-test('LAN mobile UI on an insecure HTTP test origin', async ({ page }) => {
+test('LAN mobile UI confirms only matching commands and never replays on reconnect', async ({
+  page
+}) => {
   let sent = 0
+  let offline = false
+  let initializing = true
+  const snapshot = {
+    revision: 1,
+    presentation: { currentName: 'Intro', currentIndex: 0, total: 2 },
+    projection: { isOpen: true, source: 'bible' },
+    timer: { status: 'running', remainingSeconds: 62 },
+    stopwatch: { status: 'stopped', elapsedMs: 0 }
+  }
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.setViewportSize({ width: 390, height: 844 })
   await page.route('**/*', async (r) => {
     const path = new URL(r.request().url()).pathname
     if (path === '/')
       return r.fulfill({ contentType: 'text/html', body: getLanRemoteMobileHtml('fixture') })
-    if (path === '/command') sent++
-    await r.fulfill({ json: { ok: true } })
+    if (path === '/state') {
+      if (initializing)
+        return r.fulfill({
+          json: { snapshot: { revision: 0, timer: { status: '' }, stopwatch: { status: '' } } }
+        })
+      return offline ? r.abort() : r.fulfill({ json: { snapshot } })
+    }
+    if (path !== '/command') return r.abort()
+    sent++
+    const { requestId } = r.request().postDataJSON()
+    if (sent === 1) {
+      await gate
+      return r.fulfill({ json: { requestId: 'other', status: 'accepted' } })
+    }
+    if (sent === 2)
+      return r.fulfill({ json: { requestId, status: 'rejected', reason: 'renderer-timeout' } })
+    return r.fulfill({ json: { requestId, status: 'accepted' } })
   })
   await page.goto('http://presenter.invalid/')
-  await expect(page.locator('#state')).toContainText('true')
+  await expect(page.getByRole('button', { name: 'Next' })).toBeDisabled()
+  await expect(page.locator('#state')).toHaveText('Waiting for Presenter')
+  initializing = false
+  await expect(page.locator('#state')).toContainText('Scripture')
+  await expect(page.locator('#state')).toContainText('Intro · Timer 1:02 Running')
   expect(await page.evaluate(() => isSecureContext)).toBe(false)
-  await page.getByRole('button', { name: 'Next' }).click()
+  const next = page.getByRole('button', { name: 'Next' })
+  const ack = page.getByRole('status')
+  await next.click()
+  await expect(ack).toHaveText('Next · Waiting for confirmation')
+  await expect(next).toBeDisabled()
+  await next.dispatchEvent('click')
   await expect.poll(() => sent).toBe(1)
+  release()
+  await expect(ack).toHaveText('Next · Unconfirmed')
+  await page.setViewportSize({ width: 844, height: 390 })
+  await next.click()
+  await expect(ack).toContainText('Timed out')
+  offline = true
+  await expect(page.locator('#state')).toHaveText('Disconnected')
+  await expect(next).toBeDisabled()
+  offline = false
+  await expect(next).toBeEnabled()
+  expect(sent).toBe(2)
+  await expect(ack).toContainText('Timed out')
+  await next.click()
+  await expect(ack).toHaveText('Next · Accepted by Presenter')
 })
 test('retry a failed image preview', async ({ page, context }) => {
   await prepare(page)

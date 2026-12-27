@@ -152,13 +152,13 @@ export default function SpeechRecognitionCard(): React.JSX.Element {
             {statusText}
           </p>
         </div>
-        {unavailable && !loading && (
+        {error && contentReady && status === 'idle' && (
           <button
             type="button"
-            className="shrink-0 text-sm text-accent"
-            onClick={() => void useBibleStore.getState().retry()}
+            className="min-h-8 min-w-6 rounded-lg px-2 text-sm font-medium text-foreground underline hover:bg-default focus-visible:outline-2 focus-visible:outline-accent"
+            onClick={() => void start()}
           >
-            {t('localSpeech.retryBible')}
+            {t('localSpeech.retrySpeech')}
           </button>
         )}
         <button

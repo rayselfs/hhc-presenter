@@ -88,3 +88,34 @@ export function readingBlocks(page: BulletinPage): BulletinBlock[] {
     )
   return result
 }
+
+// Classify the merged block, not the paper line, to preserve the original selection anchors.
+export function readingKind(block: BulletinBlock, next?: BulletinBlock): string {
+  const key = fixed(block)
+  if (coverOrder.includes(key) || key === 'contact') return key
+  if (block.kind === 'heading' && !key) {
+    return next?.kind === 'lyrics' ? 'song' : 'topic'
+  }
+  return block.kind ?? 'paragraph'
+}
+
+export function readingStyle(block: BulletinBlock): React.CSSProperties | undefined {
+  if (block.kind !== 'paragraph' || fixed(block)) return
+  const style = block.readingTypography ?? block.typography
+  if (!style) return { textAlign: 'justify' }
+  // Hanging indents must never escape the start of the reading column.
+  const indent = Math.min(2, style.indent)
+  return {
+    textAlign: style.align,
+    paddingInlineStart: indent + 'em',
+    textIndent: Math.max(-indent, Math.min(2, style.firstLineIndent)) + 'em',
+    marginBlockStart: Math.max(0, Math.min(2, style.spaceBefore)) + 'em',
+    marginBlockEnd: Math.max(0.6, Math.min(2, style.spaceAfter)) + 'em'
+  }
+}
+
+export function hasStanzaGap(previous: BulletinBlock | undefined, block: BulletinBlock): boolean {
+  if (previous?.kind !== 'lyrics' || block.kind !== 'lyrics' || !previous.box || !block.box)
+    return false
+  return block.box.y - previous.box.y > 2 * Math.max(block.box.height, previous.box.height)
+}

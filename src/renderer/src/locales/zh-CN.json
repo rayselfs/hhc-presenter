@@ -16,6 +16,12 @@
     "description": "专为教会聚会设计的投影系统。"
   },
   "nav": {
+    "signIn": "登录后即可查询使用权限。",
+    "checking": "正在确认使用权限…",
+    "offline": "无法确认身份，请检查连接。",
+    "noCloudAccess": "请联系管理员开通云端权限。",
+    "noEditions": "此账户目前没有可读取的周报。",
+    "weeklyUnavailable": "暂时无法确认周报权限，请稍后再试。",
     "bulletins": "周报",
     "cloudFiles": "云端文件",
     "sharedFiles": "与我分享",
@@ -45,6 +51,7 @@
     "children": "儿童版"
   },
   "welcome": {
+    "projectionHint": "开始倒计时时会尝试打开投影窗口。",
     "title": "欢迎使用 HHC 投影系统",
     "subtitle": "让我们设置您的偏好",
     "language": "语言",
@@ -52,6 +59,16 @@
     "confirm": "开始使用"
   },
   "timer": {
+    "bothLabel": "倒计时与时钟",
+    "modeHint": "左右方向键切换计时模式",
+    "startProjection": "开始倒计时并尝试投影",
+    "resumeProjection": "继续倒计时并尝试投影",
+    "startStopwatchProjection": "开始秒表并尝试投影",
+    "resumeStopwatchProjection": "继续秒表并尝试投影",
+    "takeover": "返回计时器会切换投影",
+    "presetRemoved": "已移除 {{time}}",
+    "plusSeconds": "增加 {{seconds}} 秒",
+    "subtractSeconds": "减少 {{seconds}} 秒",
     "title": "计时器",
     "mode": {
       "timer": "计时",
@@ -93,8 +110,8 @@
       "exceedsMax": "最长时间为 59:59",
       "confirm": "设定"
     },
-    "addTime": "+{{seconds}}",
-    "removeTime": "-{{seconds}}",
+    "addTime": "+{{seconds}} 秒",
+    "removeTime": "−{{seconds}} 秒",
     "startStopwatch": "开始秒表",
     "pauseStopwatch": "暂停秒表",
     "resumeStopwatch": "继续秒表",
@@ -116,6 +133,7 @@
       "selectBook": "选择书卷查看经文"
     },
     "selector": {
+      "choosePassage": "选择书卷和章节",
       "title": "选择经文",
       "selectVersion": "选择圣经版本",
       "bookAbbr": "书",
@@ -170,7 +188,7 @@
     },
     "errors": {
       "loadFailed": "加载失败",
-      "retry": "重试",
+      "retry": "重新加载经文",
       "apiUnreachable": "无法连线"
     },
     "chapterUnit": {
@@ -502,10 +520,11 @@
       "path": "路径"
     },
     "empty": {
+      "choose": "选择文件",
       "line": "暂无可同步的 LINE 群组文件",
       "lastCheck": "上次成功检查　{{value}}",
       "title": "还没有文件",
-      "description": "上传文件即可开始使用"
+      "description": "或将文件拖到这里"
     },
     "sort": {
       "title": "排序",
@@ -541,6 +560,11 @@
       "permanentDelete": "永久删除"
     },
     "presenter": {
+      "endAndReturn": "结束投影并返回",
+      "backToFiles": "返回文件",
+      "backToEditor": "返回演示文稿编辑器",
+      "notSent": "投影未送出，目前仅供预览。",
+      "nextFile": "下一个文件",
       "skippedItems": "已跳过 {{count}} 个",
       "readinessSummary": "{{ready}} 个就绪，{{preparing}} 个准备中，{{unsupported}} 个不支持，{{missing}} 个缺失，{{failed}} 个失败",
       "readinessIssues": "待处理项目",
@@ -563,7 +587,7 @@
       "readinessReason": { "auth-required": "请确认账户与访问权限。" },
       "projectionStatus": {
         "preparing": "正在准备投影",
-        "ready": "已确认投影",
+        "ready": "当前显示",
         "failed": "投影失败，可重试"
       },
       "retryProjection": "重试投影",
@@ -679,6 +703,7 @@
     }
   },
   "presentationWorkspace": {
+    "selectTextForFont": "选择文字后可设置字体",
     "importOriginalKept": "可打开原始 PPTX 查看；原文件未被修改。",
     "importErrors": {
       "invalid-package": "PowerPoint 文件包无效、已加密、包含宏，或超过导入限制。",
@@ -963,6 +988,19 @@
     "incompatibleShapePaste": "目前无法将这些形状粘贴到此演示文稿。"
   },
   "projection": {
+    "end": "结束投影",
+    "connecting": "连接中…",
+    "pending": "等待确认",
+    "unavailable": "无法输出",
+    "localTimer": "本机倒计时继续中",
+    "localStopwatch": "本机秒表继续中",
+    "source": {
+      "timer": "计时器",
+      "bible": "经文",
+      "media": "媒体",
+      "camera": "影像采集",
+      "bulletin": "周报"
+    },
     "startButton": "开始投影",
     "stopButton": "停止投影",
     "closeTitle": "停止投影",
@@ -1243,6 +1281,15 @@
     }
   },
   "error": {
+    "startup": "无法启动投影系统。",
+    "module": "无法加载页面，请检查连接后重试。",
+    "page": "无法显示此页面。",
+    "notFound": "找不到页面，请检查网址。",
+    "offline": "目前离线，请重新连接后再试。",
+    "copy": "复制诊断信息",
+    "copied": "已复制诊断信息。",
+    "copyManually": "请选择上方诊断信息并手动复制。",
+    "back": "返回安全页面",
     "somethingWentWrong": "出现错误",
     "tryAgain": "重试",
     "pageError": "页面错误"
@@ -1274,8 +1321,12 @@
     "reminderAutoDisabled": "提醒已关闭 — 计时时间不足提醒时间"
   },
   "shortcuts": {
+    "presentationFocus": "普通输入框可保存、从头或从当前幻灯片播放。编辑幻灯片文字时可用 Ctrl/⌘ + B、I、U 设置格式。选字或打开对话框时暂停快捷键。",
+    "editFocus": "适用于文件和圣经文件夹，操作取决于所选项目和权限。输入、选字和对话框中禁用。",
+    "musicFocus": "音频已启用或正在切换输出时，可在任何工作区紧急停止，包括输入框和对话框。",
     "title": "键盘快捷键",
     "sections": {
+      "presentation": "幻灯片",
       "projection": "投影",
       "bible": "圣经",
       "timer": "计时器",
@@ -1321,6 +1372,7 @@
       "start_from_current": "从当前项目开始投影"
     },
     "edit": {
+      "escape": "取消选择",
       "copy": "复制",
       "cut": "剪切",
       "paste": "粘贴",
@@ -1342,7 +1394,7 @@
   "favorites": {
     "empty": {
       "title": "还没有收藏",
-      "description": "右键单击文件夹以添加到我的收藏"
+      "description": "点击文件夹的星标，或右键选择“添加到我的收藏”。"
     }
   },
   "trash": {
@@ -1396,10 +1448,12 @@
     "retryPreview": "重试预览"
   },
   "camera": {
+    "connecting": "连接中…",
+    "disconnected": "来源连接中断",
     "resetTitle": "重置取景？",
     "resetBody": "位置与缩放将恢复默认值。",
     "title": "影像采集",
-    "present": "开启投影",
+    "present": "投影此来源",
     "presenting": "投影中",
     "locked": "取景已锁定",
     "lock": "锁定取景",
@@ -1447,6 +1501,10 @@
     "leaveConfirm": "要从与我分享移除这个文件夹吗？已下载的本地副本也会清除。"
   },
   "personalCloud": {
+    "loginRequired": "请先登录以访问这些文件。",
+    "permissionRequired": "没有访问权限，请联系所有者。",
+    "loadFailed": "无法更新文件，请检查连接。",
+    "noCache": "目前没有可离线使用的文件。",
     "title": "云端文件夹",
     "idle": "正在准备云端文件夹",
     "pending": "已保存本机，待同步",
@@ -1544,7 +1602,7 @@
     "listenLabel": "聆听经文",
     "settings": "语音设置",
     "loadingBible": "正在加载译本…",
-    "retryBible": "重试",
+    "retrySpeech": "重新连接语音",
     "waiting": "等候经文出处…",
     "preview": "点击以预览",
     "missingDevice": "找不到已选麦克风",
@@ -1584,6 +1642,11 @@
     "keyFailed": "请检查密钥格式和安全存储是否可用。"
   },
   "music": {
+    "idle": "目前没有播放",
+    "queued": "已排队",
+    "playingNow": "播放中",
+    "muted": "已静音",
+    "paused": "已暂停",
     "inputDevice": "输入设备",
     "systemInput": "系统默认麦克风",
     "inputLevel": "输入电平（dBFS）",

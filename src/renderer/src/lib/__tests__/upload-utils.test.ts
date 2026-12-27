@@ -1,3 +1,4 @@
+import { usePersonalSyncStore } from '@renderer/stores/personal-sync'
 import { importEditablePptx } from '../pptx-import'
 import { PptxCompatibilityError } from '../pptx-compatibility'
 import { PPTX_MIME_TYPE } from '../presentation-media'
@@ -656,6 +657,35 @@ describe('import progress and recovery', () => {
       succeeded: 2,
       running: false
     })
+  })
+
+  it('clears failures and ignores late import callbacks when the account changes', async () => {
+    usePersonalSyncStore.setState({ activeOwnerId: 'A' })
+    vi.mocked(addFileItemToStore).mockRejectedValueOnce(new Error('unavailable'))
+    await uploadFiles([makeFile('first.png', 10)], 'parent-1')
+    expect(useMediaImportStore.getState().failures).toHaveLength(1)
+    usePersonalSyncStore.setState({ activeOwnerId: 'B' })
+    expect(useMediaImportStore.getState().failures).toEqual([])
+    expect(await retryFailedImports()).toBe(0)
+    let reject!: (reason: Error) => void
+    vi.mocked(addFileItemToStore).mockImplementationOnce(
+      () =>
+        new Promise((_, fail) => {
+          reject = fail
+        })
+    )
+    const batch = uploadFiles([makeFile('late.png', 10)], 'parent-1')
+    await vi.waitFor(() => expect(reject).toBeDefined())
+    usePersonalSyncStore.setState({ activeOwnerId: null })
+    reject(new Error('unavailable'))
+    await batch
+    expect(useMediaImportStore.getState()).toMatchObject({
+      total: 0,
+      currentNames: [],
+      failures: [],
+      running: false
+    })
+    expect(await retryFailedImports()).toBe(0)
   })
 
   it('cancels unstarted files, settles in-flight writes and retries only failures', async () => {

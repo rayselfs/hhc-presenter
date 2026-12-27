@@ -1,3 +1,4 @@
+import { useExplorerView } from '@renderer/stores/explorer-view'
 import { useItemSelection } from '@renderer/hooks/useItemSelection'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -256,6 +257,55 @@ function renderFileBrowser(): void {
     </MemoryRouter>
   )
 }
+
+beforeEach(() => useExplorerView.setState({ position: undefined }))
+
+it('restores selection after leaving the media workspace without overwriting a new user selection', () => {
+  useExplorerView.setState({
+    position: { folderId: 'file-root', query: '', focusId: 'file-1', limit: 2, scrollTop: 0 }
+  })
+  renderFileBrowser()
+  expect(screen.getByTestId('selected-ids')).toHaveTextContent('file-1')
+  fireEvent.click(screen.getByText('Drama Audio'))
+  expect(screen.getByTestId('selected-ids')).toHaveTextContent('folder-1')
+})
+
+it.each(['list', 'medium-icon'])(
+  'only offers a writable empty %s folder the shared file picker',
+  (mode) => {
+    viewMode = mode
+    browserState.currentFolderId = folderItem.id
+    const choose = vi.fn()
+    try {
+      const view = render(
+        <MemoryRouter>
+          <SelectedFileBrowser onUploadFiles={choose} />
+        </MemoryRouter>
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'fileExplorer.empty.choose' }))
+      expect(choose).toHaveBeenCalledOnce()
+      view.rerender(
+        <MemoryRouter>
+          <SelectedFileBrowser onUploadFiles={choose} isCurrentFolderReadOnly />
+        </MemoryRouter>
+      )
+      expect(screen.queryByRole('button', { name: 'fileExplorer.empty.choose' })).toBeNull()
+    } finally {
+      browserState.currentFolderId = 'file-root'
+    }
+  }
+)
+
+it.each(['list', 'medium-icon'])('provides a keyboard-accessible folder favorite in %s', (mode) => {
+  viewMode = mode
+  renderFileBrowser()
+  const star = screen.getByRole('button', { name: 'fileExplorer.contextMenu.addFavorite' })
+  star.focus()
+  expect(star).toHaveFocus()
+  fireEvent.click(star)
+  expect(browserState.toggleFavorite).toHaveBeenCalledWith(folderItem.id)
+  expect(screen.getByTestId('selected-ids')).toBeEmptyDOMElement()
+})
 
 it('offers a manual check and the last successful cursor time in an empty LINE folder', async () => {
   const link = {

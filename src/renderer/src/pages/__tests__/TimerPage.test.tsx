@@ -358,6 +358,22 @@ describe('TimerPage — Space projection action', () => {
     return startProjection
   }
 
+  it('uses the visible stopwatch for Space and R without starting a countdown', () => {
+    const startProjection = mockProjectionForShortcut()
+    useTimerStore.getState().setMode('stopwatch')
+    renderTimerPage()
+    fireEvent.keyDown(document.body, { code: 'Space' })
+    expect(useStopwatchStore.getState().status).toBe('running')
+    expect(useTimerStore.getState().status).toBe('stopped')
+    fireEvent.keyDown(document.body, { code: 'Space' })
+    expect(useStopwatchStore.getState().status).toBe('paused')
+    fireEvent.keyDown(document.body, { code: 'Space' })
+    expect(useStopwatchStore.getState().status).toBe('running')
+    expect(startProjection).toHaveBeenCalledTimes(2)
+    fireEvent.keyDown(document.body, { code: 'KeyR' })
+    expect(useStopwatchStore.getState().status).toBe('stopped')
+  })
+
   it('starts projection and timer when Space is pressed from stopped', () => {
     const startProjection = mockProjectionForShortcut()
     useTimerStore.setState({ status: 'stopped' })

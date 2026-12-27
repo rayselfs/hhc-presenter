@@ -1,9 +1,10 @@
-import { describe, it, expect, vi } from 'vitest'
+import { afterEach, describe, it, expect, vi } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { I18nextProvider } from 'react-i18next'
 import i18n from '@renderer/i18n'
 import KeyboardShortcutsDialog from '@renderer/components/Control/UserMenu/KeyboardShortcutsDialog'
 import { ShortcutScopeProvider } from '@renderer/contexts/ShortcutScopeContext'
+import { isMac, getMetaKeyLabel } from '@renderer/lib/env'
 
 vi.mock('@renderer/lib/env', () => ({
   isMac: vi.fn(() => false),
@@ -43,6 +44,28 @@ const Wrapper = ({ children }: { children: React.ReactNode }): React.JSX.Element
 )
 
 describe('KeyboardShortcutsDialog', () => {
+  afterEach(() => {
+    vi.mocked(isMac).mockReturnValue(false)
+    vi.mocked(getMetaKeyLabel).mockReturnValue('Ctrl')
+  })
+
+  it.each([true, false])('uses the registered commands and focus hints on Mac=%s', (mac) => {
+    vi.mocked(isMac).mockReturnValue(mac)
+    vi.mocked(getMetaKeyLabel).mockReturnValue(mac ? '⌘' : 'Ctrl')
+    render(<KeyboardShortcutsDialog isOpen={true} onOpenChange={() => {}} />, { wrapper: Wrapper })
+    fireEvent.click(screen.getByRole('button', { name: 'Slides' }))
+    expect(screen.getByText('New slide').parentElement).toHaveTextContent(mac ? '⌘ShiftN' : 'CtrlM')
+    expect(screen.getByText('Redo').parentElement).toHaveTextContent(mac ? '⌘ShiftZ' : 'CtrlY')
+    expect(screen.getByText(/In input fields, Save and both Present shortcuts.*editing slide text.*B, I or U/)).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    expect(screen.getByText('Clear selection').parentElement).toHaveTextContent('Esc')
+    fireEvent.click(screen.getByRole('button', { name: 'Music & Pads' }))
+    expect(screen.getByText('Stop music').parentElement).toHaveTextContent(
+      mac ? '⌘Shift.' : 'CtrlShift.'
+    )
+    expect(screen.getByText(/emergency stop/)).toBeVisible()
+  })
+
   it('renders sidebar with all section names when open', () => {
     render(<KeyboardShortcutsDialog isOpen={true} onOpenChange={() => {}} />, { wrapper: Wrapper })
 

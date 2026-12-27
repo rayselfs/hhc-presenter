@@ -245,6 +245,24 @@ describe('ProjectionContext web recovery', () => {
     )
   })
 
+  it('withholds a confirmed source when the browser window stops responding', async () => {
+    const { result } = renderProjection()
+    act(() => {
+      void result.current.startProjection('timer', [
+        ['timer:overtime-message', { message: 'test' }]
+      ])
+      mockAdapter._trigger('__system:ready', { generation: 1 })
+    })
+    expect(result.current.sessionSummary.status).toBe('projecting')
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000)
+    })
+    expect(mockAdapter.send).toHaveBeenCalledWith('__system:ping', null)
+    expect(result.current.sessionSummary.status).toBe('connected')
+    act(() => mockAdapter._trigger('__system:pong', null))
+    expect(result.current.sessionSummary.status).toBe('projecting')
+  })
+
   it('ignores stale ready and reports a five-second timeout', async () => {
     const { result } = renderProjection()
     let operationPromise: ReturnType<typeof result.current.startProjection>

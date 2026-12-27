@@ -357,8 +357,15 @@ export function parseWeeklyDocument(
         const key = string(sentence.id)
         requireValue(!sentences.has(key))
         let length = 0
-        const spans = array(sentence.spans).map((rawSpan) => {
-          const span = object(rawSpan)
+        const parts = array(sentence.spans).map(object)
+        const scripture =
+          item.scriptureQuote === true ||
+          kind === 'scripture' ||
+          (parts.some((s) => s.fontRole === 'scripture') &&
+            parts.every((s) =>
+              ['scripture', 'emphasis', 'reference', 'symbol'].includes(String(s.fontRole))
+            ))
+        const spans = parts.map((span) => {
           const text = string(span.text)
           const start = length
           length += Array.from(text).length
@@ -370,6 +377,9 @@ export function parseWeeklyDocument(
             text,
             start,
             sentenceId: key,
+            ...((scripture && role === 'emphasis') || (kind === 'scripture' && role === 'reference')
+              ? { readingScripture: true }
+              : {}),
             ...(isFontRole(role) && role !== 'body' ? { role } : {}),
             ...(typeof span.fontSize === 'number' && span.fontSize >= 1 && span.fontSize <= 300
               ? { fontSize: span.fontSize }
@@ -455,7 +465,10 @@ export function parseWeeklyDocument(
         kind,
         fragments,
         box: paperBox(slot.box),
-        typography: typography(style, slot)
+        typography: typography(style, slot),
+        ...(slot.sourceLine || slot.continuationOf
+          ? { readingTypography: typography(style, {}) }
+          : {})
       })
     }
     // Slot order follows each song down the column, including titles and song numbers.

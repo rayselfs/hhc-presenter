@@ -8,6 +8,8 @@ import { useExplorerView } from '@renderer/stores/explorer-view'
 import { usePersonalSyncStore } from '@renderer/stores/personal-sync'
 
 const mocks = vi.hoisted(() => ({
+  signIn: vi.fn(async () => {}),
+  retrySession: vi.fn(async () => {}),
   listFolders: vi.fn<() => Promise<CloudFolderListing>>(),
   warning: vi.fn(),
   session: null as HhcSession | null,
@@ -74,7 +76,8 @@ vi.mock('@renderer/contexts/HhcAuthContext', () => ({
   useHhcAuth: () => ({
     status: mocks.session ? 'authenticated' : 'anonymous',
     session: mocks.session,
-    signIn: vi.fn(),
+    signIn: mocks.signIn,
+    retrySession: mocks.retrySession,
     signOut: vi.fn(),
     getAccessToken: mocks.getAccessToken,
     refreshAfterUnauthorized: mocks.refreshAfterUnauthorized
@@ -376,6 +379,25 @@ describe('FilesPage folder paste', () => {
     mocks.showEmptyAreaMenu.mockClear()
   })
 
+  it.each(['personal', 'shared'] as const)(
+    'offers login on a direct anonymous %s visit and refuses stale owners',
+    async (mode) => {
+      usePersonalSyncStore.setState({ activeOwnerId: 'previous' })
+      const view = render(<FilesPage mode={mode} />)
+      await userEvent.click(screen.getByRole('button', { name: 'Login' }))
+      expect(mocks.signIn).toHaveBeenCalled()
+      mocks.session = { userId: 'new', displayName: 'B', roles: [], permissions: [] }
+      view.rerender(<FilesPage mode={mode} />)
+      expect(screen.getByRole('status')).toHaveTextContent('Contact the owner')
+      expect(screen.queryByRole('button', { name: 'Open file context menu' })).toBeNull()
+      mocks.session.permissionAvailability = { status: 'unavailable' }
+      view.rerender(<FilesPage mode={mode} />)
+      expect(screen.getByRole('status')).not.toHaveTextContent('Contact the owner')
+      await userEvent.click(screen.getByRole('button'))
+      expect(mocks.retrySession).toHaveBeenCalled()
+      usePersonalSyncStore.setState({ activeOwnerId: null })
+    }
+  )
   it.each(['A', 'B'])('rejects pasting A into %s before creating a folder', async (target) => {
     const view = render(<FilesPage />)
     await userEvent.click(screen.getByRole('button', { name: 'Copy folder A' }))
@@ -430,6 +452,12 @@ describe('FilesPage folder paste', () => {
   })
 
   it('keeps only the current account clipboard when copying to personal storage', async () => {
+    mocks.session = {
+      userId: 'alice',
+      displayName: 'Ada',
+      roles: [],
+      permissions: ['presenter:cloud:use']
+    }
     usePersonalSyncStore.setState({ activeOwnerId: 'alice' })
     mocks.fileState.folders.personal = {
       ...mocks.fileState.folders.A,
@@ -458,6 +486,12 @@ describe('FilesPage folder paste', () => {
   })
 
   it.each(['cut', 'managed-copy'])('rejects a cross-space %s before writing', async (mode) => {
+    mocks.session = {
+      userId: 'alice',
+      displayName: 'Ada',
+      roles: [],
+      permissions: ['presenter:cloud:use']
+    }
     usePersonalSyncStore.setState({ activeOwnerId: 'alice' })
     mocks.fileState.folders.personal = {
       ...mocks.fileState.folders.A,

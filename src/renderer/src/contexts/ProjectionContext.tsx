@@ -147,6 +147,8 @@ export function ProjectionProvider({ children }: { children: React.ReactNode }):
   const coordinatorRef = useRef<ProjectionSessionCoordinator | null>(null)
   const projectionWindowRef = useRef<Window | null>(null)
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const missedPongs = useRef(0)
+  const [unresponsive, setUnresponsive] = useState(false)
   const browserGenerationRef = useRef(0)
   const isProjectionOpenRef = useRef(false)
 
@@ -193,10 +195,15 @@ export function ProjectionProvider({ children }: { children: React.ReactNode }):
 
   const startPolling = useCallback((): void => {
     if (pollTimerRef.current) return
+    missedPongs.current = 0
+    setUnresponsive(false)
     pollTimerRef.current = setInterval(() => {
-      if (projectionWindowRef.current?.closed) endBrowserSession()
+      if (projectionWindowRef.current?.closed) return endBrowserSession()
+      if (getCoordinator().getRecoveryState().status !== 'ready') return
+      if (missedPongs.current++ >= 4) setUnresponsive(true)
+      getAdapter(adapterRef, browserSessionId).send('__system:ping', null)
     }, 1000)
-  }, [endBrowserSession])
+  }, [browserSessionId, endBrowserSession, getCoordinator])
 
   useEffect(() => {
     const adapter = getAdapter(adapterRef, browserSessionId)
@@ -470,7 +477,12 @@ export function ProjectionProvider({ children }: { children: React.ReactNode }):
       }
     }
 
-    const unsubscribePong = adapter.on('__system:pong', () => updateOpen(true))
+    const unsubscribePong = adapter.on('__system:pong', () => {
+      if (!projectionWindowRef.current) return
+      missedPongs.current = 0
+      setUnresponsive(false)
+      updateOpen(true)
+    })
     const unsubscribeClosed = adapter.on('__system:closed', endBrowserSession)
     const handleBeforeUnload = (): void => {
       adapter.send('__system:close', null)
@@ -740,7 +752,7 @@ export function ProjectionProvider({ children }: { children: React.ReactNode }):
         : recovery.status === 'opening' || recovery.status === 'recovering'
           ? 'opening'
           : recovery.status === 'ready' && isProjectionOpen
-            ? projectionSnapshot && !projectionSnapshot.isBlackout
+            ? !unresponsive && projectionSnapshot && !projectionSnapshot.isBlackout
               ? 'projecting'
               : 'connected'
             : 'closed'
@@ -752,7 +764,7 @@ export function ProjectionProvider({ children }: { children: React.ReactNode }):
       isBlackout: projectionSnapshot?.isBlackout ?? false,
       failure: recovery.failure
     }
-  }, [isProjectionOpen, projectionSnapshot, recovery])
+  }, [isProjectionOpen, projectionSnapshot, recovery, unresponsive])
 
   const contextValue = useMemo(
     () => ({

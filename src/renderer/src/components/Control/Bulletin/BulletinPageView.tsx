@@ -6,11 +6,13 @@ import type {
   BulletinHighlight,
   BulletinPosition
 } from '@shared/bulletin-reader'
-import { readingBlocks } from './reading-blocks'
+import './reading.css'
+import { readingBlocks, readingKind, readingStyle, hasStanzaGap } from './reading-blocks'
 import { followPosition, highlightRuns, readPosition, selectedHighlights } from './bulletin-text'
 
 interface Props {
   page: BulletinPage
+  audience?: boolean
   layout?: BulletinLayout
   fontScale: number
   highlights: BulletinHighlight[]
@@ -51,6 +53,7 @@ function paperStyle(block: BulletinBlock, pageWidth: number): React.CSSPropertie
 export default function BulletinPageView({
   page,
   layout = 'page',
+  audience = false,
   fontScale,
   highlights,
   noteMode = false,
@@ -136,12 +139,13 @@ export default function BulletinPageView({
     >
       <article
         data-bulletin-layout={paper ? layout : 'reading'}
+        data-audience={audience || undefined}
         data-bulletin-renderer={paper?.version}
         lang={page.paper?.locale ?? page.locale}
         className={
           paper
             ? 'relative mx-auto overflow-hidden bg-white text-black shadow-sm [container-type:inline-size]'
-            : 'mx-auto w-full max-w-[43em] px-[5%] py-[1.2em] leading-[1.8] [overflow-wrap:anywhere]'
+            : 'bulletin-reading'
         }
         style={
           paper
@@ -154,47 +158,68 @@ export default function BulletinPageView({
                 fontFamily: '"Songti TC","Songti SC","PMingLiU","SimSun",serif'
               }
             : {
-                fontSize: `calc(clamp(1.125rem, 2.45cqw, 3.5rem) * ${fontScale})`,
-                fontFamily: '"Songti TC","Songti SC","PMingLiU","SimSun",serif'
+                fontSize: audience
+                  ? `calc(clamp(18px, 2.45cqw, 56px) * ${fontScale})`
+                  : 18 * fontScale
               }
         }
       >
-        {blocks.map((block) => {
+        {blocks.map((block, index) => {
+          const kind = paper ? undefined : readingKind(block, blocks[index + 1])
           const fixedId = block.fragments[0]?.sentenceId
-          const masthead = fixedId === 'canonical-masthead'
-          const footer = fixedId === 'canonical-contact'
+          const divider =
+            !paper &&
+            ([
+              'canonical-welcomeLabel',
+              'canonical-verseLabel',
+              'canonical-announcementsLabel',
+              'canonical-prayersLabel'
+            ].includes(fixedId) ||
+              kind === 'visionMission' ||
+              (kind === 'song' && blocks[index - 1]?.kind === 'lyrics'))
           const Tag = block.kind === 'heading' ? 'h2' : 'p'
+          const byline =
+            kind === 'topic'
+              ? block.fragments.findIndex((f) => f.sentenceId === 'canonical-speakerSeparator')
+              : -1
+          const renderFragments = (fragments: BulletinBlock['fragments']): React.JSX.Element[] =>
+            fragments.map((fragment) => (
+              <span
+                key={JSON.stringify([fragment.sentenceId, fragment.start])}
+                data-bulletin-sentence={fragment.sentenceId}
+                data-start={fragment.start}
+                data-font-role={!paper && fragment.readingScripture ? 'scripture' : fragment.role}
+                style={{
+                  fontWeight: fragment.role === 'emphasis' ? 700 : undefined,
+                  fontFamily:
+                    paper && fragment.role === 'scripture'
+                      ? '"Kaiti TC","KaiTi","DFKai-SB",serif'
+                      : undefined,
+                  fontSize:
+                    paper && fragment.fontSize && block.typography
+                      ? fragment.fontSize / block.typography.fontSize + 'em'
+                      : undefined
+                }}
+              >
+                {highlightRuns(fragment, highlights).map((run) =>
+                  run.marked ? (
+                    <mark key={run.start} className="bg-[#ffeb58] text-[#221e10]">
+                      {run.text}
+                    </mark>
+                  ) : (
+                    <span key={run.start}>{run.text}</span>
+                  )
+                )}
+              </span>
+            ))
           return (
             <div
               key={block.id}
               data-slot-id={block.id}
-              style={
-                paper
-                  ? paperStyle(block, paper.width)
-                  : {
-                      textAlign:
-                        block.kind === 'heading' && page.label === '封面'
-                          ? 'center'
-                          : block.kind === 'paragraph' && !footer
-                            ? 'justify'
-                            : 'start',
-                      fontSize: masthead
-                        ? '1.45em'
-                        : footer
-                          ? '0.9em'
-                          : block.kind === 'heading'
-                            ? '1.167em'
-                            : undefined,
-                      letterSpacing: masthead ? '0.08em' : undefined,
-                      lineHeight: block.kind === 'heading' ? 1.5 : 1.8,
-                      marginBottom: block.kind === 'lyrics' ? 0 : '0.6em',
-                      textIndent:
-                        block.kind === 'paragraph' && block.typography?.firstLineIndent
-                          ? block.typography.firstLineIndent + 'em'
-                          : undefined
-                    }
-              }
-              className={paper ? '' : 'mb-[0.75em] last:mb-0'}
+              data-reading-kind={kind}
+              data-divider={divider || undefined}
+              data-verse-gap={(!paper && hasStanzaGap(blocks[index - 1], block)) || undefined}
+              style={paper ? paperStyle(block, paper.width) : readingStyle(block)}
             >
               {block.image && block.image.src.startsWith('data:image/png;base64,') && (
                 <img
@@ -204,37 +229,24 @@ export default function BulletinPageView({
                 />
               )}
               <Tag
-                className={`${paper ? '[white-space:inherit]' : 'whitespace-pre-wrap'} ${block.kind === 'heading' ? (paper ? 'font-bold' : 'font-bold leading-snug') : ''}`}
+                className={
+                  paper
+                    ? `[white-space:inherit] ${block.kind === 'heading' ? 'font-bold' : ''}`
+                    : undefined
+                }
               >
-                {block.fragments.map((fragment) => (
-                  <span
-                    key={JSON.stringify([fragment.sentenceId, fragment.start])}
-                    data-bulletin-sentence={fragment.sentenceId}
-                    data-start={fragment.start}
-                    data-font-role={fragment.role}
-                    style={{
-                      fontWeight: fragment.role === 'emphasis' ? 700 : undefined,
-                      fontFamily:
-                        fragment.role === 'scripture'
-                          ? '"Kaiti TC","KaiTi","DFKai-SB",serif'
-                          : undefined,
-                      fontSize:
-                        paper && fragment.fontSize && block.typography
-                          ? fragment.fontSize / block.typography.fontSize + 'em'
-                          : undefined
-                    }}
-                  >
-                    {highlightRuns(fragment, highlights).map((run) =>
-                      run.marked ? (
-                        <mark key={run.start} className="bg-[#ffeb58] text-[#221e10]">
-                          {run.text}
-                        </mark>
-                      ) : (
-                        <span key={run.start}>{run.text}</span>
-                      )
-                    )}
-                  </span>
-                ))}
+                {kind === 'topic' ? (
+                  <>
+                    <span className="bulletin-topic-title">
+                      {renderFragments(
+                        byline < 0 ? block.fragments : block.fragments.slice(0, byline)
+                      )}
+                    </span>
+                    {byline >= 0 && renderFragments(block.fragments.slice(byline))}
+                  </>
+                ) : (
+                  renderFragments(block.fragments)
+                )}
               </Tag>
             </div>
           )

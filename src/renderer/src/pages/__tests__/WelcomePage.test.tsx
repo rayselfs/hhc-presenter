@@ -53,6 +53,12 @@ function renderWelcomePage(): ReturnType<typeof render> {
 }
 
 describe('WelcomePage', () => {
+  it('explains countdown projection before onboarding completes', () => {
+    renderWelcomePage()
+    expect(screen.getByText(i18n.t('welcome.projectionHint'))).toBeInTheDocument()
+    expect(mockNavigate).not.toHaveBeenCalled()
+  })
+
   beforeEach(async () => {
     vi.clearAllMocks()
     await i18n.changeLanguage('en')

@@ -17,6 +17,7 @@ export interface BulletinTypography {
   sourceLine: boolean
 }
 export interface BulletinFragment {
+  readingScripture?: boolean
   role?: 'body' | 'scripture' | 'emphasis' | 'reference' | 'foreignText' | 'symbol'
   fontSize?: number
   sentenceId: string
@@ -29,6 +30,8 @@ export interface BulletinBlock {
   sourceBlockId?: string
   box?: BulletinBox
   typography?: BulletinTypography
+  /** The original paragraph style, before paper slot and continuation overrides. */
+  readingTypography?: BulletinTypography
   decoration?: 'rule' | 'frame'
   id: string
   kind?: 'heading' | 'paragraph' | 'lyrics'

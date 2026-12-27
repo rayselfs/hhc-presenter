@@ -101,7 +101,10 @@ export async function executeLanRemoteCommand(
   }
 }
 
-export function createLanRemoteSnapshot(isProjectionOpen: boolean): LanRemoteSnapshot {
+export function createLanRemoteSnapshot(
+  isProjectionOpen: boolean,
+  source?: LanRemoteSnapshot['projection']['source']
+): LanRemoteSnapshot {
   const projection = useMediaProjectionStore.getState()
   const timer = useTimerStore.getState()
   const stopwatch = useStopwatchStore.getState()
@@ -123,7 +126,8 @@ export function createLanRemoteSnapshot(isProjectionOpen: boolean): LanRemoteSna
         projection.typeStates.video?.isPlaying === true
     },
     projection: {
-      isOpen: isProjectionOpen
+      isOpen: isProjectionOpen,
+      source
     },
     timer: {
       status: timer.status,

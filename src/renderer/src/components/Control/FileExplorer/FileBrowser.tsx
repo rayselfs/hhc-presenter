@@ -94,6 +94,8 @@ export interface FileBrowserProps {
   onItemContextMenu?: (itemId: string, event: React.MouseEvent) => void
   onFolderContextMenu?: (folderId: string, event: React.MouseEvent) => void
   onRefreshSyncFolder?: (folderId: string) => Promise<void>
+  emptyMessage?: string
+  onUploadFiles?: () => void
   onEmptyAreaContextMenu?: (event: React.MouseEvent) => void
   selection: UseItemSelectionReturn
   onCopy?: (selectedIds: Set<string>) => void
@@ -463,6 +465,8 @@ export function FileBrowser({
   onItemContextMenu,
   onFolderContextMenu,
   onRefreshSyncFolder,
+  emptyMessage,
+  onUploadFiles,
   onEmptyAreaContextMenu,
   selection,
   onCopy,
@@ -488,7 +492,9 @@ export function FileBrowser({
   )
   const rawItems = useFileExplorerStore((s) => s._itemsByParent[s.currentFolderId] ?? EMPTY_ARRAY)
   const navigateToFolder = useFileExplorerStore((state) => state.navigateToFolder)
-  const toggleFavorite = useFileExplorerStore((state) => state.toggleFavorite)
+  const toggleFavorite = useFileExplorerStore((state) =>
+    state.folders[currentFolderId]?.sharedRecipientId ? undefined : state.toggleFavorite
+  )
   const openPresentationDocument = usePresentationWorkspaceStore((state) => state.openDocument)
   const customOrders = useFileExplorerCustomOrder((state) => state.orders)
   const setCustomOrder = useFileExplorerCustomOrder((state) => state.setOrder)
@@ -772,6 +778,7 @@ export function FileBrowser({
   )
   const groupTimezone = groupMode === 'date' ? timezone : undefined
   const position = React.useRef(useExplorerView.getState().position)
+  const selectionRestored = React.useRef(false)
   React.useLayoutEffect(() => {
     const container = containerRef.current
     return () => {
@@ -800,6 +807,11 @@ export function FileBrowser({
     if (!container) return
     const scroll = container.querySelector('[data-explorer-scroll]') ?? container
     scroll.scrollTop = saved.scrollTop
+    const focusId = saved.focusId
+    if (!selectionRestored.current && focusId && allIds.includes(focusId)) {
+      selectionRestored.current = true
+      setSelectedIds((ids) => (ids.size ? ids : new Set([focusId])))
+    }
     const token = requestAnimationFrame(() => {
       position.current = undefined
       if (!saved.focusId || !allIds.includes(saved.focusId)) return
@@ -809,7 +821,7 @@ export function FileBrowser({
       target?.focus({ preventScroll: true })
     })
     return () => cancelAnimationFrame(token)
-  }, [containerRef, allIds, currentFolderId, query, search.status])
+  }, [containerRef, allIds, currentFolderId, query, search.status, setSelectedIds])
   const projection = useMemo(
     () => visibleProjection(sortedFileItems, selectedIds, Boolean(query), groupTimezone),
     [sortedFileItems, selectedIds, query, groupTimezone]
@@ -1521,8 +1533,23 @@ export function FileBrowser({
             items={allIds}
             strategy={viewMode === 'list' ? verticalListSortingStrategy : rectSortingStrategy}
           >
-            {viewMode === 'list' ? (
+            {!sortedItems.length ? (
+              <div className="flex h-full flex-col items-center justify-center text-center p-4">
+                <h3 className="text-lg font-medium text-foreground">
+                  {emptyMessage ?? t('fileExplorer.empty.title')}
+                </h3>
+                {!isCurrentFolderReadOnly && onUploadFiles && (
+                  <p className="mt-1 text-sm text-foreground/75">
+                    <Button variant="ghost" size="sm" className="underline" onPress={onUploadFiles}>
+                      {t('fileExplorer.empty.choose')}
+                    </Button>
+                    {t('fileExplorer.empty.description')}
+                  </p>
+                )}
+              </div>
+            ) : viewMode === 'list' ? (
               <ListView
+                onItemFavoriteToggle={toggleFavorite}
                 items={sortedItemsWithSelection}
                 sortField={sortField}
                 sortDir={sortDir}
@@ -1544,11 +1571,7 @@ export function FileBrowser({
                 onItemClick={handleViewItemClick}
                 onItemDoubleClick={handleItemDoubleClick}
                 onItemContextMenu={handleItemContextMenu}
-                onItemFavoriteToggle={
-                  useFileExplorerStore.getState().folders[currentFolderId]?.sharedRecipientId
-                    ? undefined
-                    : toggleFavorite
-                }
+                onItemFavoriteToggle={toggleFavorite}
                 renamingItemId={renamingItemId}
                 onRenameSubmit={handleRenameSubmit}
                 onRenameCancel={handleRenameCancel}

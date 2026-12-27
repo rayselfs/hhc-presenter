@@ -137,6 +137,13 @@ describe('Header', () => {
     expect(document.querySelector('header')).toBeInTheDocument()
   })
 
+  it('keeps inactive header groups inert throughout transitions', async () => {
+    await mockProjectionContext()
+    renderWithRouter(['/files'])
+    expect(screen.getByTestId('mode-timer').closest('[inert]')).not.toBeNull()
+    expect(screen.getByTestId('bible-header-controls').closest('[inert]')).not.toBeNull()
+  })
+
   it('labels the cloud root breadcrumb as Home', async () => {
     await i18n.changeLanguage('en')
     await mockProjectionContext()

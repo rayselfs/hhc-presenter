@@ -180,7 +180,9 @@ export default function BiblePage(): React.JSX.Element {
 
   const handleFocusSearch = useCallback(() => {
     const searchInput = document.querySelector<HTMLInputElement>('[data-bible-search]')
-    searchInput?.focus()
+    if (searchInput?.disabled) {
+      document.querySelector<HTMLButtonElement>('[data-testid="bible-search-bar"] button')?.click()
+    } else searchInput?.focus()
   }, [])
 
   useKeyboardShortcuts(

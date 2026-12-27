@@ -84,6 +84,10 @@ import {
   refreshPersonalShareFolder
 } from '@renderer/lib/personal-share-sync'
 
+import { PersonalCloudHttpError } from '@shared/personal-cloud'
+import { hasPresenterCloudAccess } from '@renderer/lib/hhc-permissions'
+import { requestPersonalSync } from '@renderer/lib/personal-sync-runtime'
+
 type FilesMode = 'local' | 'personal' | 'shared'
 
 const ONE_DRIVE_PROVIDER = getCloudProviderAdapter('onedrive')
@@ -127,7 +131,25 @@ export default function FilesPage({
       session.current = null
     }
   }, [auth.session])
-  const ownerId = usePersonalSyncStore((state) => state.activeOwnerId)
+  const navigate = useNavigate()
+  const activeOwnerId = usePersonalSyncStore((state) => state.activeOwnerId)
+  const syncStatus = usePersonalSyncStore((state) => state.syncStatus)
+  const allowed = hasPresenterCloudAccess(auth.session?.permissions)
+  const ownerId =
+    auth.status === 'unavailable' ||
+    (auth.status === 'authenticated' && allowed && auth.session?.userId === activeOwnerId)
+      ? activeOwnerId
+      : null
+  const [shareAttempt, setShareAttempt] = useState(0)
+  const [shareResult, setShareResult] = useState<{
+    owner: string
+    attempt: number
+    status: 'ready' | 'failed' | 'denied' | 'auth-required'
+  }>()
+  const shareStatus =
+    shareResult?.owner === ownerId && shareResult?.attempt === shareAttempt
+      ? shareResult.status
+      : 'loading'
   const folders = useFileExplorerStore((state) => state.folders)
   const currentId = useFileExplorerStore((state) => state.currentFolderId)
   const navigateToFolder = useFileExplorerStore((state) => state.navigateToFolder)
@@ -145,15 +167,32 @@ export default function FilesPage({
         : !folders[currentId]?.personalOwnerId && !folders[currentId]?.sharedRecipientId)
 
   useEffect(() => {
-    if (mode !== 'shared' || !ownerId) return
+    if (mode !== 'shared' || !ownerId || auth.status !== 'authenticated') return
+    let active = true
+    const request = { owner: ownerId, attempt: shareAttempt }
     void reconcilePersonalShares({
       getSession: () => session.current,
       getAccessToken: auth.getAccessToken,
       refreshAfterUnauthorized: auth.refreshAfterUnauthorized,
       getAuthGeneration: auth.getAuthGeneration,
       endSession: auth.endSession
-    }).catch(() => undefined)
-  }, [auth, mode, ownerId])
+    }).then(
+      () => {
+        if (active) setShareResult({ ...request, status: 'ready' })
+      },
+      (error) => {
+        if (!active) return
+        const status = error instanceof PersonalCloudHttpError ? error.status : 0
+        setShareResult({
+          ...request,
+          status: status === 403 ? 'denied' : status === 401 ? 'auth-required' : 'failed'
+        })
+      }
+    )
+    return () => {
+      active = false
+    }
+  }, [auth, mode, ownerId, shareAttempt])
 
   useLayoutEffect(() => {
     if (unavailable) toast.warning(t('fileExplorer.unavailable'))
@@ -161,11 +200,81 @@ export default function FilesPage({
     if (!inScope && (mode === 'local' || target))
       void navigateToFolder(target?.id ?? FILE_EXPLORER_ROOT_ID)
   }, [inScope, mode, navigateToFolder, root, sharedRoot, t, unavailable])
-  if (!inScope) return mode === 'personal' && ownerId ? <PersonalCloudStatus /> : null
-  return <FilesWorkspace key={mode === 'local' ? mode : `${mode}:${ownerId}`} mode={mode} />
+  const notice = (message: string, label?: string, action?: () => void): React.JSX.Element => (
+    <div className="flex h-full flex-col items-center justify-center gap-3 p-4 text-center">
+      <p role="status">{message}</p>
+      {action && (
+        <Button variant="secondary" onPress={action}>
+          {label}
+        </Button>
+      )}
+    </div>
+  )
+  if (mode === 'local') return inScope ? <FilesWorkspace key="local" mode={mode} /> : null
+  const shared = mode === 'shared'
+  if (auth.status === 'loading') return notice(t('userMenu.loadingAccount'))
+  if (
+    (auth.status === 'unavailable' && !inScope) ||
+    auth.session?.permissionAvailability?.status === 'unavailable'
+  )
+    return notice(
+      t('userMenu.accountUnavailable'),
+      t('userMenu.retryConnection'),
+      auth.retrySession
+    )
+  if (auth.signInStatus === 'pending')
+    return notice(
+      t('userMenu.signInPending'),
+      t('userMenu.cancelSignIn'),
+      () => void auth.cancelSignIn().catch(() => toast.danger(t('userMenu.signInFailed')))
+    )
+  if (auth.status === 'anonymous' || (shared ? shareStatus : syncStatus) === 'auth-required')
+    return notice(
+      t('personalCloud.loginRequired'),
+      t('userMenu.login'),
+      () => void auth.signIn().catch(() => toast.danger(t('userMenu.signInFailed')))
+    )
+  if (auth.status === 'authenticated' && (!allowed || (shared && shareStatus === 'denied')))
+    return notice(
+      t('personalCloud.permissionRequired'),
+      t('fileExplorer.presenter.backToFiles'),
+      () => navigate('/files')
+    )
+  const retryShare = (): void => setShareAttempt((value) => value + 1)
+  if (!inScope) {
+    if ((shared ? shareStatus : syncStatus) === 'failed' && ownerId)
+      return notice(
+        t('personalCloud.loadFailed'),
+        t('userMenu.retryConnection'),
+        shared ? retryShare : () => requestPersonalSync(ownerId)
+      )
+    return notice(t('personalCloud.idle'))
+  }
+  return (
+    <FilesWorkspace
+      key={`${mode}:${ownerId}`}
+      mode={mode}
+      onReconnect={
+        auth.status === 'unavailable'
+          ? auth.retrySession
+          : shared && shareStatus === 'failed'
+            ? retryShare
+            : undefined
+      }
+      loading={shared ? shareStatus === 'loading' : syncStatus === 'syncing'}
+    />
+  )
 }
 
-function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
+function FilesWorkspace({
+  mode,
+  onReconnect,
+  loading
+}: {
+  mode: FilesMode
+  onReconnect?: () => void
+  loading?: boolean
+}): React.JSX.Element {
   const cloud = mode === 'personal'
   const shared = mode === 'shared'
   const { t } = useTranslation()
@@ -1161,6 +1270,14 @@ function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
         {!shared && progress}
         <PresentationDraftRecovery />
         {cloud && <PersonalCloudStatus />}
+        {onReconnect && (
+          <div className="mx-3 mt-3 flex items-center gap-2 text-sm">
+            <span role="status">{t('personalCloud.loadFailed')}</span>
+            <Button variant="secondary" size="sm" onPress={onReconnect}>
+              {t('userMenu.retryConnection')}
+            </Button>
+          </div>
+        )}
         <FolderPersistenceStatus
           className="mx-3 mt-3"
           status={persistenceStatus}
@@ -1170,6 +1287,14 @@ function FilesWorkspace({ mode }: { mode: FilesMode }): React.JSX.Element {
           onRetryPersistence={retryPersistence}
         />
         <FileBrowser
+          emptyMessage={
+            onReconnect
+              ? t('personalCloud.noCache')
+              : loading
+                ? t('personalCloud.syncing')
+                : undefined
+          }
+          onUploadFiles={handleUploadFiles}
           onRefreshSyncFolder={handleRefreshSyncFolder}
           onItemContextMenu={handleItemContextMenu}
           onFolderContextMenu={handleFolderContextMenu}

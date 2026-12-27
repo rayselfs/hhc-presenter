@@ -514,7 +514,23 @@ test('previews paper without taking over, keeps an authorized page on 503 and ex
   await page.locator('a[href="#/bulletins"]').click()
   await page.getByRole('button', { name: /1800-Testimony/ }).click()
   await page.getByRole('button', { name: 'Preview', exact: true }).click()
-  await expect(page.locator('[data-bulletin-layout="reading"]')).toBeVisible()
+  const easy = page.locator('[data-bulletin-layout="reading"]')
+  await expect(easy).toBeVisible()
+  // Measured from the online easy edition at desktop width and default scale.
+  await expect(easy).toHaveCSS('font-size', '18px')
+  await expect(easy).toHaveCSS('line-height', '32.4px')
+  await expect(easy.locator('[data-reading-kind="title"]')).toHaveCSS('font-size', '28.008px')
+  await expect(easy.locator('[data-slot-id="slot-0-0"]')).toHaveCSS('width', '664px')
+  await expect
+    .poll(() =>
+      easy.evaluate(async (el) => {
+        await el.ownerDocument.fonts.ready
+        return Array.from(el.ownerDocument.fonts).some(
+          (face) => face.family.includes('Presenter Weekly Serif') && face.status === 'loaded'
+        )
+      })
+    )
+    .toBe(true)
   await page.getByRole('button', { name: 'Full page', exact: true }).click()
   const paper = page.locator('[data-bulletin-layout="page"]')
   await expect(paper).toBeVisible()

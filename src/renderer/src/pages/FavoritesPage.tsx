@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { toast } from '@heroui/react/toast'
 import { isAccessibleFolder } from '@renderer/lib/file-explorer-search'
@@ -177,7 +177,10 @@ export default function FavoritesPage(): React.JSX.Element {
       <FileExplorerShell itemCount={0} selectedCount={0}>
         <div className="flex h-full flex-col items-center justify-center text-center p-8">
           <h3 className="text-lg font-medium text-foreground">{t('favorites.empty.title')}</h3>
-          <p className="text-sm text-default-400 mt-1">{t('favorites.empty.description')}</p>
+          <p className="text-sm text-foreground/75 mt-1">{t('favorites.empty.description')}</p>
+          <Link className="mt-2 p-1 text-sm underline" to="/files">
+            {t('fileExplorer.presenter.backToFiles')}
+          </Link>
         </div>
       </FileExplorerShell>
     )
@@ -193,6 +196,7 @@ export default function FavoritesPage(): React.JSX.Element {
       >
         {viewMode === 'list' ? (
           <ListView
+            onItemFavoriteToggle={toggleFavorite}
             items={itemsWithSelection}
             sortField={sortField}
             sortDir={sortDir}

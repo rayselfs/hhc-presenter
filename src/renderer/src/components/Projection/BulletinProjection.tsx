@@ -19,6 +19,7 @@ export default function BulletinProjection({
     <main className="flex h-screen w-screen flex-col bg-[#fffdf7] text-[#25231e]">
       <div className="min-h-0 flex-1">
         <BulletinPageView
+          audience
           page={view.page}
           layout={view.layout}
           fontScale={view.fontScale}

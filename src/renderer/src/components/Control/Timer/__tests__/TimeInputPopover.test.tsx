@@ -10,7 +10,7 @@ const onConfirm = vi.fn()
 function setup(): void {
   render(
     <TimeInputPopover onConfirm={onConfirm}>
-      <button>Open</button>
+      <span>Open</span>
     </TimeInputPopover>
   )
   fireEvent.click(screen.getByText('Open'))

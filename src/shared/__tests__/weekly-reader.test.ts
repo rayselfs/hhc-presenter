@@ -1,3 +1,4 @@
+import { isBulletinView } from '../bulletin-projection'
 import webFixture from './fixtures/weekly-reader-hhc-web.json'
 import { createHash, webcrypto } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -133,6 +134,49 @@ describe('weekly reader contract', () => {
       'heading',
       'prayer'
     ])
+  })
+
+  it('preserves reading indents and scripture emphasis independently of paper lines', () => {
+    const data = fixture('v13')
+    const style = { fontSize: 16, lineHeight: 24, firstLineIndent: -1, indent: 2 }
+    const spans = [
+      { text: 'A', fontRole: 'emphasis' },
+      { text: 'B', fontRole: 'reference' }
+    ]
+    const slot = {
+      id: 'line',
+      sourceLine: true,
+      box: { x: 0, y: 0 },
+      fragments: [{ sentenceId: 's', start: 0, end: 2 }]
+    }
+    data.document.content = {
+      schemaVersion: '1',
+      pages: [{ id: 'p' }],
+      layoutManifest: { rendererVersion: 'v13', pages: [{ pageId: 'p', slots: [slot] }] },
+      components: [{ type: 'verses', weeklyVerses: [{ style, sentences: [{ id: 's', spans }] }] }]
+    }
+    const page = parseWeeklyDocument(data, issue, 'subject').pages[0]
+    const block = page.blocks[0]
+    expect(block.typography).toMatchObject({ indent: 0, firstLineIndent: 0 })
+    expect(block.readingTypography).toMatchObject(style)
+    expect(block.fragments).toMatchObject([
+      { role: 'emphasis', readingScripture: true },
+      { role: 'reference', readingScripture: true }
+    ])
+    const view = { page, traceCode: 'test', fontScale: 1, position: null, highlights: [] }
+    expect(isBulletinView(view)).toBe(true)
+    expect(
+      isBulletinView({ ...view, page: { ...page, blocks: [{ ...block, readingTypography: {} }] } })
+    ).toBe(false)
+    expect(
+      isBulletinView({
+        ...view,
+        page: {
+          ...page,
+          blocks: [{ ...block, fragments: [{ ...block.fragments[0], readingScripture: 'true' }] }]
+        }
+      })
+    ).toBe(false)
   })
 
   it('keeps the edition locale when paper styles are missing', () => {

@@ -1,5 +1,7 @@
+import { useKeyboardShortcuts } from '@renderer/hooks/useKeyboardShortcuts'
 import { useRef, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Tooltip } from '@heroui/react/tooltip'
 import { Button } from '@heroui/react/button'
 import { Play, Pause, RotateCcw } from 'lucide-react'
 import { useTimerStore } from '@renderer/stores/timer'
@@ -65,38 +67,49 @@ export default function TimerControls({
     )
   }, [])
 
-  const handleStart = (): void => {
+  const playAction = (): void => {
+    if (isRunning) return void pause()
+    if (isStopped && disableStart) return
     const nextMode = mode === 'clock' ? 'both' : mode
     if (useTimerStore.getState().mode !== nextMode) setMode(nextMode)
     startTimerProjection({ startProjection }).catch(() => {})
-    start()
+    if (isPaused) resume()
+    else start()
   }
+  useKeyboardShortcuts([
+    { config: SHORTCUTS.TIMER.TOGGLE, handler: playAction },
+    {
+      config: SHORTCUTS.TIMER.RESET,
+      handler: () => {
+        if (!isStopped || isOvertime) reset()
+      }
+    }
+  ])
 
-  const handleResume = (): void => {
-    const nextMode = mode === 'clock' ? 'both' : mode
-    if (useTimerStore.getState().mode !== nextMode) setMode(nextMode)
-    startTimerProjection({ startProjection }).catch(() => {})
-    resume()
-  }
-
-  const playAction = isStopped ? handleStart : isPaused ? handleResume : pause
-  const playLabel = isStopped ? t('timer.start') : isRunning ? t('timer.pause') : t('timer.resume')
+  const playLabel = isRunning
+    ? t(isStopwatch ? 'timer.pauseStopwatch' : 'timer.pause')
+    : isPaused
+      ? t(isStopwatch ? 'timer.resumeStopwatchProjection' : 'timer.resumeProjection')
+      : t(isStopwatch ? 'timer.startStopwatchProjection' : 'timer.startProjection')
 
   return (
     <div className={`flex items-center gap-3 ${className || ''}`.trim()}>
-      <Button
-        ref={playBtnRef}
-        isIconOnly
-        size="lg"
-        variant={isStopped ? 'primary' : 'secondary'}
-        className={`h-14 w-14 rounded-full ${isStopped ? '' : 'bg-warning text-accent-foreground'}`}
-        onPress={playAction}
-        isDisabled={isStopped && disableStart}
-        data-testid={isStopped ? 'btn-start' : isRunning ? 'btn-pause' : 'btn-resume'}
-        aria-label={playLabel}
-      >
-        {isRunning ? <Pause className="size-6" /> : <Play className="size-6" />}
-      </Button>
+      <Tooltip closeDelay={0} delay={300}>
+        <Button
+          ref={playBtnRef}
+          isIconOnly
+          size="lg"
+          variant={isStopped ? 'primary' : 'secondary'}
+          className={`h-14 w-14 rounded-full ${isStopped ? '' : 'bg-warning text-accent-foreground'}`}
+          onPress={playAction}
+          isDisabled={isStopped && disableStart}
+          data-testid={isStopped ? 'btn-start' : isRunning ? 'btn-pause' : 'btn-resume'}
+          aria-label={playLabel}
+        >
+          {isRunning ? <Pause className="size-6" /> : <Play className="size-6" />}
+        </Button>
+        <Tooltip.Content>{playLabel}</Tooltip.Content>
+      </Tooltip>
       <Button
         ref={resetBtnRef}
         isIconOnly
@@ -106,7 +119,7 @@ export default function TimerControls({
         onPress={reset}
         isDisabled={isStopped && !isOvertime}
         data-testid="btn-reset"
-        aria-label={t('timer.reset')}
+        aria-label={t(isStopwatch ? 'timer.resetStopwatch' : 'timer.reset')}
       >
         <RotateCcw className="size-6" />
       </Button>

@@ -107,6 +107,8 @@ export async function verifyMusic(page: Page, withMidi = false): Promise<void> {
   await completeOnboarding(page)
   await page.locator('a[href="#/music"]').click({ timeout: 6000 })
   const { levels, spectrum } = await monitorMix(page)
+  const activity = page.locator('.mp-options [role="status"]')
+  await expect(activity).toHaveText('Nothing playing')
   const upload = async (id: string, hz: number): Promise<void> => {
     await page
       .getByTestId(id)
@@ -139,8 +141,10 @@ export async function verifyMusic(page: Page, withMidi = false): Promise<void> {
   await page.getByTestId('music-prepare').click()
   await page.getByTestId('backing-play').click()
   await expect.poll(levels).toEqual([true, false])
+  await expect(activity).toHaveText('Playing')
   await page.getByTestId('pad-0').click()
   await expect.poll(levels).toEqual([true, true])
+  await expect(activity).toHaveText('Playing · click to stop')
   await expect
     .poll(() =>
       page
@@ -194,6 +198,7 @@ export async function verifyMusic(page: Page, withMidi = false): Promise<void> {
     const switches = strip.locator('.mp-switches button')
     await switches.first().click()
     await expect.poll(levels).toEqual([true, false])
+    await expect(page.locator('.mp-voices button')).toContainText('Muted')
     await switches.first().click()
     await switches.last().click()
     await expect.poll(levels).toEqual([false, true])

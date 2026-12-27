@@ -17,7 +17,11 @@ vi.mock('@renderer/lib/env', () => ({
 }))
 
 vi.mock('@renderer/contexts/ProjectionContext', () => ({
-  useProjection: () => ({ isProjectionOpen: true })
+  useProjection: () => ({
+    isProjectionOpen: true,
+    sessionSummary: { status: 'projecting', owner: 'bible' },
+    getProjectionSnapshot: () => ({ owner: 'bible', bible: { chapter: {} }, media: { show: null } })
+  })
 }))
 
 vi.mock('@renderer/lib/lan-remote-command-gateway', () => ({
@@ -57,6 +61,7 @@ it('activates command and state bridges only while the LAN server is enabled', a
   await waitFor(() => {
     expect(mocks.onCommand).toHaveBeenCalledOnce()
     expect(mocks.publishState).toHaveBeenCalledOnce()
+    expect(mocks.createLanRemoteSnapshot).toHaveBeenCalledWith(true, 'bible')
   })
 })
 

@@ -11,6 +11,10 @@ import { PresentationCloseDecisionProvider } from '@renderer/contexts/Presentati
 import { PresentationSessionRegistryProvider } from '@renderer/contexts/PresentationSessionRegistryContext'
 import { ShortcutScopeProvider } from '@renderer/contexts/ShortcutScopeContext'
 
+vi.mock('@renderer/contexts/ProjectionContext', () => ({
+  useProjection: () => ({ isProjectionOpen: true, activeOwner: 'bible' })
+}))
+
 vi.mock('@renderer/contexts/HhcAuthContext', () => ({
   useHhcAuth: () => ({
     status: 'anonymous',
@@ -63,6 +67,18 @@ describe('Sidebar', () => {
     expect(screen.queryByRole('link', { name: /service/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /slides/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /soundboard/i })).not.toBeInTheDocument()
+  })
+
+  it('explains disabled navigation and the active projection handoff', async () => {
+    await i18n.changeLanguage('en')
+    renderWithRouter(['/bible'])
+    const cloud = screen.getByText('Cloud documents').closest('button')
+    expect(cloud).toHaveAttribute('aria-disabled', 'true')
+    expect(cloud).toHaveAccessibleDescription('Sign in to access this section.')
+    expect(screen.getByRole('link', { name: 'TIMER' })).toHaveAttribute(
+      'title',
+      'Returning to Timer switches the projection.'
+    )
   })
 
   it('renders Timer and Bible labels in zh-TW', async () => {

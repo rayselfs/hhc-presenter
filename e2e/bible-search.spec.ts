@@ -68,6 +68,17 @@ test('three cold Bible indexes stay isolated through version switching and reloa
       })
     )
     .toBe(3)
+  const selector = page.getByRole('button', { name: 'Choose book and chapter' })
+  await expect(page.getByTestId('bible-page').getByRole('switch')).toBeEnabled()
+  await selector.focus()
+  await selector.press('Enter')
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(selector).toBeFocused()
+  await page.keyboard.press('Control+f')
+  await expect(page.locator('[data-bible-search]')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('bible-search-bar').getByRole('button')).toBeFocused()
 
   for (const version of [2, 3, 1]) {
     await page
