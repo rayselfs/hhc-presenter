@@ -210,7 +210,10 @@ test('font search and a custom 13 point size preserve the selected text', async 
   await page.getByRole('option', { name: /Arial/ }).click()
   await expect(textBox).toBeFocused()
   expect(await page.evaluate(() => window.getSelection()?.toString())).toBe('abcde')
-  await expect(textBox.locator('[data-text-run]').first()).toHaveCSS('font-family', 'Arial')
+  await expect(textBox.locator('[data-text-run]').first()).toHaveCSS(
+    'font-family',
+    /^Arial,\s*"Liberation Sans",\s*Helvetica,\s*sans-serif$/
+  )
   const size = page.getByRole('textbox', { name: 'Font size', exact: true })
   await size.fill('13')
   await size.press('Enter')
