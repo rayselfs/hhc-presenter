@@ -36,7 +36,7 @@ export default function PresenterHeader({ onExit }: PresenterHeaderProps): React
   const playlist = useMediaProjectionStore((state) => state.playlist)
   const currentIndex = useMediaProjectionStore((state) => state.currentIndex)
   const current = playlist[currentIndex]
-  const { isProjectionOpen, sessionSummary } = useProjection()
+  const { isProjectionOpen, sessionSummary, getProjectionSnapshot } = useProjection()
   const disconnected = sessionSummary.status === 'failed' || sessionSummary.status === 'closed'
   const exitLabel = isProjectionOpen
     ? t('fileExplorer.presenter.endAndReturn')
@@ -185,7 +185,12 @@ export default function PresenterHeader({ onExit }: PresenterHeaderProps): React
                 const state = useMediaProjectionStore.getState()
                 if (pendingIndex >= 0 && pendingIndex + 1 < playlist.length)
                   void state.jumpTo(pendingIndex + 1)
-                else void state.jumpTo(state.currentIndex)
+                else if (pendingIndex === state.currentIndex) {
+                  // Drop the pending source without closing a different live projection.
+                  const owner = getProjectionSnapshot()?.owner
+                  if (owner && owner !== 'media') state.endLiveSession()
+                  else onExit()
+                } else void state.jumpTo(state.currentIndex)
               }}
             >
               {t('fileExplorer.presenter.skipItem')}

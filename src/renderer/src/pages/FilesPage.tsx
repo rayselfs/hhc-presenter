@@ -1,3 +1,4 @@
+import { getCurrentHhcSession } from '@renderer/lib/hhc-auth'
 import {
   captureTrashTarget,
   TrashTargetChanged,
@@ -124,13 +125,6 @@ export default function FilesPage({
 }): React.JSX.Element | null {
   const auth = useHhcAuth()
   const { t } = useTranslation()
-  const session = useRef(auth.session)
-  useLayoutEffect(() => {
-    session.current = auth.session
-    return () => {
-      session.current = null
-    }
-  }, [auth.session])
   const navigate = useNavigate()
   const activeOwnerId = usePersonalSyncStore((state) => state.activeOwnerId)
   const syncStatus = usePersonalSyncStore((state) => state.syncStatus)
@@ -171,7 +165,7 @@ export default function FilesPage({
     let active = true
     const request = { owner: ownerId, attempt: shareAttempt }
     void reconcilePersonalShares({
-      getSession: () => session.current,
+      getSession: getCurrentHhcSession,
       getAccessToken: auth.getAccessToken,
       refreshAfterUnauthorized: auth.refreshAfterUnauthorized,
       getAuthGeneration: auth.getAuthGeneration,
@@ -338,7 +332,7 @@ function FilesWorkspace({
 
   const hhcAuth = useMemo(
     () => ({
-      getSession: () => sessionRef.current,
+      getSession: getCurrentHhcSession,
       getAuthGeneration,
       getAccessToken,
       refreshAfterUnauthorized,

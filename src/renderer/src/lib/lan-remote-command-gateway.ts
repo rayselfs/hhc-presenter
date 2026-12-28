@@ -90,7 +90,13 @@ export async function executeLanRemoteCommand(
       return accept(command.requestId)
     }
     case 'timer:command': {
-      const result = await executeTimerRuntimeCommand(command.command)
+      // The remote has one start button and a separate reset button.
+      const resume =
+        command.command.type === 'startStopwatch' &&
+        useStopwatchStore.getState().status === 'paused'
+      const result = await executeTimerRuntimeCommand(
+        resume ? { type: 'resumeStopwatch' } : command.command
+      )
       if (result.status === 'rejected')
         return rejected(
           command.requestId,

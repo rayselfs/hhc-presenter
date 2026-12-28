@@ -498,7 +498,22 @@ function runOwnedNativeAction(
 export async function shutdownVlc(): Promise<void> {
   shuttingDown = true
   await stopVlc({ force: true })
-  await Promise.allSettled(pendingNative)
+  if (!pendingNative.size) return
+  // A stalled projection renderer may never answer embed's DOM measurement.
+  let deadline: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      Promise.allSettled(pendingNative),
+      new Promise<void>((resolve) => {
+        deadline = setTimeout(() => {
+          console.warn('[VLC] Shutdown deadline reached after player teardown', pendingNative.size)
+          resolve()
+        }, 10_000)
+      })
+    ])
+  } finally {
+    clearTimeout(deadline)
+  }
 }
 
 export async function stopVlc(request?: ProjectionVlcStopRequest): Promise<void> {
@@ -540,7 +555,7 @@ function finishStartup(wm: WindowManager, session: OwnedVlcSession, isPlaying: b
   session.pending.transport = undefined
   if (session.watchdog) clearTimeout(session.watchdog)
   session.watchdog = null
-  setNativePlayerWindowVisible(session, ownerPlayer, true)
+  setNativePlayerWindowVisible(session, ownerPlayer, !session.ended)
   sendState(wm, session, { isPlaying, isEnded: session.ended })
   publishStarted(wm, session)
 }
@@ -978,8 +993,10 @@ function controlVlc(wm: WindowManager, command: ProjectionVlcControlRequest): vo
         runOwnedNativeAction(wm, session, (player) => {
           const replay = player.shouldReplayFromStart() || session.ended
           session.ended = false
-          if (replay) player.replayFromStart()
-          else player.play()
+          if (replay) {
+            player.replayFromStart()
+            setNativePlayerWindowVisible(session, player, true)
+          } else player.play()
         })
       else if (session.mediaReady && session.phase !== 'waiting-seek')
         applyFinalTransport(wm, session)
@@ -1056,7 +1073,13 @@ export function registerProjectionVlcHandlers(
     if (typeof itemId !== 'string' || !getSafeItemId(itemId))
       throw new Error('Invalid VLC preview item')
     const session = activeSession
-    if (!session || session.itemId !== itemId || session.phase !== 'ready' || !session.preview)
+    if (
+      !session ||
+      session.itemId !== itemId ||
+      session.phase !== 'ready' ||
+      session.ended ||
+      !session.preview
+    )
       return null
     const capture = session.preview()
     pendingNative.add(capture)

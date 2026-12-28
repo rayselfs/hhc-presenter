@@ -529,6 +529,8 @@ describe('copied media preview identity', () => {
       seekable: true
     }
     render(<VideoPreview item={makeCopy('video/x-matroska', 'movie.mkv')} />)
+    expect(screen.getByText('presenter.videoEnded')).toBeVisible()
+    expect(screen.queryByRole('img', { hidden: true })).toBeNull()
     act(() => {
       window.dispatchEvent(new CustomEvent('media:togglePlay'))
     })

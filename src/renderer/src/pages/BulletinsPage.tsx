@@ -63,7 +63,7 @@ function Archive({
   const [selected, setSelected] = useState('')
   const [loading, setLoading] = useState(true)
   const [listFailed, setListFailed] = useState(false)
-  const [error, setError] = useState<'open' | 'updated' | null>(null)
+  const [error, setError] = useState<{ key: string } | 'updated' | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [opening, setOpening] = useState<string | null>(null)
   const [current, setCurrent] = useState<{ issue: WeeklyIssue; document: WeeklyDocument } | null>(
@@ -159,7 +159,7 @@ function Archive({
           setIssues([])
           setError('updated')
           setAttempt((value) => value + 1)
-        } else setError('open')
+        } else setError({ key })
       }
       // Only dismiss the empty window opened for this request, never another live projection.
       if (!previewOnly && !isProjectionOpen) {
@@ -195,6 +195,7 @@ function Archive({
   const visible = issues.filter((issue) =>
     (filename(issue) + ' ' + issue.issueDate).toLocaleLowerCase().includes(search)
   )
+  const selectedIssue = visible.find((item) => issueKey(item) === selected)
   return (
     <section className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-3 py-3 md:px-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -225,22 +226,19 @@ function Archive({
           </button>
         </div>
       )}
-      {error === 'open' && (
+      {error && error !== 'updated' && selectedIssue && error.key === selected && (
         <div role="alert" className="flex items-center gap-3">
           {t('bulletins.openError')}
           <button
             className="underline"
             disabled={opening !== null}
-            onClick={() => {
-              const issue = issues.find((item) => issueKey(item) === selected)
-              if (issue) void open(issue, preview)
-            }}
+            onClick={() => void open(selectedIssue, preview)}
           >
             {t('bulletins.retry')}
           </button>
         </div>
       )}
-      {!loading && !listFailed && !error && !visible.length && (
+      {!loading && !listFailed && error !== 'updated' && !visible.length && (
         <p role="status">{t(search ? 'bulletins.noMatches' : 'bulletins.empty')}</p>
       )}
       {visible.length > 0 && (
@@ -249,11 +247,10 @@ function Archive({
             <button
               type="button"
               key={action}
-              disabled={opening !== null || !visible.some((issue) => issueKey(issue) === selected)}
+              disabled={opening !== null || !selectedIssue}
               className="rounded-lg border border-default px-4 py-2 font-semibold hover:bg-default/60 disabled:opacity-40"
               onClick={() => {
-                const issue = visible.find((row) => issueKey(row) === selected)
-                if (issue) void open(issue, action === 'preview')
+                if (selectedIssue) void open(selectedIssue, action === 'preview')
               }}
             >
               {t(action === 'preview' ? 'bulletins.preview' : 'bulletins.present')}

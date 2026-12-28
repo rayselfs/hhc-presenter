@@ -261,6 +261,32 @@ describe('WindowManager', () => {
     expect(projection.setAlwaysOnTop).not.toHaveBeenCalled()
   })
 
+  it('keeps the requested display across fallback recovery and reconnect', () => {
+    vi.useFakeTimers()
+    const wm = WindowManager.getInstance()
+    const displays = screen.getAllDisplays()
+    const third = { ...displays[1], id: 3, bounds: { ...displays[1].bounds, x: 3840 } }
+    wm.createMainWindow()
+    const change = vi
+      .mocked(screen.on)
+      .mock.calls.find(([event]: [string, unknown]) => event === 'display-added')![1] as () => void
+    try {
+      wm.createProjectionWindow('3')
+      expect(FakeBrowserWindow.instances.at(-1)?.options).toMatchObject({ x: 1920 })
+      FakeBrowserWindow.instances
+        .at(-1)
+        ?.emitWebContents('render-process-gone', {}, { reason: 'crashed' })
+      expect(wm.retryProjectionWindow().retried).toBe(true)
+      vi.mocked(screen.getAllDisplays).mockReturnValue([...displays, third])
+      change()
+      vi.advanceTimersByTime(300)
+      expect(FakeBrowserWindow.instances.at(-1)?.options).toMatchObject({ x: 3840 })
+    } finally {
+      vi.mocked(screen.getAllDisplays).mockReturnValue(displays)
+      vi.useRealTimers()
+    }
+  })
+
   it('coalesces display changes, falls back on unplug and restores the preferred target', () => {
     vi.useFakeTimers()
     const wm = WindowManager.getInstance()

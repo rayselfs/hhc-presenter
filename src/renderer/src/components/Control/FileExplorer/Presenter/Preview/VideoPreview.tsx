@@ -125,7 +125,7 @@ export default function VideoPreview({ item }: VideoPreviewProps): React.JSX.Ele
     ? undefined
     : projectionPlaybackState?.currentTime
   useEffect(() => {
-    if (!usesProjectionVlc || isPreparing) return
+    if (!usesProjectionVlc || isPreparing || displayedIsEnded) return
     let cancelled = false
     let lastImage: string | undefined
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -168,7 +168,7 @@ export default function VideoPreview({ item }: VideoPreviewProps): React.JSX.Ele
       cancelled = true
       clearTimeout(timer)
     }
-  }, [item.id, previewKey, usesProjectionVlc, isPreparing, stillPosition])
+  }, [item.id, previewKey, usesProjectionVlc, isPreparing, stillPosition, displayedIsEnded])
 
   const setPlaybackState = useCallback(
     (next: { hasStarted?: boolean; isPlaying?: boolean; isEnded?: boolean }): void => {
@@ -471,7 +471,7 @@ export default function VideoPreview({ item }: VideoPreviewProps): React.JSX.Ele
         {previewError ??
           (usesProjectionVlc ? (
             <div className="relative flex h-full w-full items-center justify-center">
-              {(liveFrame?.key === previewKey || thumbnails?.[item.id]) && (
+              {!displayedIsEnded && (liveFrame?.key === previewKey || thumbnails?.[item.id]) && (
                 <img
                   data-vlc-live-preview={liveFrame?.key === previewKey ? 'true' : 'false'}
                   src={
@@ -485,11 +485,13 @@ export default function VideoPreview({ item }: VideoPreviewProps): React.JSX.Ele
               )}
               <p className="absolute bottom-20 rounded bg-black/70 px-3 py-2 text-sm text-white/80">
                 {t(
-                  livePreviewFailed
-                    ? 'presenter.videoLivePreviewFailed'
-                    : liveFrame?.key === previewKey
-                      ? 'presenter.videoLivePreview'
-                      : 'presenter.videoLivePreviewWaiting'
+                  displayedIsEnded
+                    ? 'presenter.videoEnded'
+                    : livePreviewFailed
+                      ? 'presenter.videoLivePreviewFailed'
+                      : liveFrame?.key === previewKey
+                        ? 'presenter.videoLivePreview'
+                        : 'presenter.videoLivePreviewWaiting'
                 )}
               </p>
             </div>

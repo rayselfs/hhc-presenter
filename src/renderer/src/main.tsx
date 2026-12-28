@@ -20,6 +20,10 @@ if (window.location.pathname === '/oauth/callback') {
   void import('./projection-entry')
 } else {
   void import('./control-entry').catch(() => {
+    // The normal close bridge cannot mount until the control bundle loads.
+    window.api?.app?.onCloseRequested?.(() => {
+      void window.api.app.confirmClose().catch(() => undefined)
+    })
     createRoot(document.getElementById('root')!).render(
       <RecoveryScreen
         code="startup"

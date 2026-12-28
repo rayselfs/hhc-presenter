@@ -362,6 +362,9 @@ test('weekly archive closes a newly opened projection when the document is rejec
   await expect(page.getByRole('alert')).toBeVisible()
   await expect.poll(() => projection.isClosed()).toBe(true)
   await expect(earlier).toBeEnabled()
+  await earlier.click()
+  await expect(page.getByRole('alert')).toBeHidden()
+  expect(context.pages()).toHaveLength(1)
 })
 
 test('weekly archive preserves an existing timer projection on document rejection', async ({

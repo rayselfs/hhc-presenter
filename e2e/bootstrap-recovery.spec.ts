@@ -62,3 +62,21 @@ test('returns past two failed modules and retries a real chunk without resetting
   expect(requests).toBeGreaterThan(previous)
   expect(await page.evaluate(() => performance.timeOrigin)).toBe(start)
 })
+
+test('allows desktop close requests when the control entry cannot load', async ({ page }) => {
+  await page.addInitScript(() => {
+    Reflect.set(window, 'api', {
+      app: {
+        onCloseRequested: (callback: () => void) => window.addEventListener('test-close', callback),
+        confirmClose: async () => {
+          document.body.dataset.closeConfirmed = 'true'
+        }
+      }
+    })
+  })
+  await page.route(/\/control-entry-[\w-]+\.js/, (route) => route.abort())
+  await page.goto('/')
+  await expect(page.locator('code')).toContainText('startup')
+  await page.evaluate(() => window.dispatchEvent(new Event('test-close')))
+  await expect(page.locator('body')).toHaveAttribute('data-close-confirmed', 'true')
+})

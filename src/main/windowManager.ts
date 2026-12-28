@@ -41,7 +41,6 @@ export class WindowManager {
     status: 'closed',
     reason: 'user-close'
   }
-  private projectionDisplayId = ''
   private preferredDisplayId = ''
   private projectionDisplayLayout = ''
   private displayChangeTimer?: ReturnType<typeof setTimeout>
@@ -212,7 +211,6 @@ export class WindowManager {
     const useWindowsNativeFullscreen = process.platform === 'win32' && hasSecondScreen
     this.projectionDisplayLayout = this.displayLayout(targetDisplay)
     this.preferredDisplayId = displayId
-    this.projectionDisplayId = String(targetDisplay.id)
     const windowGeneration = this.nextProjectionGeneration(
       reason === 'renderer-crash' ? 'recovering' : 'opening',
       reason
@@ -280,7 +278,7 @@ export class WindowManager {
       }
 
       this.lastAutomaticRecoveryAt = now
-      this.createProjectionWindow(this.projectionDisplayId, 'renderer-crash')
+      this.createProjectionWindow(this.preferredDisplayId, 'renderer-crash')
     })
 
     projectionWindow.once('ready-to-show', () => {
@@ -372,7 +370,7 @@ export class WindowManager {
       }
     }
     this.lastAutomaticRecoveryAt = null
-    const generation = this.createProjectionWindow(this.projectionDisplayId, 'created')
+    const generation = this.createProjectionWindow(this.preferredDisplayId, 'created')
     return { retried: true, generation }
   }
 
@@ -503,7 +501,6 @@ export class WindowManager {
     screen.removeListener?.('display-metrics-changed', this.refreshProjectionDisplay)
     this.preferredDisplayId = ''
     this.projectionDisplayLayout = ''
-    this.projectionDisplayId = ''
     this.lastAutomaticRecoveryAt = null
     this.closingProjectionWindows = new WeakSet<BrowserWindow>()
   }

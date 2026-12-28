@@ -10,6 +10,7 @@ const { state, retry } = vi.hoisted(() => {
       isEnded: false,
       currentIndex: 0,
       jumpTo: vi.fn(),
+      endLiveSession: vi.fn(),
       sourceTransition: null as null | { itemId: string; name: string; status: string },
       session: { status: 'projecting', owner: 'media' },
       projectionRenderStatus: {
@@ -29,6 +30,7 @@ const { state, retry } = vi.hoisted(() => {
 vi.mock('@renderer/contexts/ProjectionContext', () => ({
   useProjection: () => ({
     isProjectionOpen: state.session.status === 'projecting',
+    getProjectionSnapshot: () => ({ owner: state.session.owner }),
     sessionSummary: state.session
   })
 }))
@@ -80,4 +82,16 @@ it('suppresses preparation after a source failure or blocked window', () => {
   expect(view.getByRole('status')).toHaveTextContent('fileExplorer.presenter.notSent')
   expect(view.queryByText(/projectionStatus.preparing/)).toBeNull()
   expect(view.getByRole('button', { name: 'fileExplorer.presenter.backToFiles' })).toBeEnabled()
+})
+
+it('cancels a single pending item without closing an existing timer', () => {
+  state.session = { status: 'projecting', owner: 'timer' }
+  state.playlist = [{ id: 'video', name: 'Video' }]
+  state.sourceTransition = { itemId: 'video', name: 'Video', status: 'preparing' }
+  state.projectionRenderStatus.status = 'ready'
+  const exit = vi.fn()
+  const view = render(<PresenterHeader onExit={exit} />)
+  fireEvent.click(view.getByRole('button', { name: 'fileExplorer.presenter.skipItem' }))
+  expect(state.endLiveSession).toHaveBeenCalledOnce()
+  expect(exit).not.toHaveBeenCalled()
 })

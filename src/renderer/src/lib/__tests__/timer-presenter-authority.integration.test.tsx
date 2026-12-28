@@ -68,6 +68,26 @@ it('applies the accepted host frame before LAN acknowledgement and immediate rea
     expect(useTimerStore.getState().remainingSeconds).toBe(75)
     expect(useTimerStore.getState().totalDuration).toBe(75)
     expect(createLanRemoteSnapshot(false).timer.remainingSeconds).toBe(75)
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1000)
+    const remote = (
+      type: 'startStopwatch' | 'pauseStopwatch'
+    ): ReturnType<typeof executeLanRemoteCommand> =>
+      executeLanRemoteCommand({ requestId: type, type: 'timer:command', command: { type } })
+    try {
+      await act(async () => {
+        await remote('startStopwatch')
+        now.mockReturnValue(31_000)
+        await remote('pauseStopwatch')
+        now.mockReturnValue(45_000)
+        await remote('startStopwatch')
+      })
+      expect(createLanRemoteSnapshot(false).stopwatch).toMatchObject({
+        status: 'running',
+        elapsedMs: 30_000
+      })
+    } finally {
+      now.mockRestore()
+    }
   } finally {
     mounted.unmount()
     service.dispose()

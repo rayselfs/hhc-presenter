@@ -1442,6 +1442,7 @@
     "videoCancelKeepsCache": "Cancels projection preparation. Background playback cache may still finish.",
     "videoPreviewUnavailable": "Video playback is shown on the projection display; this is a poster preview.",
     "videoLivePreview": "Live projection preview",
+    "videoEnded": "Playback ended",
     "videoLivePreviewWaiting": "Waiting for a live frame",
     "videoLivePreviewFailed": "Live preview is temporarily unavailable. Retrying…",
     "previewUnavailable": "Operator preview unavailable",

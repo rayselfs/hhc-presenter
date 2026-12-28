@@ -169,7 +169,13 @@ async function importOrRefresh(
     input.remoteItems = scan.remoteItems
   }
   const plan = delta && !delta.needsFullScan ? delta : buildSyncRefreshPlan(input)
-  for (const entry of plan.removedEntries) {
+  // Downloads are keyed by remote ID, which survives a content replacement.
+  const previous = new Map(rootEntries.map((entry) => [entry.remoteItemId, entry]))
+  const replaced = plan.syncEntries.filter((entry) => {
+    const before = previous.get(entry.remoteItemId)
+    return entry.kind === 'file' && before && before.contentHash !== entry.contentHash
+  })
+  for (const entry of [...plan.removedEntries, ...replaced]) {
     await cancelSyncDownloadsAndWait({
       providerConnectionId: connectionId,
       remoteItemId: entry.remoteItemId
@@ -314,6 +320,8 @@ async function reconcile(
   const reachable = new Set<string>()
   let summary: CloudRefreshSummary | undefined
   let failure: unknown
+  let grantError: unknown
+  let refreshed = false
   for (const [index, root] of roots.entries()) {
     const id = localRootId(recipientId, root.grantId)
     if (rootFolderId && active.has(rootFolderId) && id !== rootFolderId) continue
@@ -327,6 +335,7 @@ async function reconcile(
         index,
         forceRetry && id === rootFolderId
       )
+      refreshed = true
       if (id === rootFolderId) summary = result.summary
       for (const itemId of result.reachable) reachable.add(itemId)
     } catch (error) {
@@ -334,6 +343,8 @@ async function reconcile(
       if (provider.classifyError(error) === 'access-revoked') {
         const revoked = await db.get('folder-records', id)
         if (revoked) await unlinkSyncRootFolderFromApp(revoked)
+        grantError ??= error
+        continue
       }
       const cached = await listSyncEntriesByProviderConnection(
         personalShareConnectionId(recipientId)
@@ -358,6 +369,7 @@ async function reconcile(
     else await unlinkSyncRootFolderFromApp(folder)
   }
   if (failure) throw failure
+  if (grantError && !refreshed) throw grantError
   return summary
 }
 

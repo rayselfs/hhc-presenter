@@ -236,3 +236,62 @@ it('keeps a known file on an interrupted snapshot and removes it only after a co
   await reconcilePersonalShares(auth)
   expect(await db.get('folder-items', item.id)).toBeUndefined()
 })
+
+it('keeps other grants accessible when a single snapshot is revoked', async () => {
+  await seedOffline()
+  api.listSharedFolders.mockResolvedValue([
+    { ...shared, collectionRevision: 5 },
+    { ...shared, grantId: 'second' }
+  ])
+  api.getSharedFolderSnapshot
+    .mockRejectedValueOnce(new PersonalCloudHttpError(403, 'revoked'))
+    .mockResolvedValue({ ...snapshot, grantId: 'second' })
+  await reconcilePersonalShares(auth)
+  const db = await openFileExplorerDB()
+  expect(await db.get('folder-records', rootId)).toBeUndefined()
+  expect(await db.get('folder-records', 'hhc-share-folder:recipient:second')).toBeDefined()
+})
+
+it('cancels an older download before replacing a file with the same size', async () => {
+  useSettingsStore.setState({ defaultSyncOfflinePolicy: 'always-offline' })
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const bytes = (text: string): import('../file-explorer-db').FileBlobRecord => ({
+    id: api.downloadSharedSnapshot.mock.calls.at(-1)![2],
+    storage: 'indexed-db',
+    blob: new Blob([text]),
+    size: 3
+  })
+  api.downloadSharedSnapshot
+    .mockImplementationOnce(async () => {
+      await gate
+      return bytes('old')
+    })
+    .mockImplementation(async () => bytes('new'))
+  await reconcilePersonalShares(auth)
+  await vi.waitFor(() => expect(api.downloadSharedSnapshot).toHaveBeenCalledOnce())
+  api.listSharedFolders.mockResolvedValue([{ ...shared, collectionRevision: 5 }])
+  api.getSharedFolderSnapshot.mockResolvedValue({
+    ...snapshot,
+    collectionRevision: 5,
+    items: [shared.root, { ...file, revision: 4 }]
+  })
+  const updated = reconcilePersonalShares(auth)
+  try {
+    await vi.waitFor(() => expect(api.downloadSharedSnapshot.mock.calls[0][3].aborted).toBe(true))
+  } finally {
+    release()
+    await updated
+  }
+  const db = await openFileExplorerDB()
+  const [item] = await db.getAll('folder-items')
+  await vi.waitFor(async () =>
+    expect(await getSyncEntryByLocalItem(item.id)).toMatchObject({
+      status: 'available-offline',
+      contentHash: '4:'
+    })
+  )
+  expect(api.downloadSharedSnapshot).toHaveBeenCalledTimes(2)
+})

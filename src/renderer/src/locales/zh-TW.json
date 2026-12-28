@@ -1442,6 +1442,7 @@
     "videoCancelKeepsCache": "取消本次投影準備；背景播放快取可能繼續完成。",
     "videoPreviewUnavailable": "影片顯示於投影畫面；此處為海報預覽。",
     "videoLivePreview": "即時投影畫面",
+    "videoEnded": "影片已播畢",
     "videoLivePreviewWaiting": "等待即時畫面",
     "videoLivePreviewFailed": "暫時無法取得即時畫面，正在重試",
     "previewUnavailable": "操作端預覽無法顯示",

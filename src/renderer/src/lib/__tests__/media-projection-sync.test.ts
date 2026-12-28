@@ -796,7 +796,7 @@ describe('media projection sync', () => {
     expect(onAccessRevoked).not.toHaveBeenCalled()
   })
 
-  it.each(['stop', 'account-switch', 'item-change', 'unmount'] as const)(
+  it.each(['stop', 'skip', 'account-switch', 'item-change', 'unmount'] as const)(
     'releases a native lease that resolves after %s without projecting it',
     async (transition) => {
       const pending = deferred<{
@@ -832,7 +832,9 @@ describe('media projection sync', () => {
 
       const rendered = renderHook(() => useMediaProjectionSync({ auth }))
       await waitFor(() => expect(remoteMocks.prepare).toHaveBeenCalledOnce())
-      if (transition === 'stop') {
+      if (transition === 'skip') {
+        act(() => useMediaProjectionStore.getState().endLiveSession())
+      } else if (transition === 'stop') {
         act(() => useMediaProjectionStore.setState({ isPresenting: false }))
       } else if (transition === 'account-switch') {
         sessionRef.current = { userId: 'user-2', displayName: 'Grace', roles: [] }
@@ -884,7 +886,11 @@ describe('media projection sync', () => {
         expect(releaseContentLease).toHaveBeenCalledOnce()
       })
       expect(mockStartProjection).not.toHaveBeenCalled()
-      expect(useMediaProjectionStore.getState().snapshot?.entries[0].sourceUrl).toBe('blob:remote')
+      if (transition === 'skip') expect(useMediaProjectionStore.getState().isPresenting).toBe(false)
+      else
+        expect(useMediaProjectionStore.getState().snapshot?.entries[0].sourceUrl).toBe(
+          'blob:remote'
+        )
       expect(clearContentLeases).not.toHaveBeenCalled()
     }
   )

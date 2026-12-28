@@ -953,6 +953,29 @@ describe('projection-vlc listener cleanup', () => {
     expect(mockSetPlayerWindowVisible).toHaveBeenCalledWith(7, false)
   })
 
+  it('bounds shutdown when the renderer never answers embed and ignores late playback', async () => {
+    const embed = deferred<void>()
+    mockEmbedImplementation = () => embed.promise
+    const started = getHandler('projection-vlc:start')(makeEvent(), {
+      itemId: 'starting',
+      sourceFileId: '550e8400-e29b-41d4-a716-446655440000',
+      container: '#vlc-player'
+    })
+    await vi.waitFor(() => expect(mockVlcPlayers).toHaveLength(1))
+    vi.useFakeTimers()
+    try {
+      const quitting = shutdownVlc()
+      await vi.advanceTimersByTimeAsync(10000)
+      await quitting
+    } finally {
+      vi.useRealTimers()
+      embed.resolve()
+      await started
+    }
+    expect(mockVlcPlayers[0].destroy).toHaveBeenCalledOnce()
+    expect(mockVlcPlayers[0].play).not.toHaveBeenCalled()
+  })
+
   it('drains pending embedding before quitting and destroys the late player exactly once', async () => {
     const embed = deferred<void>()
     mockEmbedImplementation = () => embed.promise
@@ -1088,8 +1111,10 @@ describe('projection-vlc listener cleanup', () => {
         'file:playback-state',
         expect.objectContaining({ currentTime: 100, isEnded: true, isPlaying: false })
       )
+      expect(mockSetPlayerWindowVisible).toHaveBeenLastCalledWith(player.playerId, false)
       getHandler('projection-vlc:control')(makeEvent(), { action: 'play', itemId: 'ended' })
       expect(player.replayFromStart).toHaveBeenCalledOnce()
+      expect(mockSetPlayerWindowVisible).toHaveBeenLastCalledWith(player.playerId, true)
       getHandler('projection-vlc:control')(makeEvent(), {
         action: 'seek',
         itemId: 'ended',
