@@ -5,6 +5,7 @@ import Layout from '@renderer/components/Control/Layout'
 import ControlAppShell from '@renderer/components/Control/ControlAppShell'
 import RouteError from '@renderer/components/RouteError'
 import { isOnboarded } from '@renderer/lib/onboarding'
+import MediaWorkspacePage from '@renderer/pages/MediaWorkspacePage'
 import WelcomePage from '@renderer/pages/WelcomePage'
 
 const CameraWorkspacePage = lazyPage(() => import('@renderer/pages/CameraWorkspacePage'))
@@ -13,7 +14,6 @@ const MusicPage = lazyPage(() => import('@renderer/pages/MusicPage'))
 const TimerPage = lazyPage(() => import('@renderer/pages/TimerPage'))
 const BiblePage = lazyPage(() => import('@renderer/pages/BiblePage'))
 const FilesPage = lazyPage(() => import('@renderer/pages/FilesPage'))
-const MediaWorkspacePage = lazyPage(() => import('@renderer/pages/MediaWorkspacePage'))
 const PresentationWorkspacePage = lazyPage(
   () => import('@renderer/pages/PresentationWorkspacePage')
 )
@@ -113,11 +113,7 @@ const controlRoutes = [
       },
       {
         path: 'media',
-        element: (
-          <Suspense fallback={null}>
-            <MediaWorkspacePage />
-          </Suspense>
-        ),
+        element: <MediaWorkspacePage />,
         ErrorBoundary: RouteError
       },
       {

@@ -1,30 +1,20 @@
-import React, { useCallback, useEffect } from 'react'
+import React, { Suspense, useCallback, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useProjection } from '@renderer/contexts/ProjectionContext'
 import { useTimerRuntimeStore } from '@renderer/stores/timer-runtime'
 import { useMediaProjectionStore } from '@renderer/stores/media-projection'
 import { useKeyboardShortcuts } from '@renderer/hooks/useKeyboardShortcuts'
 import { SHORTCUTS } from '@renderer/config/shortcuts'
 import { setPresenterActive } from '@renderer/lib/shortcut-registry'
-import { getDescriptor } from '@renderer/lib/presenter-registry'
-import { PresenterCommandContext } from '@renderer/contexts/PresenterCommandContext'
-import { PreviewCacheProvider } from '@renderer/contexts/PreviewCacheContext'
-import { ShortcutScope } from '@renderer/contexts/ShortcutScopeContext'
-import type { FileControlPayload } from '@shared/projection-messages'
-import PresenterHeader from './PresenterHeader'
-import PresenterNavigation from './PresenterNavigation'
-import PresenterSidebar from './PresenterSidebar'
-import PresenterGrid from './PresenterGrid'
-import MediaPreview from './Preview/MediaPreview'
-import MediaToolbar from './MediaToolbar'
-import GlassDivider from '@renderer/components/Common/GlassDivider'
-import { usePreviewCache } from '@renderer/hooks/usePreviewCache'
-import { useThumbnails } from '@renderer/hooks/useThumbnails'
+import { getMediaType } from '@renderer/lib/presentability'
+import { lazyPage } from '@renderer/lib/lazy-page'
 import { toast } from '@heroui/react/toast'
 import {
   resolveMediaProjectionAction,
   type MediaProjectionActionResult
 } from '@renderer/stores/media-projection'
+
+// The audience can see the first slide before the preview bundle arrives.
+const MediaPresenterPage = lazyPage(() => import('./MediaPresenterPage'))
 
 interface MediaPresenterProps {
   onExit: () => void
@@ -32,40 +22,20 @@ interface MediaPresenterProps {
 
 export default function MediaPresenter({ onExit }: MediaPresenterProps): React.JSX.Element {
   const { t } = useTranslation()
-  const { project } = useProjection()
-
-  const playlist = useMediaProjectionStore((s) => s.playlist)
-  const { pdfPageThumbs } = usePreviewCache(playlist)
-  const coverThumbnails = useThumbnails(playlist)
   const showGrid = useMediaProjectionStore((s) => s.showGrid)
   const zoomLevel = useMediaProjectionStore((s) => s.zoomLevel)
-  const isEnded = useMediaProjectionStore((s) => s.isEnded)
   const currentItem = useMediaProjectionStore((s) => s.currentItem())
 
   const { next, prev, jumpTo, toggleGrid, setZoomLevel, resetZoom } =
     useMediaProjectionStore.getState()
 
-  const descriptor = currentItem ? getDescriptor(currentItem.mimeType) : null
-
-  const sendCommand = useCallback(
-    (cmd: FileControlPayload) => {
-      if (cmd.action === 'volume') {
-        useMediaProjectionStore.setState({
-          outputVolume: cmd.value,
-          ...(cmd.value > 0 ? { lastAudibleVolume: cmd.value } : {})
-        })
-      }
-      void project('file:control', cmd)
-    },
-    [project]
-  )
+  const mediaType = currentItem ? getMediaType(currentItem.mimeType) : null
 
   const getCurrentKeyboardVideoState = useCallback(() => {
     const state = useMediaProjectionStore.getState()
     const item = state.currentItem()
-    const itemDescriptor = item ? getDescriptor(item.mimeType) : null
     return {
-      isVideo: itemDescriptor?.type === 'video',
+      isVideo: item && getMediaType(item.mimeType) === 'video',
       videoState: state.typeStates.video
     }
   }, [])
@@ -149,7 +119,7 @@ export default function MediaPresenter({ onExit }: MediaPresenterProps): React.J
           void navigate(() => {
             const state = useMediaProjectionStore.getState()
             const item = state.currentItem()
-            return item && getDescriptor(item.mimeType)?.type === 'presentation'
+            return item && getMediaType(item.mimeType) === 'presentation'
               ? state.jumpToSlide(0)
               : jumpTo(0)
           })
@@ -160,13 +130,13 @@ export default function MediaPresenter({ onExit }: MediaPresenterProps): React.J
           void navigate(() => {
             const state = useMediaProjectionStore.getState()
             const item = state.currentItem()
-            if (item && getDescriptor(item.mimeType)?.type === 'presentation') {
+            if (item && getMediaType(item.mimeType) === 'presentation') {
               const count = state.typeStates.presentation?.slideCount
               return count !== undefined && Number.isInteger(count) && count > 0
                 ? state.jumpToSlide(count - 1)
                 : false
             }
-            return jumpTo(playlist.length - 1)
+            return jumpTo(state.playlist.length - 1)
           })
       },
       { config: SHORTCUTS.MEDIA.TOGGLE_GRID, handler: toggleGridWithMediaPause },
@@ -182,7 +152,7 @@ export default function MediaPresenter({ onExit }: MediaPresenterProps): React.J
         config: SHORTCUTS.MEDIA.ZOOM_OUT,
         handler: () => setZoomLevel(Math.max(zoomLevel - 0.5, 1))
       },
-      ...(descriptor?.type === 'video'
+      ...(mediaType === 'video'
         ? [
             {
               config: SHORTCUTS.MEDIA.VIDEO_TOGGLE_PLAY,
@@ -210,7 +180,7 @@ export default function MediaPresenter({ onExit }: MediaPresenterProps): React.J
             }
           ]
         : []),
-      ...(descriptor?.type === 'pdf'
+      ...(mediaType === 'pdf'
         ? [
             {
               config: SHORTCUTS.MEDIA.PDF_NEXT_PAGE,
@@ -231,40 +201,12 @@ export default function MediaPresenter({ onExit }: MediaPresenterProps): React.J
   )
 
   return (
-    <PresenterCommandContext.Provider
-      value={{ sendCommand, cancelPreparation: onExit, thumbnails: coverThumbnails }}
-    >
-      <PreviewCacheProvider pdfPageThumbs={pdfPageThumbs}>
-        <div className="media-presenter h-full min-h-0 bg-surface" data-testid="media-presenter">
-          <div className="flex h-full">
-            <div className="presenter-current flex-3 lg:flex-2 min-w-0 flex flex-col h-full">
-              <PresenterHeader onExit={onExit} />
-              <MediaPreview
-                currentItem={currentItem}
-                descriptor={descriptor}
-                onNext={advance}
-                isEnded={isEnded}
-                onExit={onExit}
-              >
-                <MediaToolbar onToggleGrid={toggleGridWithMediaPause} />
-              </MediaPreview>
-              <PresenterNavigation onNext={advance} />
-            </div>
-
-            <GlassDivider vertical />
-
-            <div className="flex-2 lg:flex-1 min-w-0 h-full">
-              <PresenterSidebar previewCache={coverThumbnails} onNext={advance} />
-            </div>
-          </div>
-
-          {showGrid && (
-            <ShortcutScope name="grid">
-              <PresenterGrid previewCache={coverThumbnails} />
-            </ShortcutScope>
-          )}
-        </div>
-      </PreviewCacheProvider>
-    </PresenterCommandContext.Provider>
+    <Suspense fallback={null}>
+      <MediaPresenterPage
+        onExit={onExit}
+        onNext={advance}
+        onToggleGrid={toggleGridWithMediaPause}
+      />
+    </Suspense>
   )
 }

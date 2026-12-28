@@ -1,3 +1,4 @@
+import { closePackaged } from './helpers/packaged-app'
 import { _electron as electron, expect, test, type Page } from '@playwright/test'
 import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -518,13 +519,7 @@ test('Electron PPTX downloads use isolated data and download paths', async ({
     expect(errors).toEqual([])
     await page.screenshot({ path: testInfo.outputPath('electron-pptx-export.png') })
   } finally {
-    const exited = new Promise<void>((resolve) => app.process().once('exit', () => resolve()))
-    await app
-      .evaluate(({ app }) => app.exit(0))
-      .catch((error: unknown) => {
-        if (!(error instanceof Error) || !/closed/i.test(error.message)) throw error
-      })
-    await exited
+    await closePackaged(app)
     await rm(userDataPath, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 })

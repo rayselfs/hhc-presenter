@@ -51,6 +51,7 @@ interface OwnedVlcSession {
   phase: 'opening' | 'waiting-media' | 'waiting-seek' | 'waiting-transport' | 'ready'
   seekTargetSeconds?: number
   durationMs?: number
+  outputTimer?: ReturnType<typeof setTimeout>
   progressTimer?: ReturnType<typeof setTimeout>
   listenerCleanup: (() => void) | null
   resizeCleanup: (() => void) | null
@@ -436,6 +437,7 @@ function destroySessionResources(session: OwnedVlcSession): void {
   if (session.watchdog) clearTimeout(session.watchdog)
   session.watchdog = null
   clearTimeout(session.progressTimer)
+  clearTimeout(session.outputTimer)
   session.preview = null
   const currentPlayer = session.player
   session.player = null
@@ -559,7 +561,7 @@ function applyFinalTransport(wm: WindowManager, session: OwnedVlcSession): void 
   session.phase = 'waiting-transport'
   runOwnedNativeAction(wm, session, (player) => {
     if (session.pending.transport === 'play') player.play()
-    else player.pause()
+    else player.setPaused(true)
   })
 }
 
@@ -865,6 +867,33 @@ async function startVlc(
           finishStartup(wm, session, true)
           return
         }
+        // VLC can report playing before creating a video output. Pausing there can
+        // leave the decoder without a first frame indefinitely. Stay hidden and muted.
+        const show = authoritativeContent.get(wm)?.show
+        if (
+          session.pending.transport === 'pause' &&
+          session.pending.seekSeconds === undefined &&
+          !session.ended &&
+          show?.itemId === session.itemId &&
+          show.mimeType.startsWith('video/')
+        ) {
+          const deadline = performance.now() + 200
+          const waitForOutput = (): void => {
+            if (!ownsSession(wm, session, embeddedPlayer) || session.phase !== 'waiting-media')
+              return
+            try {
+              if (!embeddedPlayer.hasVout() && performance.now() < deadline) {
+                session.outputTimer = setTimeout(waitForOutput, 10)
+                return
+              }
+            } catch {
+              // If output probing is unsupported, honor pause immediately.
+            }
+            continueStartupAfterReadiness(wm, session)
+          }
+          waitForOutput()
+          return
+        }
         continueStartupAfterReadiness(wm, session)
         return
       }
@@ -957,7 +986,8 @@ function controlVlc(wm: WindowManager, command: ProjectionVlcControlRequest): vo
       break
     case 'pause':
       session.pending.transport = 'pause'
-      if (session.phase === 'ready') runOwnedNativeAction(wm, session, (player) => player.pause())
+      if (session.phase === 'ready')
+        runOwnedNativeAction(wm, session, (player) => player.setPaused(true))
       else if (session.mediaReady && session.phase !== 'waiting-seek')
         applyFinalTransport(wm, session)
       break

@@ -195,9 +195,7 @@ async function attachEvidence(testInfo: TestInfo, userDataPath?: string): Promis
 }
 
 test.afterEach(async ({ browserName: _browserName }, testInfo) => {
-  // A native deadlock must leave evidence without hanging the test runner's teardown.
   const testedApp = electronApp
-  const shutdownDeadline = setTimeout(() => testedApp?.process().kill('SIGKILL'), 10_000)
   try {
     await attachEvidence(testInfo, currentUserDataPath ?? undefined)
     if (currentControl && !currentControl.isClosed()) {
@@ -207,7 +205,6 @@ test.afterEach(async ({ browserName: _browserName }, testInfo) => {
       })
     }
   } finally {
-    clearTimeout(shutdownDeadline)
     electronApp = null
     currentControl = null
     currentUserDataPath = null
@@ -682,12 +679,16 @@ if (uhdFixture) {
     const start = Date.now()
     await row.dblclick()
     await expect.poll(() => electronApp?.windows().length ?? 0).toBe(2)
-    await startCurrentVideo(control)
+    // A poster or a frame produced only after pressing Play cannot satisfy this check.
     const frame = control.locator('img[data-vlc-live-preview="true"]')
-    await expect(frame).toBeVisible({ timeout: 30_000 })
+    await expect(frame).toBeVisible({ timeout: 5_000 })
     await frame.evaluate((image: HTMLImageElement) => image.decode())
     const firstPreviewMs = Date.now() - start
     expect(firstPreviewMs).toBeLessThan(5000)
+    const paused = await latestState(control)
+    expect(paused?.isPlaying).toBe(false)
+    expect(paused?.currentTime).toBeLessThan(0.25)
+    await startCurrentVideo(control)
     expect(
       (await evidence(control)).states.some((state) => state.preparationPhase === 'remux')
     ).toBe(false)

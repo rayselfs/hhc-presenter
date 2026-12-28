@@ -48,7 +48,8 @@ const mockVlcPlayers: Array<{
   isPlaying: ReturnType<typeof vi.fn>
   isSeekable: ReturnType<typeof vi.fn>
   notifyLayoutChange: ReturnType<typeof vi.fn>
-  pause: ReturnType<typeof vi.fn>
+  hasVout: ReturnType<typeof vi.fn>
+  setPaused: ReturnType<typeof vi.fn>
   playerId: number
   setSource: ReturnType<typeof vi.fn>
   setVolume: ReturnType<typeof vi.fn>
@@ -142,7 +143,8 @@ vi.mock('electron-vlc-player', () => ({
     play = vi.fn()
     replayFromStart = vi.fn()
     shouldReplayFromStart = vi.fn(() => false)
-    pause = vi.fn()
+    hasVout = vi.fn(() => true)
+    setPaused = vi.fn()
     setTime = vi.fn()
     setVolume = vi.fn()
   }
@@ -306,7 +308,7 @@ describe('projection-vlc listener cleanup', () => {
     const player = mockVlcPlayers[0]
     player.emit('playing')
     player.emit('paused')
-    const transportCalls = player.play.mock.calls.length + player.pause.mock.calls.length
+    const transportCalls = player.play.mock.calls.length + player.setPaused.mock.calls.length
     for (const [generation, next] of [
       [3, { ...show, contentRevision: 3 }],
       [4, { ...show, contentRevision: 3, blobId: 'other-blob' }],
@@ -330,7 +332,7 @@ describe('projection-vlc listener cleanup', () => {
     )
     expect(player.setSource).toHaveBeenCalledOnce()
     expect(player.destroy).not.toHaveBeenCalled()
-    expect(player.play.mock.calls.length + player.pause.mock.calls.length).toBe(transportCalls)
+    expect(player.play.mock.calls.length + player.setPaused.mock.calls.length).toBe(transportCalls)
   })
 
   it.each(['renewal', 'different-source', 'end'] as const)(
@@ -1359,15 +1361,15 @@ describe('projection-vlc listener cleanup', () => {
     const current = mockVlcPlayers[0]
     expect(current.setVolume).toHaveBeenCalledWith(0)
     expect(current.setTime).not.toHaveBeenCalled()
-    expect(current.pause).not.toHaveBeenCalled()
+    expect(current.setPaused).not.toHaveBeenCalled()
 
     current.emit('playing')
     expect(current.setTime).toHaveBeenCalledWith(20_000)
-    expect(current.pause).not.toHaveBeenCalled()
+    expect(current.setPaused).not.toHaveBeenCalled()
 
     current.getTime.mockReturnValue(20_000)
     current.emit('timeChanged')
-    expect(current.pause).toHaveBeenCalledOnce()
+    expect(current.setPaused).toHaveBeenCalledOnce()
     expect(mockSetPlayerWindowVisible).not.toHaveBeenCalledWith(7, true)
 
     current.emit('paused')
@@ -1447,7 +1449,7 @@ describe('projection-vlc listener cleanup', () => {
     expect(current.setTime).toHaveBeenCalledWith(5_000)
     current.getTime.mockReturnValue(5_000)
     current.emit('timeChanged')
-    expect(current.pause).not.toHaveBeenCalled()
+    expect(current.setPaused).not.toHaveBeenCalled()
     expect(current.play).toHaveBeenCalledTimes(2)
   })
 
@@ -1494,11 +1496,11 @@ describe('projection-vlc listener cleanup', () => {
     expect(mockSetPlayerWindowVisible).toHaveBeenCalledWith(7, false)
     expect(current.play).toHaveBeenCalledOnce()
     expect(current.setTime).not.toHaveBeenCalled()
-    expect(current.pause).not.toHaveBeenCalled()
+    expect(current.setPaused).not.toHaveBeenCalled()
 
     current.emit('playing')
     expect(current.setTime).not.toHaveBeenCalled()
-    expect(current.pause).toHaveBeenCalledOnce()
+    expect(current.setPaused).toHaveBeenCalledOnce()
     expect(mockSetPlayerWindowVisible).not.toHaveBeenCalledWith(7, true)
 
     current.emit('paused')
@@ -1532,7 +1534,7 @@ describe('projection-vlc listener cleanup', () => {
 
   it.each([
     ['play', 'play'],
-    ['pause', 'pause'],
+    ['pause', 'setPaused'],
     ['seek', 'setTime']
   ] as const)(
     'turns a native %s control throw into an owned playback failure',
@@ -1680,6 +1682,61 @@ describe('projection-vlc listener cleanup', () => {
     )
   })
 
+  it.each(['output', 'timeout', 'play', 'stop', 'audio'] as const)(
+    'primes paused video without losing user intent or ownership (%s)',
+    async (scenario) => {
+      vi.useFakeTimers()
+      try {
+        const { updateVlcContentRevision } = await import('../../ipc/projection-vlc')
+        const sourceFileId = '550e8400-e29b-41d4-a716-446655440000'
+        const itemId = 'prime'
+        updateVlcContentRevision(mockWindowManager as unknown as WindowManager, 4, {
+          itemId,
+          blobId: sourceFileId,
+          contentRevision: 1,
+          fileName: 'clip',
+          mimeType: scenario === 'audio' ? 'audio/mpeg' : 'video/x-matroska',
+          playlist: [],
+          currentIndex: 0,
+          playbackMode: 'vlc-embedded'
+        })
+        await getHandler('projection-vlc:start')(makeEvent(), {
+          itemId,
+          sourceFileId,
+          contentRevision: 1,
+          container: '#vlc-player'
+        })
+        const player = mockVlcPlayers[0]
+        player.hasVout.mockReturnValue(false)
+        player.emit('playing')
+        if (scenario === 'audio') {
+          expect(player.setPaused).toHaveBeenCalledWith(true)
+          expect(player.hasVout).not.toHaveBeenCalled()
+          return
+        }
+        expect(player.setPaused).not.toHaveBeenCalled()
+        expect(player.setVolume).toHaveBeenLastCalledWith(0)
+        expect(mockSetPlayerWindowVisible).toHaveBeenLastCalledWith(player.playerId, false)
+        if (scenario === 'play')
+          getHandler('projection-vlc:control')(makeEvent(), { action: 'play', itemId })
+        if (scenario === 'stop')
+          await getHandler('projection-vlc:stop')(makeEvent(), { force: true })
+        if (scenario === 'output') player.hasVout.mockReturnValue(true)
+        await vi.advanceTimersByTimeAsync(scenario === 'output' ? 10 : 220)
+        if (scenario === 'play' || scenario === 'stop') {
+          expect(player.setPaused).not.toHaveBeenCalled()
+        } else {
+          expect(player.setPaused).toHaveBeenCalledExactlyOnceWith(true)
+          expect(player.setTime).not.toHaveBeenCalled()
+          player.emit('paused')
+          expect(mockSetPlayerWindowVisible).toHaveBeenLastCalledWith(player.playerId, true)
+        }
+      } finally {
+        vi.useRealTimers()
+      }
+    }
+  )
+
   it('does not force an MKV demux seek when replay starts at zero', async () => {
     await getHandler('projection-vlc:start')(makeEvent(), {
       itemId: 'item-1',
@@ -1703,9 +1760,9 @@ describe('projection-vlc listener cleanup', () => {
       })
       const current = mockVlcPlayers.at(-1)!
       expect(current.play).toHaveBeenCalledOnce()
-      expect(current.pause).not.toHaveBeenCalled()
+      expect(current.setPaused).not.toHaveBeenCalled()
       current.emit('playing')
-      expect(current.pause).toHaveBeenCalledOnce()
+      expect(current.setPaused).toHaveBeenCalledOnce()
     }
   })
 
