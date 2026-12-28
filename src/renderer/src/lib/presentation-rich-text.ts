@@ -102,6 +102,31 @@ export function resolveParagraphListNumbers(
   })
 }
 
+export function resolveParagraphSpacing(
+  paragraph: EditableTextParagraph,
+  fallbackFontSize: number
+): { marginTop: number; marginBottom: number } {
+  const fontSize =
+    paragraph.runs[0]?.fontSize ?? paragraph.typingStyle?.fontSize ?? fallbackFontSize
+  const pixels = (spacing: EditableTextParagraph['spaceBefore']): number =>
+    spacing ? (spacing.kind === 'exact' ? (spacing.points * 4) / 3 : spacing.value * fontSize) : 0
+  return { marginTop: pixels(paragraph.spaceBefore), marginBottom: pixels(paragraph.spaceAfter) }
+}
+
+export function resolveParagraphBaseFontSize(paragraph: EditableTextParagraph): number | undefined {
+  // A blank paragraph is sized by its own insertion style (PowerPoint endParaRPr).
+  if (paragraph.runs.length === 0) return paragraph.typingStyle?.fontSize
+  if (
+    paragraph.lineSpacing.kind !== 'multiple' ||
+    paragraph.list ||
+    !paragraph.runs.some((run) => run.text.includes('\n'))
+  )
+    return undefined
+  // With a unitless line height, the smallest strut lets each inline run determine
+  // its own row height, including deliberately small blank soft-break rows.
+  return paragraph.runs.reduce((size, run) => Math.min(size, run.fontSize), Infinity)
+}
+
 function paragraphBounds(
   paragraphs: readonly EditableTextParagraph[],
   index: number

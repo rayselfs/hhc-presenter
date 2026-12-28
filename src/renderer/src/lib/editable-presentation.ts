@@ -1,4 +1,5 @@
 import { resolvePptxShapeFill, resolvePptxShapeLine } from './pptx-shape-style'
+import { resolvePresentationFontFamily } from './presentation-fonts'
 import { getPresetShapeDescriptor, resolvePresetShapeGeometry } from './presentation-shape-geometry'
 import type { EditableProjectionShapeKind } from '@shared/projection-messages'
 import { usePersonalSyncStore } from '@renderer/stores/personal-sync'
@@ -13,13 +14,18 @@ import { EDITABLE_PRESENTATION_MIME_TYPE } from './presentation-media'
 import type { PresentationSnapshotEntry } from './presentation-readiness'
 import { readPresentationArrayBuffer } from './presentation-source'
 import { persistEditablePresentationCreation } from './editable-presentation-creation'
-import { normalizeTextParagraphs, resolveParagraphListNumbers } from './presentation-rich-text'
+import {
+  normalizeTextParagraphs,
+  resolveParagraphListNumbers,
+  resolveParagraphSpacing,
+  resolveParagraphBaseFontSize
+} from './presentation-rich-text'
 import {
   validatePortablePresentation,
   serializePortablePresentation,
   assertPortablePresentationSize
 } from './portable-presentation'
-import { readPptxNotes } from './pptx-notes'
+import { readValidatedPptxNotes } from './pptx-notes'
 import { validatePptxSource } from './pptx-source'
 import {
   assertEditablePptxDocument,
@@ -166,6 +172,8 @@ export interface EditableTextParagraph {
   typingStyleCaret?: number
   align: EditableTextAlign
   lineSpacing: EditableLineSpacing
+  spaceBefore?: EditableLineSpacing
+  spaceAfter?: EditableLineSpacing
   list: EditableListStyle | null
   marginLeft: number
   textIndent: number
@@ -1110,7 +1118,7 @@ export async function convertPptxBytesToEditableDocument(
     source,
     presentation,
     undefined,
-    await readPptxNotes(bytes, presentation)
+    await readValidatedPptxNotes(bytes, presentation)
   )
   assertEditablePptxDocument(document, presentation)
   return document
@@ -1554,9 +1562,13 @@ function convertShapeNode(
 
   if (
     text ||
-    (node.textBody && isXmlTrue(node.source.child('nvSpPr').child('cNvSpPr').attr('txBox')))
+    (node.textBody &&
+      (node.placeholder || isXmlTrue(node.source.child('nvSpPr').child('cNvSpPr').attr('txBox'))))
   ) {
     const frame = resolveTextShapeFrame(node, slide, presentation)
+    // An empty placeholder with no frame, paint or stroke has no visible slide content.
+    if (!frame && node.placeholder && !text && fillColor === 'transparent' && strokeWidth === 0)
+      return elements
     if (!frame)
       throw new PptxCompatibilityError(
         { code: 'text' },
@@ -2005,7 +2017,9 @@ function resolveTextShapeStyle(
   const firstParagraph = node.textBody?.paragraphs[0]
   const firstRun = firstParagraph?.runs[0]
   return resolveTextStyle(
-    firstRun?.properties,
+    firstParagraph && firstParagraph.runs.length === 0
+      ? firstParagraph.endParaRPr
+      : firstRun?.properties,
     firstParagraph?.endParaRPr,
     firstParagraph?.properties,
     theme,
@@ -2024,7 +2038,7 @@ function resolveTextRuns(
     const inherited = inheritedParagraphProperties(node, slide, presentation, paragraph.level ?? 0)
     if (paragraphIndex > 0 && paragraph.runs.length === 0) {
       const style = resolveTextStyle(
-        undefined,
+        paragraph.endParaRPr,
         paragraph.endParaRPr,
         paragraph.properties,
         theme,
@@ -2121,16 +2135,6 @@ function assertPptxTextCompatibility(
     const listProperties = sources.find((source) =>
       ['buNone', 'buChar', 'buAutoNum', 'buBlip'].some((kind) => source?.child(kind).exists())
     )
-    for (const spacing of ['spcBef', 'spcAft']) {
-      const value = sources
-        .map((source) => source?.child(spacing))
-        .find((source) => source?.exists())
-      if (value && value.children().some((entry) => entry.numAttr('val') !== 0))
-        throw new PptxCompatibilityError(
-          { code: 'text' },
-          'PowerPoint paragraph spacing cannot yet be edited'
-        )
-    }
     if (listProperties?.child('buBlip').exists())
       throw new PptxCompatibilityError(
         { code: 'text' },
@@ -2156,6 +2160,29 @@ function assertPptxTextCompatibility(
         'PowerPoint list indentation cannot be resolved for editable import'
       )
   }
+}
+
+function resolvePptxParagraphSpacing(
+  sources: Array<XmlNode | undefined>,
+  kind: 'spcBef' | 'spcAft'
+): EditableLineSpacing | undefined {
+  const spacing = sources.map((source) => source?.child(kind)).find((source) => source?.exists())
+  if (!spacing) return undefined
+  const [entry, ...extra] = spacing.children()
+  const amount = entry?.numAttr('val')
+  if (
+    !entry ||
+    extra.length ||
+    (entry.localName !== 'spcPts' && entry.localName !== 'spcPct') ||
+    amount === undefined ||
+    !Number.isFinite(amount) ||
+    amount < 0
+  )
+    throw new PptxCompatibilityError({ code: 'text' }, 'Invalid PowerPoint paragraph spacing')
+  if (amount === 0) return undefined
+  return entry.localName === 'spcPts'
+    ? { kind: 'exact', points: amount / 100 }
+    : { kind: 'multiple', value: amount / 100000 }
 }
 
 function resolveTextParagraphs(
@@ -2198,6 +2225,8 @@ function resolveTextParagraphs(
       .find((value) => value?.exists())
     const exactPoints = lineSpacing?.child('spcPts').numAttr('val')
     const multiple = lineSpacing?.child('spcPct').numAttr('val')
+    const spaceBefore = resolvePptxParagraphSpacing(sources, 'spcBef')
+    const spaceAfter = resolvePptxParagraphSpacing(sources, 'spcAft')
     const listProperties = sources.find((source) =>
       ['buNone', 'buChar', 'buAutoNum', 'buBlip'].some((kind) => source?.child(kind).exists())
     )
@@ -2230,7 +2259,7 @@ function resolveTextParagraphs(
       lineHeight: _lineHeight,
       ...typingStyle
     } = resolveTextStyle(
-      undefined,
+      paragraph.runs.length === 0 ? paragraph.endParaRPr : undefined,
       paragraph.endParaRPr,
       paragraph.properties,
       theme,
@@ -2244,6 +2273,8 @@ function resolveTextParagraphs(
         exactPoints !== undefined
           ? { kind: 'exact' as const, points: exactPoints / 100 }
           : { kind: 'multiple' as const, value: multiple !== undefined ? multiple / 100000 : 1 },
+      ...(spaceBefore ? { spaceBefore } : {}),
+      ...(spaceAfter ? { spaceAfter } : {}),
       list,
       marginLeft: emuToPx(
         sources.map((source) => source?.numAttr('marL')).find((value) => value !== undefined) ?? 0
@@ -2650,14 +2681,16 @@ function renderTextElementForeignObject(element: EditableTextElement, transform:
               : run.baseline === 'subscript'
                 ? 'sub'
                 : 'baseline'
-          return `<span style="color:${escapeXml(run.color)};background-color:${escapeXml(run.highlightColor ?? 'transparent')};font-family:${escapeXml(run.fontFamily)};font-size:${run.fontSize}px;font-weight:${run.bold ? 700 : 400};font-style:${run.italic ? 'italic' : 'normal'};text-decoration:${decorations || 'none'};vertical-align:${verticalAlign};letter-spacing:${run.characterSpacing ?? 0}px">${escapeXml(run.text)}</span>`
+          return `<span style="color:${escapeXml(run.color)};background-color:${escapeXml(run.highlightColor ?? 'transparent')};font-family:${escapeXml(resolvePresentationFontFamily(run.fontFamily))};font-size:${run.fontSize}px;font-weight:${run.bold ? 700 : 400};font-style:${run.italic ? 'italic' : 'normal'};text-decoration:${decorations || 'none'};vertical-align:${verticalAlign};letter-spacing:${run.characterSpacing ?? 0}px">${escapeXml(run.text)}</span>`
         })
         .join('')
       const lineHeight =
         paragraph.lineSpacing.kind === 'multiple'
           ? String(paragraph.lineSpacing.value)
           : `${paragraph.lineSpacing.points}pt`
-      return `<div style="flex-shrink:0;min-height:1em;text-align:${paragraph.align};text-align-last:${paragraph.align === 'justify' ? 'left' : 'auto'};line-height:${lineHeight};margin-left:${paragraph.marginLeft}px;text-indent:${paragraph.textIndent}px">${escapeXml(marker)}${runs}</div>`
+      const { marginTop, marginBottom } = resolveParagraphSpacing(paragraph, element.fontSize)
+      const baseFontSize = resolveParagraphBaseFontSize(paragraph)
+      return `<div style="flex-shrink:0;min-height:1em;text-align:${paragraph.align};text-align-last:${paragraph.align === 'justify' ? 'left' : 'auto'};line-height:${lineHeight};${baseFontSize === undefined ? '' : `font-size:${baseFontSize}px;`}margin-left:${paragraph.marginLeft}px;margin-top:${marginTop}px;margin-bottom:${marginBottom}px;text-indent:${paragraph.textIndent}px">${escapeXml(marker)}${paragraph.runs.length === 0 ? '<br/>' : runs}</div>`
     })
     .join('')
   const insets = element.textInsets

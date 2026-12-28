@@ -16,7 +16,7 @@ import {
 } from './editable-presentation'
 import { normalizeTextParagraphs, resolveParagraphListNumbers } from './presentation-rich-text'
 import { validatePptxSource, readPptxPackageMemberSizes } from './pptx-source'
-import { readPptxNotes } from './pptx-notes'
+import { readValidatedPptxNotes } from './pptx-notes'
 import { buildNativePptx, encodePptxImage } from './pptx-export-package'
 import {
   DRAWINGML_NS as A_NS,
@@ -218,7 +218,7 @@ export async function buildSourcePptx(
       { id: 'pptx-export-baseline', name: 'Original.pptx', url: '' } as FileItemRecord,
       presentation,
       document.pptxSource,
-      await readPptxNotes(bytes, presentation),
+      await readValidatedPptxNotes(bytes, presentation),
       document.schemaVersion === 3 ? 3 : undefined
     )
   } catch (error) {

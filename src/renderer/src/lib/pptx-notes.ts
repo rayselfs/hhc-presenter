@@ -9,6 +9,21 @@ export async function readPptxNotes(
   buffer: ArrayBuffer,
   presentation: PresentationData
 ): Promise<ReadonlyMap<string, string>> {
+  if (
+    !presentation.slides.some((slide) =>
+      Array.from(slide.rels.values()).some((entry) => entry.type.endsWith('/notesSlide'))
+    )
+  )
+    return new Map()
+  await validatePptxPackage(buffer)
+  return readValidatedPptxNotes(buffer, presentation)
+}
+
+// Callers must validate the same bytes before using this internal import path.
+export async function readValidatedPptxNotes(
+  buffer: ArrayBuffer,
+  presentation: PresentationData
+): Promise<ReadonlyMap<string, string>> {
   const entries = presentation.slides.flatMap((slide) => {
     const relationship = Array.from(slide.rels.values()).find((entry) =>
       entry.type.endsWith('/notesSlide')
@@ -17,7 +32,6 @@ export async function readPptxNotes(
   })
   const notes = new Map<string, string>()
   if (!entries.length) return notes
-  await validatePptxPackage(buffer)
   const zip = await JSZip.loadAsync(buffer, { createFolders: false })
   for (const { slide, relationship } of entries) {
     if (relationship.targetMode === 'External')

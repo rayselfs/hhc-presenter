@@ -33,6 +33,11 @@ function ImportDescription(): React.JSX.Element {
       {state.currentNames.length > 0 && (
         <span className="line-clamp-2 break-all">{state.currentNames.join(', ')}</span>
       )}
+      {state.originalsKept > 0 && (
+        <span>
+          {t('fileExplorer.importProgress.originalsKept', { count: state.originalsKept })}
+        </span>
+      )}
       {state.running ? (
         <>
           <span>{t('fileExplorer.importProgress.cancelHelp')}</span>
@@ -66,6 +71,19 @@ function ImportDescription(): React.JSX.Element {
           >
             {t('fileExplorer.importProgress.retry')}
           </Button>
+          {state.failures.some((failure) => failure.canKeepOriginal) && (
+            <>
+              <span>{t('fileExplorer.importProgress.keepOriginalHelp')}</span>
+              <Button
+                className="self-start"
+                size="sm"
+                variant="secondary"
+                onPress={() => void retryFailedImports(true)}
+              >
+                {t('fileExplorer.importProgress.keepOriginal')}
+              </Button>
+            </>
+          )}
         </>
       ) : null}
     </span>

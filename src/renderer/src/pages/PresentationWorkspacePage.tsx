@@ -159,7 +159,13 @@ import type { SlideHandle } from '@aiden0z/pptx-renderer'
 
 type LoadStatus = 'idle' | 'loading' | 'ready' | 'failed'
 
-const FONT_FAMILIES = ['Inter Variable', 'Noto Sans TC Variable', 'Noto Sans SC Variable', 'Arial']
+const FONT_FAMILIES = [
+  'Inter Variable',
+  'Noto Sans TC Variable',
+  'Noto Sans SC Variable',
+  'Arial',
+  '標楷體'
+]
 const FONT_SIZES = [
   8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 44, 48, 54, 60, 66, 72, 80, 88, 96
 ]

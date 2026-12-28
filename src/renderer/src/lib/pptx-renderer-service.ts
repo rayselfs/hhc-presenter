@@ -1,4 +1,5 @@
 import type { PptxViewer, SlideHandle } from '@aiden0z/pptx-renderer'
+import { resolvePresentationFontFamily } from './presentation-fonts'
 
 const PPTX_THUMBNAIL_SIZE = 256
 const PPTX_THUMBNAIL_QUALITY = 0.82
@@ -86,6 +87,13 @@ async function elementToJpegDataUrl(
   const context = canvas.getContext('2d')
   if (!context) return null
 
+  // The standalone thumbnail SVG cannot inherit the document's local font aliases.
+  for (const node of element.querySelectorAll<HTMLElement | SVGElement>('[style], [font-family]')) {
+    if (node.style.fontFamily)
+      node.style.fontFamily = resolvePresentationFontFamily(node.style.fontFamily)
+    const family = node.getAttribute('font-family')
+    if (family) node.setAttribute('font-family', resolvePresentationFontFamily(family))
+  }
   const html = new XMLSerializer().serializeToString(element)
   const svg = [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">`,

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { loadPresentationFont } from '@renderer/lib/font-loader'
+import { resolvePresentationFontFamily } from '@renderer/lib/presentation-fonts'
 import type {
   EditablePresentationElement,
   EditableTextParagraph
@@ -14,7 +15,9 @@ import {
 import {
   getPlainText,
   normalizeTextParagraphs,
-  resolveParagraphListNumbers
+  resolveParagraphListNumbers,
+  resolveParagraphSpacing,
+  resolveParagraphBaseFontSize
 } from '@renderer/lib/presentation-rich-text'
 import {
   readTextSelection,
@@ -501,12 +504,14 @@ export default function TextElementContent({
               minHeight: '1em',
               flexShrink: 0,
               textAlign: paragraph.align,
+              fontSize: resolveParagraphBaseFontSize(paragraph),
               lineHeight:
                 paragraph.lineSpacing.kind === 'multiple'
                   ? paragraph.lineSpacing.value
                   : `${paragraph.lineSpacing.points}pt`,
               marginLeft: paragraph.marginLeft,
-              textIndent: paragraph.textIndent
+              textIndent: paragraph.textIndent,
+              ...resolveParagraphSpacing(paragraph, element.fontSize)
             }}
           >
             {paragraph.runs.map((run, runIndex) => (
@@ -517,7 +522,7 @@ export default function TextElementContent({
                 style={{
                   color: run.color,
                   backgroundColor: run.highlightColor ?? undefined,
-                  fontFamily: run.fontFamily,
+                  fontFamily: resolvePresentationFontFamily(run.fontFamily),
                   fontSize: `${run.fontSize}px`,
                   fontWeight: run.bold ? 700 : 400,
                   fontStyle: run.italic ? 'italic' : 'normal',
@@ -556,7 +561,7 @@ export default function TextElementContent({
         suppressContentEditableWarning
         style={{
           color: element.color,
-          fontFamily: element.fontFamily,
+          fontFamily: resolvePresentationFontFamily(element.fontFamily),
           fontSize: `${element.fontSize}px`,
           fontWeight: element.bold ? 700 : 400,
           fontStyle: element.italic ? 'italic' : 'normal',

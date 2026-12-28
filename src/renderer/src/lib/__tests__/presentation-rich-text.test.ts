@@ -9,10 +9,64 @@ import {
   getPlainText,
   normalizeTextParagraphs,
   resolveTypingStyle,
-  resolveParagraphListNumbers
+  resolveParagraphListNumbers,
+  resolveParagraphSpacing,
+  resolveParagraphBaseFontSize
 } from '../presentation-rich-text'
 
 describe('presentation rich text', () => {
+  it('uses smaller inline soft-break metrics without changing fixed-height or listed paragraphs', () => {
+    const paragraph = normalizeTextParagraphs(
+      createTextElement({ text: 'Visible', fontSize: 120 })
+    )[0]
+    const first = paragraph.runs[0]
+    paragraph.runs.push({ ...first, text: '\n\n\n', fontSize: 16 })
+    paragraph.runs.push({ ...first, text: 'Second', fontSize: 90 })
+    expect(resolveParagraphBaseFontSize(paragraph)).toBe(16)
+    expect(
+      resolveParagraphBaseFontSize({
+        ...paragraph,
+        lineSpacing: { kind: 'exact', points: 90 }
+      })
+    ).toBeUndefined()
+    expect(
+      resolveParagraphBaseFontSize({
+        ...paragraph,
+        list: { kind: 'bullet', level: 0, char: '•' }
+      })
+    ).toBeUndefined()
+  })
+
+  it('uses an empty paragraph typing font size; a missing typing style preserves inheritance', () => {
+    const [paragraph] = normalizeTextParagraphs(
+      createTextElement({ text: 'Visible', fontSize: 100 })
+    )
+    expect(
+      resolveParagraphBaseFontSize({
+        ...paragraph,
+        runs: [],
+        typingStyle: { ...paragraph.typingStyle!, fontSize: 16 }
+      })
+    ).toBe(16)
+    expect(
+      resolveParagraphBaseFontSize({
+        ...paragraph,
+        runs: [],
+        typingStyle: undefined
+      })
+    ).toBeUndefined()
+  })
+  it('measures paragraph spacing in points and relative to the first run font', () => {
+    const paragraph = normalizeTextParagraphs(
+      createTextElement({ text: 'Sample', fontSize: 100 })
+    )[0]
+    paragraph.spaceBefore = { kind: 'exact', points: 24 }
+    paragraph.spaceAfter = { kind: 'multiple', value: 0.5 }
+    expect(resolveParagraphSpacing(paragraph, 72)).toEqual({ marginTop: 32, marginBottom: 50 })
+    expect(resolveParagraphSpacing({ ...paragraph, spaceAfter: undefined }, 72).marginBottom).toBe(
+      0
+    )
+  })
   it('keeps legacy numbering while honoring explicit independent sequences and levels', () => {
     const paragraphs = normalizeTextParagraphs(
       createTextElement({ text: 'plain\none\ntwo\nrestart\nnested' })

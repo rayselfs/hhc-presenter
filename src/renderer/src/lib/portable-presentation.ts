@@ -121,6 +121,16 @@ function textElement(value: Record<string, unknown>): void {
             ? dimension(spacing.value)
             : spacing.kind === 'exact' && dimension(spacing.points))
       )
+      for (const field of ['spaceBefore', 'spaceAfter']) {
+        const value = paragraph[field]
+        if (value === undefined) continue
+        requireValid(
+          record(value) &&
+            (value.kind === 'multiple'
+              ? value.value === 0 || dimension(value.value)
+              : value.kind === 'exact' && (value.points === 0 || dimension(value.points)))
+        )
+      }
       if (paragraph.typingStyle !== undefined) textStyle(paragraph.typingStyle)
       if (paragraph.typingStyleCaret !== undefined)
         requireValid(

@@ -17,6 +17,47 @@ import {
 } from '@renderer/test/editable-slide-surface-harness'
 
 describe('EditableSlideSurface text contract', () => {
+  it('renders an empty paragraph using its own typing size between larger paragraphs', () => {
+    const document = createBlankEditablePresentationDocument('Blank row')
+    const slideId = document.slideOrder[0]
+    const text = createTextElement({ text: 'First\n\nSecond', fontSize: 100 })
+    text.paragraphs = normalizeTextParagraphs(text)
+    text.paragraphs[1].typingStyle = { ...text.paragraphs[1].typingStyle!, fontSize: 16 }
+    const { container } = render(
+      <EditableSlideSurface
+        document={addElementToSlide(document, slideId, text)}
+        slideId={slideId}
+      />
+    )
+    const blank = container.querySelector('[data-text-paragraph="1"]')
+    expect(blank).toHaveStyle({ fontSize: '16px' })
+    expect(blank?.querySelector('br')).toBeInTheDocument()
+    expect(container.querySelector('[data-text-paragraph="2"] [data-text-run]')).toHaveStyle({
+      fontSize: '100px'
+    })
+  })
+  it('does not force small soft-break rows to the height of the surrounding large text', () => {
+    const document = createBlankEditablePresentationDocument('Soft breaks')
+    const slideId = document.slideOrder[0]
+    const text = createTextElement({ text: 'First', fontSize: 120 })
+    const paragraph = normalizeTextParagraphs(text)[0]
+    const first = paragraph.runs[0]
+    paragraph.runs.push({ ...first, text: '\n\n\n', fontSize: 16 })
+    paragraph.runs.push({ ...first, text: 'Second', fontSize: 90 })
+    text.text = 'First\n\n\nSecond'
+    text.paragraphs = [paragraph]
+    const { container } = render(
+      <EditableSlideSurface
+        document={addElementToSlide(document, slideId, text)}
+        slideId={slideId}
+      />
+    )
+    expect(container.querySelector('[data-text-paragraph="0"]')).toHaveStyle({ fontSize: '16px' })
+    const runs = container.querySelectorAll('[data-text-run]')
+    expect(runs[0]).toHaveStyle({ fontSize: '120px' })
+    expect(runs[1]).toHaveStyle({ fontSize: '16px' })
+    expect(runs[2]).toHaveStyle({ fontSize: '90px' })
+  })
   it('enters text editing from a single pointer down inside the text box', () => {
     const document = createBlankEditablePresentationDocument('Sunday')
     const slideId = document.slideOrder[0]
@@ -493,6 +534,50 @@ describe('EditableSlideSurface text contract', () => {
             runs: [
               expect.objectContaining({ text: 'Bolder', fontFamily: 'Arial', bold: true }),
               expect.objectContaining({ text: ' plain', fontFamily: 'Calibri', italic: true })
+            ]
+          })
+        ]
+      })
+    )
+  })
+
+  it('renders equivalent song font families without changing the stored font names during editing', () => {
+    const flushAnimationFrame = mockAnimationFrame()
+    const handleUpdate = vi.fn()
+    const document = createBlankEditablePresentationDocument('Fonts')
+    const slideId = document.slideOrder[0]
+    const text = createTextElement({
+      text: '投影測試 Preview',
+      autoSize: 'fixed',
+      runs: [
+        { ...createTextElement({ fontFamily: '標楷體', bold: true }), text: '投影測試' },
+        { ...createTextElement({ fontFamily: 'Arial', bold: true }), text: ' Preview' }
+      ]
+    })
+    render(
+      <EditableSurfaceHarness
+        document={addElementToSlide(document, slideId, text)}
+        slideId={slideId}
+        onUpdateElement={handleUpdate}
+      />
+    )
+    expect(screen.getByText('投影測試').style.fontFamily).toContain('BiauKaiTC')
+    expect(screen.getByText('Preview').style.fontFamily).toContain('Liberation Sans')
+
+    fireEvent.pointerDown(screen.getByRole('textbox'), { clientX: 40, clientY: 20, pointerId: 1 })
+    screen.getByText('投影測試').textContent = '更新投影'
+    fireEvent.input(screen.getByRole('textbox'))
+    act(() => flushAnimationFrame())
+
+    expect(handleUpdate).toHaveBeenCalledWith(
+      slideId,
+      text.id,
+      expect.objectContaining({
+        paragraphs: [
+          expect.objectContaining({
+            runs: [
+              expect.objectContaining({ text: '更新投影', fontFamily: '標楷體', bold: true }),
+              expect.objectContaining({ text: ' Preview', fontFamily: 'Arial', bold: true })
             ]
           })
         ]

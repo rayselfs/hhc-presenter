@@ -274,6 +274,13 @@ export function patchSourceText(
     }
     if (JSON.stringify(baseline.lineSpacing) !== JSON.stringify(paragraph.lineSpacing))
       replaceDrawingChild(properties, nextProperties, 'lnSpc', PARA_ORDER)
+    for (const [field, tag] of [
+      ['spaceBefore', 'spcBef'],
+      ['spaceAfter', 'spcAft']
+    ] as const) {
+      if (JSON.stringify(baseline[field]) !== JSON.stringify(paragraph[field]))
+        replaceDrawingChild(properties, nextProperties, tag, PARA_ORDER)
+    }
     const oldList = baseline.list
       ? { ...baseline.list, sequenceId: undefined, startAt: beforeNumbers[index] }
       : null

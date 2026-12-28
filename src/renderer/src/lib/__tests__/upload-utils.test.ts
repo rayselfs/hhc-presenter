@@ -3,6 +3,7 @@ import { importEditablePptx } from '../pptx-import'
 import { PptxCompatibilityError } from '../pptx-compatibility'
 import { PPTX_MIME_TYPE } from '../presentation-media'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { readFile } from 'node:fs/promises'
 import {
   importFromFileInput,
   retryFailedImports,
@@ -767,4 +768,64 @@ it('localizes a located PPTX failure while retaining retry and batch behavior', 
   vi.mocked(importEditablePptx).mockResolvedValueOnce({ id: 'retry-pptx' } as never)
   expect(await retryFailedImports()).toBe(1)
   expect(useMediaImportStore.getState().failures).toEqual([])
+})
+
+it('keeps only validated PPTX originals after the operator chooses the retry option', async () => {
+  const bytes = new Uint8Array(
+    await readFile('src/renderer/src/lib/__fixtures__/pptx/text-placeholder-layout.pptx')
+  )
+  const file = new File([bytes], 'Source.pptx', { type: PPTX_MIME_TYPE })
+  vi.mocked(importEditablePptx).mockRejectedValueOnce(new PptxCompatibilityError({ code: 'shape' }))
+  expect(await uploadFiles([file], 'file-root')).toBe(0)
+  expect(useMediaImportStore.getState().failures[0].canKeepOriginal).toBe(true)
+  expect(addFileItemToStore).not.toHaveBeenCalled()
+  expect(await retryFailedImports(true)).toBe(1)
+  expect(addFileItemToStore).toHaveBeenCalledExactlyOnceWith(file, 'file-root', PPTX_MIME_TYPE)
+  expect(useMediaImportStore.getState().originalsKept).toBe(1)
+  expect(mediaJobQueue.enqueue).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: 'cover-thumbnail'
+    })
+  )
+
+  vi.mocked(addFileItemToStore).mockClear()
+  const invalid = new File(['bad'], 'Invalid.pptx', { type: PPTX_MIME_TYPE })
+  vi.mocked(importEditablePptx).mockRejectedValueOnce(
+    new PptxCompatibilityError({ code: 'invalid-package' })
+  )
+  expect(await uploadFiles([invalid], 'file-root')).toBe(0)
+  expect(useMediaImportStore.getState().failures[0].canKeepOriginal).toBeUndefined()
+  vi.mocked(importEditablePptx).mockRejectedValueOnce(new PptxCompatibilityError({ code: 'shape' }))
+  expect(await retryFailedImports(true)).toBe(0)
+  vi.mocked(importEditablePptx).mockClear()
+  expect(await retryFailedImports(true)).toBe(0)
+  expect(importEditablePptx).not.toHaveBeenCalled()
+  expect(addFileItemToStore).not.toHaveBeenCalled()
+})
+
+it('bounds active PPTX imports to one and does not start queued PPTX work after cancellation', async () => {
+  let complete!: () => void
+  vi.mocked(importEditablePptx).mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        complete = () => resolve({ id: 'pptx' } as never)
+      })
+  )
+  const batch = uploadFiles(
+    Array.from({ length: 5 }, (_, index) => makeFile(`${index}.pptx`, 10, PPTX_MIME_TYPE)),
+    'file-root'
+  )
+  await vi.waitFor(() => expect(importEditablePptx).toHaveBeenCalledOnce())
+  await vi.waitFor(() => expect(useMediaImportStore.getState().currentNames).toEqual(['0.pptx']))
+  useMediaImportStore.getState().cancel()
+  complete()
+  expect(await batch).toBe(1)
+  expect(importEditablePptx).toHaveBeenCalledOnce()
+  expect(useMediaImportStore.getState()).toMatchObject({
+    total: 5,
+    completed: 1,
+    succeeded: 1,
+    running: false
+  })
+  vi.mocked(importEditablePptx).mockReset()
 })

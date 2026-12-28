@@ -690,6 +690,9 @@
     },
     "uploadFailed": "匯入「{{name}}」失敗：{{reason}}",
     "importProgress": {
+      "keepOriginal": "重試並保留不相容的原始 PPTX",
+      "keepOriginalHelp": "無法轉為可編輯簡報的檔案將以原始 PPTX 保留。原檔的特殊效果或內嵌影音可能無法完整預覽及投放。",
+      "originalsKept": "已保留 {{count}} 個原始 PPTX",
       "retry": "重試失敗檔案",
       "title": "匯入檔案",
       "busy": "這批檔案正在匯入，請勿重複送出。",

@@ -402,8 +402,14 @@ describe('PPTX parser conversion contract', () => {
       textInsets: { left: 20, right: 30, top: 10, bottom: 40 }
     })
     if (text.type !== 'text') throw new Error('Expected text')
-    const thumbnail = atob(generateEditablePresentationThumbnail(document).split(',')[1])
+    const thumbnail = Buffer.from(
+      generateEditablePresentationThumbnail(document).split(',')[1],
+      'base64'
+    ).toString('utf8')
     expect(thumbnail).toContain('text-align:center;text-align-last:auto')
+    expect(thumbnail).toContain(
+      'font-family:&quot;標楷體&quot;, &quot;DFKai-SB&quot;, &quot;BiauKaiTC&quot;'
+    )
     expect(thumbnail).toContain('padding:10px 30px 40px 20px')
     expect(thumbnail).toContain('justify-content:center')
     expect(text.paragraphs?.[1]).toMatchObject({
