@@ -113,9 +113,9 @@ export function resolveParagraphSpacing(
   return { marginTop: pixels(paragraph.spaceBefore), marginBottom: pixels(paragraph.spaceAfter) }
 }
 
-export function resolveSoftBreakParagraphFontSize(
-  paragraph: EditableTextParagraph
-): number | undefined {
+export function resolveParagraphBaseFontSize(paragraph: EditableTextParagraph): number | undefined {
+  // A blank paragraph is sized by its own insertion style (PowerPoint endParaRPr).
+  if (paragraph.runs.length === 0) return paragraph.typingStyle?.fontSize
   if (
     paragraph.lineSpacing.kind !== 'multiple' ||
     paragraph.list ||

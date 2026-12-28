@@ -17,7 +17,7 @@ import {
   normalizeTextParagraphs,
   resolveParagraphListNumbers,
   resolveParagraphSpacing,
-  resolveSoftBreakParagraphFontSize
+  resolveParagraphBaseFontSize
 } from '@renderer/lib/presentation-rich-text'
 import {
   readTextSelection,
@@ -504,7 +504,7 @@ export default function TextElementContent({
               minHeight: '1em',
               flexShrink: 0,
               textAlign: paragraph.align,
-              fontSize: resolveSoftBreakParagraphFontSize(paragraph),
+              fontSize: resolveParagraphBaseFontSize(paragraph),
               lineHeight:
                 paragraph.lineSpacing.kind === 'multiple'
                   ? paragraph.lineSpacing.value

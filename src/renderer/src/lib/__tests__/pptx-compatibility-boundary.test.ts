@@ -66,6 +66,11 @@ async function fixture(kind: string): Promise<ArrayBuffer> {
   }
   if (kind === 'frameless empty placeholder')
     xml = xml.replace(/<p:ph[^>]*\/>/, '<p:ph type="obj" idx="99"/>')
+  if (kind === 'small empty paragraph')
+    xml = xml.replace(
+      '</a:p>',
+      '</a:p><a:p><a:pPr><a:defRPr sz="7500"/></a:pPr><a:endParaRPr lang="zh-TW" sz="1200"/></a:p>'
+    )
   if (kind === 'background')
     xml = xml.replace('<p:cSld>', '<p:cSld><p:bg><p:bgPr><a:pattFill prst="pct5"/></p:bgPr></p:bg>')
   if (kind === 'inherited background') {
@@ -393,6 +398,41 @@ describe.each(['upload', 'local', 'provider'])('%s editable conversion boundary'
         : await loadEditablePresentation(item)
     expect(document.slideOrder).toHaveLength(22)
     expect(document.slides[document.slideOrder[0]].elementOrder).toEqual([])
+  })
+
+  it('keeps the explicitly small blank paragraph style through import and native export', async () => {
+    const convert = await prepareConversion(await fixture('small empty paragraph'), mode)
+    const item = await convert()
+    const document =
+      mode === 'provider'
+        ? (await getPresentationDraft(item.id))!.document
+        : await loadEditablePresentation(item)
+    const text = Object.values(document.slides[document.slideOrder[0]].elements).find(
+      (entry) => entry.type === 'text'
+    )
+    if (text?.type !== 'text') throw new Error('Missing text')
+    expect(text.paragraphs?.[1]).toMatchObject({ runs: [], typingStyle: { fontSize: 16 } })
+    expect(text.runs).toContainEqual(expect.objectContaining({ text: '\n', fontSize: 16 }))
+    const bytes = await (await exportPresentationPptx(document)).arrayBuffer()
+    const parsed = await loadEditablePresentation(
+      await importEditablePptx(
+        new File([bytes], 'Blank line round trip.pptx', { type: PPTX_MIME_TYPE }),
+        'file-root'
+      )
+    )
+    expect(Object.values(parsed.slides[parsed.slideOrder[0]].elements)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'text',
+          paragraphs: expect.arrayContaining([
+            expect.objectContaining({
+              runs: [],
+              typingStyle: expect.objectContaining({ fontSize: 16 })
+            })
+          ])
+        })
+      ])
+    )
   })
 
   it('preserves point and percentage paragraph spacing through editable import and export', async () => {

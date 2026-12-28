@@ -17,6 +17,25 @@ import {
 } from '@renderer/test/editable-slide-surface-harness'
 
 describe('EditableSlideSurface text contract', () => {
+  it('renders an empty paragraph using its own typing size between larger paragraphs', () => {
+    const document = createBlankEditablePresentationDocument('Blank row')
+    const slideId = document.slideOrder[0]
+    const text = createTextElement({ text: 'First\n\nSecond', fontSize: 100 })
+    text.paragraphs = normalizeTextParagraphs(text)
+    text.paragraphs[1].typingStyle = { ...text.paragraphs[1].typingStyle!, fontSize: 16 }
+    const { container } = render(
+      <EditableSlideSurface
+        document={addElementToSlide(document, slideId, text)}
+        slideId={slideId}
+      />
+    )
+    const blank = container.querySelector('[data-text-paragraph="1"]')
+    expect(blank).toHaveStyle({ fontSize: '16px' })
+    expect(blank?.querySelector('br')).toBeInTheDocument()
+    expect(container.querySelector('[data-text-paragraph="2"] [data-text-run]')).toHaveStyle({
+      fontSize: '100px'
+    })
+  })
   it('does not force small soft-break rows to the height of the surrounding large text', () => {
     const document = createBlankEditablePresentationDocument('Soft breaks')
     const slideId = document.slideOrder[0]

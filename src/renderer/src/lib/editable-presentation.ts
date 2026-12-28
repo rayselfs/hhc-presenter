@@ -18,7 +18,7 @@ import {
   normalizeTextParagraphs,
   resolveParagraphListNumbers,
   resolveParagraphSpacing,
-  resolveSoftBreakParagraphFontSize
+  resolveParagraphBaseFontSize
 } from './presentation-rich-text'
 import {
   validatePortablePresentation,
@@ -2017,7 +2017,9 @@ function resolveTextShapeStyle(
   const firstParagraph = node.textBody?.paragraphs[0]
   const firstRun = firstParagraph?.runs[0]
   return resolveTextStyle(
-    firstRun?.properties,
+    firstParagraph && firstParagraph.runs.length === 0
+      ? firstParagraph.endParaRPr
+      : firstRun?.properties,
     firstParagraph?.endParaRPr,
     firstParagraph?.properties,
     theme,
@@ -2036,7 +2038,7 @@ function resolveTextRuns(
     const inherited = inheritedParagraphProperties(node, slide, presentation, paragraph.level ?? 0)
     if (paragraphIndex > 0 && paragraph.runs.length === 0) {
       const style = resolveTextStyle(
-        undefined,
+        paragraph.endParaRPr,
         paragraph.endParaRPr,
         paragraph.properties,
         theme,
@@ -2257,7 +2259,7 @@ function resolveTextParagraphs(
       lineHeight: _lineHeight,
       ...typingStyle
     } = resolveTextStyle(
-      undefined,
+      paragraph.runs.length === 0 ? paragraph.endParaRPr : undefined,
       paragraph.endParaRPr,
       paragraph.properties,
       theme,
@@ -2687,8 +2689,8 @@ function renderTextElementForeignObject(element: EditableTextElement, transform:
           ? String(paragraph.lineSpacing.value)
           : `${paragraph.lineSpacing.points}pt`
       const { marginTop, marginBottom } = resolveParagraphSpacing(paragraph, element.fontSize)
-      const baseFontSize = resolveSoftBreakParagraphFontSize(paragraph)
-      return `<div style="flex-shrink:0;min-height:1em;text-align:${paragraph.align};text-align-last:${paragraph.align === 'justify' ? 'left' : 'auto'};line-height:${lineHeight};${baseFontSize === undefined ? '' : `font-size:${baseFontSize}px;`}margin-left:${paragraph.marginLeft}px;margin-top:${marginTop}px;margin-bottom:${marginBottom}px;text-indent:${paragraph.textIndent}px">${escapeXml(marker)}${runs}</div>`
+      const baseFontSize = resolveParagraphBaseFontSize(paragraph)
+      return `<div style="flex-shrink:0;min-height:1em;text-align:${paragraph.align};text-align-last:${paragraph.align === 'justify' ? 'left' : 'auto'};line-height:${lineHeight};${baseFontSize === undefined ? '' : `font-size:${baseFontSize}px;`}margin-left:${paragraph.marginLeft}px;margin-top:${marginTop}px;margin-bottom:${marginBottom}px;text-indent:${paragraph.textIndent}px">${escapeXml(marker)}${paragraph.runs.length === 0 ? '<br/>' : runs}</div>`
     })
     .join('')
   const insets = element.textInsets

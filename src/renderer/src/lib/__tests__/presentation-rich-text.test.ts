@@ -11,7 +11,7 @@ import {
   resolveTypingStyle,
   resolveParagraphListNumbers,
   resolveParagraphSpacing,
-  resolveSoftBreakParagraphFontSize
+  resolveParagraphBaseFontSize
 } from '../presentation-rich-text'
 
 describe('presentation rich text', () => {
@@ -22,17 +22,37 @@ describe('presentation rich text', () => {
     const first = paragraph.runs[0]
     paragraph.runs.push({ ...first, text: '\n\n\n', fontSize: 16 })
     paragraph.runs.push({ ...first, text: 'Second', fontSize: 90 })
-    expect(resolveSoftBreakParagraphFontSize(paragraph)).toBe(16)
+    expect(resolveParagraphBaseFontSize(paragraph)).toBe(16)
     expect(
-      resolveSoftBreakParagraphFontSize({
+      resolveParagraphBaseFontSize({
         ...paragraph,
         lineSpacing: { kind: 'exact', points: 90 }
       })
     ).toBeUndefined()
     expect(
-      resolveSoftBreakParagraphFontSize({
+      resolveParagraphBaseFontSize({
         ...paragraph,
         list: { kind: 'bullet', level: 0, char: '•' }
+      })
+    ).toBeUndefined()
+  })
+
+  it('uses an empty paragraph typing font size; a missing typing style preserves inheritance', () => {
+    const [paragraph] = normalizeTextParagraphs(
+      createTextElement({ text: 'Visible', fontSize: 100 })
+    )
+    expect(
+      resolveParagraphBaseFontSize({
+        ...paragraph,
+        runs: [],
+        typingStyle: { ...paragraph.typingStyle!, fontSize: 16 }
+      })
+    ).toBe(16)
+    expect(
+      resolveParagraphBaseFontSize({
+        ...paragraph,
+        runs: [],
+        typingStyle: undefined
       })
     ).toBeUndefined()
   })

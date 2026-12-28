@@ -503,6 +503,25 @@ describe('editable presentation documents', () => {
     expect(svg).toContain('feDropShadow')
   })
 
+  it('preserves an empty paragraph typing style and line box in the thumbnail', () => {
+    const document = createBlankEditablePresentationDocument('Blank row')
+    const slideId = document.slideOrder[0]
+    const text = createTextElement({ text: 'First\n\nSecond', fontSize: 100 })
+    text.paragraphs = normalizeTextParagraphs(text)
+    text.paragraphs[1].typingStyle = { ...text.paragraphs[1].typingStyle!, fontSize: 16 }
+    const xml = decodeSvgDataUrl(
+      generateEditablePresentationThumbnail(addElementToSlide(document, slideId, text))
+    )
+    const svg = new DOMParser().parseFromString(xml, 'image/svg+xml')
+    const html = 'http://www.w3.org/1999/xhtml'
+    const divs = svg.getElementsByTagNameNS(html, 'div')
+    expect(divs[2].getAttribute('style')).toContain('font-size:16px;')
+    expect(divs[2].getElementsByTagNameNS(html, 'br')).toHaveLength(1)
+    expect(divs[3].getElementsByTagNameNS(html, 'span')[0].getAttribute('style')).toContain(
+      'font-size:100px;'
+    )
+  })
+
   it('uses a small soft-break strut in the thumbnail without changing larger run sizes', () => {
     const document = createBlankEditablePresentationDocument('Soft breaks')
     const slideId = document.slideOrder[0]
