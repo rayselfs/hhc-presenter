@@ -1,5 +1,8 @@
 import { beforeEach, expect, it, vi } from 'vitest'
-import { executeLanRemoteCommand } from '@renderer/lib/lan-remote-command-gateway'
+import {
+  executeLanRemoteCommand,
+  createLanRemoteSnapshot
+} from '@renderer/lib/lan-remote-command-gateway'
 import { useMediaProjectionStore } from '@renderer/stores/media-projection'
 import type { FileItemRecord } from '@shared/types/folder'
 
@@ -147,4 +150,18 @@ it('rejects redundant video playback commands', async () => {
     status: 'rejected',
     reason: 'already-paused'
   })
+})
+
+it('routes LAN playback to the projection owner and waits for confirmed state', async () => {
+  useMediaProjectionStore.setState({
+    playlist: [makeFile('song', 'audio/mpeg')],
+    currentIndex: 0,
+    isPresenting: true,
+    typeStates: { video: { isPlaying: false } }
+  })
+  const control = vi.fn().mockResolvedValue(undefined)
+  const ack = await executeLanRemoteCommand({ requestId: 'play-song', type: 'media:play' }, control)
+  expect(ack.status).toBe('accepted')
+  expect(control).toHaveBeenCalledWith('play', 'song')
+  expect(createLanRemoteSnapshot(true).presentation.isPlaying).toBe(false)
 })

@@ -1,3 +1,4 @@
+import type { TrashTarget } from '@renderer/lib/explorer-trash-target'
 import { assertFolderCopyTarget } from '@renderer/lib/folder-copy-target'
 import { validateDisplayName } from '@renderer/lib/file-naming'
 import { createPersistenceOperationQueue } from '@renderer/lib/persistence-operation-queue'
@@ -471,11 +472,11 @@ export async function createLocalRecoveryEntryBackup(
 }
 
 async function addLocalFileItem(
-  file: File,
+  file: File | { nativeSourceId: string; name: string; size: number },
   parentId: string,
   canonicalMimeType: string,
   notes?: string,
-  options: { expiresAt?: null; signal?: AbortSignal } = {}
+  options: { expiresAt?: null; signal?: AbortSignal; beforeCommit?: () => void } = {}
 ): Promise<string> {
   options.signal?.throwIfAborted()
   const db = await openFileExplorerDB()
@@ -493,7 +494,11 @@ async function addLocalFileItem(
       stagingLock
     })
     await db.add('resource-cleanup-journal', cleanup)
-    await storeFileBlob(db, id, file)
+    if ('nativeSourceId' in file) {
+      const { size } = await window.api.nativeFs.copyFile(file.nativeSourceId, id)
+      if (size !== file.size) throw new Error('Copy source size changed')
+      await db.add('file-blobs', { id, size, storage: 'native-fs', refCount: 1 })
+    } else await storeFileBlob(db, id, file)
     options.signal?.throwIfAborted()
     await useFileExplorerStore.getState().flushPersistence()
     options.signal?.throwIfAborted()
@@ -517,6 +522,7 @@ async function addLocalFileItem(
             ? now + FOLDER_DURATION_MS['1day']
             : null
     }
+    options.beforeCommit?.()
     await commitLocalFileItem(item, { stagingCleanupId: cleanup.id, signal: options.signal })
     options.signal?.throwIfAborted()
     publishPersistedFileItem(item)
@@ -534,8 +540,8 @@ async function addLocalFileItem(
   return id
 }
 
-export function removeFileItemFromStore(id: string): Promise<void> {
-  return softDeleteExplorerEntry('file', id)
+export function removeFileItemFromStore(id: string, expected?: TrashTarget): Promise<void> {
+  return softDeleteExplorerEntry('file', id, expected)
 }
 
 export function removeCleanedEntriesFromStore(result: CleanupResult): void {
@@ -573,18 +579,74 @@ export function removeCleanedEntriesFromStore(result: CleanupResult): void {
   })
 }
 
-export async function permanentDeleteFileItemFromStore(id: string): Promise<void> {
+export async function deleteLocalTrashSelection(
+  records: (FolderRecord | FileItemRecord)[],
+  descendants: ReadonlySet<string>
+): Promise<void> {
+  if (!records.length) return
   await useFileExplorerStore.getState().flushPersistence()
-  removeCleanedEntriesFromStore(await cleanupFileResources({ itemIds: [id] }))
+  const result = await cleanupFileResources({
+    itemIds: records.filter((record) => 'type' in record).map((record) => record.id),
+    folderIds: records.filter((record) => !('type' in record)).map((record) => record.id),
+    trash: {
+      descendants,
+      deletedAt: new Map(records.map((record) => [record.id, record.deletedAt!]))
+    }
+  })
+  removeCleanedEntriesFromStore(result)
+  const removed = new Set([...result.itemIds, ...result.folderIds])
+  if (records.some((record) => !removed.has(record.id))) {
+    await loadTrashCatalog()
+    throw new Error('Trash changed. Review the updated selection.')
+  }
 }
 
-export function deleteFolderFromStore(folderId: string): Promise<void> {
-  return softDeleteExplorerEntry('folder', folderId)
+export async function loadTrashCatalog(): Promise<void> {
+  const state = useFileExplorerStore.getState()
+  await state.initialize()
+  await state.flushPersistence()
+  const db = await openFileExplorerDB()
+  const tx = db.transaction(['folder-items', 'folder-records'])
+  const [deleted, folders] = await Promise.all([
+    tx.objectStore('folder-items').index('by-deleted-at').getAll(),
+    tx.objectStore('folder-records').getAll()
+  ])
+  const visible = deleted.filter(isPersonalRecordVisible)
+  const visibleFolders = folders.filter(isPersonalRecordVisible)
+  // Merge only trash records. A partial parent must never be marked as fully loaded.
+  useFileExplorerStore.setState((current) => {
+    const items = { ...current.items }
+    const byParent = { ...current._itemsByParent }
+    const nextFolders = { ...current.folders }
+    for (const old of current._itemsArray) if (old.deletedAt) delete items[old.id]
+    for (const old of current._foldersArray) if (old.deletedAt) delete nextFolders[old.id]
+    for (const folder of visibleFolders) nextFolders[folder.id] = folder
+    for (const item of visible) items[item.id] = item
+    const changedParents = new Set(
+      [...current._itemsArray.filter((i) => i.deletedAt), ...visible].map((i) => i.parentId)
+    )
+    for (const parent of changedParents) byParent[parent] = []
+    for (const item of Object.values(items))
+      if (changedParents.has(item.parentId)) byParent[item.parentId].push(item)
+    const children: typeof current._childFoldersByParent = {}
+    for (const folder of Object.values(nextFolders))
+      if (folder.parentId) (children[folder.parentId] ??= []).push(folder)
+    for (const list of Object.values(children)) list.sort((a, b) => a.sortIndex - b.sortIndex)
+    for (const parent of changedParents) byParent[parent].sort((a, b) => a.sortIndex - b.sortIndex)
+    return {
+      items,
+      folders: nextFolders,
+      _itemsArray: Object.values(items),
+      _foldersArray: Object.values(nextFolders),
+      _childFoldersByParent: children,
+      _itemsByParent: byParent,
+      loadedParents: new Set([...current.loadedParents].filter((id) => !changedParents.has(id)))
+    }
+  })
 }
 
-export async function permanentDeleteFolderFromStore(folderId: string): Promise<void> {
-  await useFileExplorerStore.getState().flushPersistence()
-  removeCleanedEntriesFromStore(await cleanupFileResources({ folderIds: [folderId] }))
+export function deleteFolderFromStore(folderId: string, expected?: TrashTarget): Promise<void> {
+  return softDeleteExplorerEntry('folder', folderId, expected)
 }
 
 export async function purgeExpiredTrashFromStore(retentionMs: number): Promise<void> {
@@ -886,7 +948,11 @@ function publishPersistedExplorerFolders(records: FolderRecord[]): void {
   })
 }
 
-export function softDeleteExplorerEntry(kind: 'folder' | 'file', id: string): Promise<void> {
+export function softDeleteExplorerEntry(
+  kind: 'folder' | 'file',
+  id: string,
+  expected?: TrashTarget
+): Promise<void> {
   if (kind === 'folder')
     pendingExplorerTrashRoots.set(id, (pendingExplorerTrashRoots.get(id) ?? 0) + 1)
   return withExplorerEntryWrite(id, async () => {
@@ -895,11 +961,11 @@ export function softDeleteExplorerEntry(kind: 'folder' | 'file', id: string): Pr
       kind === 'folder' ? await db.get('folder-records', id) : await db.get('folder-items', id)
     if (!record || !isPersonalRecordVisible(record)) throw new Error('Trash source is unavailable')
     if (record.personalOwnerId) {
-      await mutateExplorerPersonalNode(record.personalOwnerId, id, { type: 'delete' })
+      await mutateExplorerPersonalNode(record.personalOwnerId, id, { type: 'delete', expected })
       return
     }
     await filePersistenceQueue.commit(async () => {
-      const committed = await softDeleteLocalCatalogEntry(kind, id)
+      const committed = await softDeleteLocalCatalogEntry(kind, id, expected)
       if (committed.folders.length > 0) publishPersistedExplorerFolders(committed.folders)
       for (const item of committed.items) publishPersistedFileItem(item)
     })
@@ -1019,40 +1085,115 @@ async function runExplorerRestore(
 async function copyFileSnapshot(
   itemId: string,
   parentId: string,
-  name?: string
+  name?: string,
+  recoveryDeletedAt?: number
 ): Promise<string | null> {
   const item = useFileExplorerStore.getState().items[itemId]
   if (!item || item.type !== 'file' || !isPersonalRecordVisible(item)) return null
   const db = await openFileExplorerDB()
   const { getBlobId } = await import('@renderer/lib/blob-identity')
-  const source = await getFileSource(db, getBlobId(item), item.mimeType)
-  if (!source) throw new Error('Copy source is not available offline')
-  try {
-    const response = await fetch(source.url)
-    if (!response.ok) throw new Error('Copy source could not be read')
-    const blob = await response.blob()
-    if (!isPersonalRecordVisible(item)) throw new Error('Personal account changed')
-    return addFileItemToStore(
-      new File([blob], name ?? item.name, { type: item.mimeType }),
+  const sourceId = getBlobId(item)
+  const initial = useFileExplorerStore.getState()
+  const destination = initial.folders[parentId]
+  if (
+    item.deletedAt !== recoveryDeletedAt ||
+    (recoveryDeletedAt !== undefined && (!item.personalOwnerId || destination?.personalOwnerId)) ||
+    destination?.deletedAt ||
+    destination?.sharedRecipientId ||
+    (destination && !isPersonalRecordVisible(destination)) ||
+    (destination?.personalOwnerId && isFolderReadOnlyBySyncLink(item.parentId, initial.folders))
+  )
+    throw new Error('Copy source or destination is unavailable')
+  const record = await db.get('file-blobs', sourceId)
+  const assertCurrent = (): void => {
+    const current = useFileExplorerStore.getState()
+    const source = current.items[item.id]
+    if (
+      source?.type !== 'file' ||
+      source.deletedAt !== recoveryDeletedAt ||
+      getBlobId(source) !== sourceId ||
+      (destination &&
+        (!isPersonalRecordVisible(destination) ||
+          current.folders[parentId]?.personalOwnerId !== destination.personalOwnerId)) ||
+      !isPersonalRecordVisible(item) ||
+      [record?.sourceExpiresAt, item.sourceExpiresAt].some(
+        (deadline) =>
+          deadline !== undefined && (!Number.isFinite(deadline) || deadline <= Date.now())
+      )
+    )
+      throw new Error('Copy source is no longer available')
+  }
+  assertCurrent()
+  const targetName = name ?? item.name
+  let id: string
+  if (
+    record?.storage === 'native-fs' &&
+    isElectron() &&
+    typeof window.api.nativeFs.copyFile === 'function' &&
+    !useFileExplorerStore.getState().folders[parentId]?.personalOwnerId
+  ) {
+    id = await addLocalFileItem(
+      { nativeSourceId: sourceId, name: targetName, size: item.size },
       parentId,
       item.mimeType,
-      item.notes
+      item.notes,
+      { beforeCommit: assertCurrent }
     )
-  } finally {
-    source.revoke()
+  } else {
+    const source = await getFileSource(db, sourceId, item.mimeType)
+    if (!source) throw new Error('Copy source is not available offline')
+    try {
+      const response = await fetch(source.url)
+      if (!response.ok) throw new Error('Copy source could not be read')
+      const blob = await response.blob()
+      assertCurrent()
+      id = await addFileItemToStore(
+        new File([blob], targetName, { type: item.mimeType }),
+        parentId,
+        item.mimeType,
+        item.notes
+      )
+    } finally {
+      source.revoke()
+    }
   }
+  const copy = useFileExplorerStore.getState().items[id]
+  if (copy?.type === 'file')
+    void import('@renderer/lib/file-previews')
+      .then((module) => module.prepareFilePreview(copy))
+      .catch((error) => console.warn('[copy] Preview unavailable', error))
+  return id
 }
 
 export async function copyExplorerFolder(
   id: string,
   parentId: string,
-  options: { includeDeleted?: boolean; name?: string } = {}
+  options: {
+    includeDeleted?: boolean
+    name?: string
+    progress?: Map<string, string>
+    signal?: AbortSignal
+  } = {}
 ): Promise<string> {
   const state = useFileExplorerStore.getState()
   const source = state.folders[id]
-  if (!source || !isPersonalRecordVisible(source)) throw new Error('Copy source is unavailable')
+  options.signal?.throwIfAborted()
+  const destination = state.folders[parentId]
+  if (
+    !source ||
+    !isPersonalRecordVisible(source) ||
+    (!options.includeDeleted && source.deletedAt) ||
+    (destination &&
+      (!isPersonalRecordVisible(destination) ||
+        destination.deletedAt ||
+        destination.sharedRecipientId)) ||
+    (destination?.personalOwnerId !== source.personalOwnerId &&
+      (source.sharedRecipientId || isFolderReadOnlyBySyncLink(id, state.folders)))
+  )
+    throw new Error('Copy source is unavailable')
   assertFolderCopyTarget(id, parentId, state.folders)
   await state.ensureItemsLoaded(id)
+  options.signal?.throwIfAborted()
   const loaded = useFileExplorerStore.getState()
   const items = loaded._itemsArray.filter(
     (item) => item.parentId === id && (options.includeDeleted || !item.deletedAt)
@@ -1061,17 +1202,43 @@ export async function copyExplorerFolder(
     (folder) => folder.parentId === id && (options.includeDeleted || !folder.deletedAt)
   )
   const isLocalCopy = !source.personalOwnerId && !loaded.folders[parentId]?.personalOwnerId
-  const target = await createExplorerFolder(
-    options.name ?? source.name,
-    parentId,
-    isLocalCopy ? source.expiresAt : undefined
-  )
+  const progress = options.progress
+  const previous = progress?.get(id)
+  const existing = previous ? loaded.folders[previous] : undefined
+  const resume =
+    existing &&
+    !existing.deletedAt &&
+    existing.parentId === parentId &&
+    isPersonalRecordVisible(existing)
+  const target = resume
+    ? existing.id
+    : await createExplorerFolder(
+        options.name ?? source.name,
+        parentId,
+        isLocalCopy ? source.expiresAt : undefined
+      )
   if (!target) throw new Error('Copy destination is unavailable')
+  progress?.set(id, target)
+  // A route change or catalog refresh can unload already copied children.
+  if (resume) await loaded.ensureItemsLoaded(target)
   for (const item of items) {
-    if (!(await copyExplorerFile(item.id, target))) throw new Error('File copy failed')
+    options.signal?.throwIfAborted()
+    const done = progress?.get(item.id)
+    const prior = done && useFileExplorerStore.getState().items[done]
+    if (prior && !prior.deletedAt && prior.parentId === target) continue
+    const copied =
+      options.includeDeleted && item.deletedAt && item.personalOwnerId
+        ? await copyFileSnapshot(item.id, target, undefined, item.deletedAt)
+        : await copyExplorerFile(item.id, target)
+    if (!copied) throw new Error('File copy failed')
+    progress?.set(item.id, copied)
   }
   for (const folder of folders)
-    await copyExplorerFolder(folder.id, target, { includeDeleted: options.includeDeleted })
+    await copyExplorerFolder(folder.id, target, {
+      includeDeleted: options.includeDeleted,
+      progress,
+      signal: options.signal
+    })
   await useFileExplorerStore.getState().flushPersistence()
   return target
 }

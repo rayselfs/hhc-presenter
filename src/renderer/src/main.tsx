@@ -1,3 +1,5 @@
+import { createRoot } from 'react-dom/client'
+import RecoveryScreen from './components/RecoveryScreen'
 import './assets/main.css'
 import '@renderer/i18n'
 import { suppressBenignTransitionAbortErrors } from '@renderer/lib/suppress-benign-rejections'
@@ -17,5 +19,20 @@ if (window.location.pathname === '/oauth/callback') {
 } else if (window.location.hash.startsWith('#/projection')) {
   void import('./projection-entry')
 } else {
-  void import('./control-entry')
+  void import('./control-entry').catch(() => {
+    // The normal close bridge cannot mount until the control bundle loads.
+    window.api?.app?.onCloseRequested?.(() => {
+      void window.api.app.confirmClose().catch(() => undefined)
+    })
+    createRoot(document.getElementById('root')!).render(
+      <RecoveryScreen
+        code="startup"
+        onRetry={() => location.reload()}
+        onReturn={() => {
+          location.hash = '/files'
+          location.reload()
+        }}
+      />
+    )
+  })
 }

@@ -1,6 +1,8 @@
-import { render, screen } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { render as renderWithRouter, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import MediaPresenter from '../MediaPresenter'
+import MediaPresenterPage from '../MediaPresenterPage'
 import type { ShortcutHandler } from '@renderer/hooks/useKeyboardShortcuts'
 import type { FileItemRecord } from '@shared/types/folder'
 
@@ -156,6 +158,10 @@ vi.mock('@renderer/components/Common/GlassDivider', () => ({
   default: () => <div />
 }))
 
+function render(node: React.ReactElement): ReturnType<typeof renderWithRouter> {
+  return renderWithRouter(node, { wrapper: MemoryRouter })
+}
+
 function findShortcut(code: string): ShortcutHandler {
   const shortcut = mockShortcuts.find((item) => item.config.code === code)
   if (!shortcut) throw new Error(`Missing shortcut ${code}`)
@@ -189,7 +195,7 @@ beforeEach(() => {
 
 describe('MediaPresenter video keyboard behavior', () => {
   it('keeps next-item preview and notes to the right of the media controls', () => {
-    render(<MediaPresenter onExit={mockExit} />)
+    render(<MediaPresenterPage onExit={mockExit} onNext={mockNext} onToggleGrid={mockToggleGrid} />)
 
     expect(screen.getByTestId('media-preview')).toAppearBefore(
       screen.getByTestId('presenter-sidebar')

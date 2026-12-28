@@ -35,6 +35,7 @@ import {
   getSyncEntryByRemoteItem,
   getSyncCursor,
   listSyncEntriesByProviderConnection,
+  listSyncOfflinePolicyOverrides,
   putSyncCursor,
   putSyncEntry,
   type ProviderConnectionRecord,
@@ -135,6 +136,8 @@ async function assertLocalSourceAvailable(
   entry: SyncEntryRecord,
   requireActiveRoot = false
 ): Promise<void> {
+  if (entry.status === 'deleted-pending-release')
+    throw new HhcAssetApiError('access-revoked', 410, 'item-revoked')
   if (entry.sourceExpiresAt === undefined && !requireActiveRoot) return
   const scope = {
     kind: 'root' as const,
@@ -529,11 +532,9 @@ async function runImport(
         }
       }
   const db = await openFileExplorerDB()
-  const [entries, fileBlobs] = await Promise.all([
-    listSyncEntriesByProviderConnection(connectionId),
-    db.getAll('file-blobs')
-  ])
-  const existingBlobIds = await collectAvailableFileBlobIds(fileBlobs)
+  const entries = await listSyncEntriesByProviderConnection(connectionId)
+  const existingEntries = collectionEntries(entries, collection.remoteItemId)
+  const existingBlobIds = await collectAvailableFileBlobIds(existingEntries)
   assertCurrentAccount(auth, expectedUserId)
   const plan = buildSyncRefreshPlan({
     providerConnectionId: connectionId,
@@ -546,7 +547,8 @@ async function runImport(
     existingItems: Object.values(current.items).filter(
       (item): item is FileItemRecord => item.type === 'file'
     ),
-    existingEntries: collectionEntries(entries, collection.remoteItemId),
+    existingEntries,
+    offlinePolicyOverrides: await listSyncOfflinePolicyOverrides(connectionId),
     existingBlobIds,
     remoteItems: scan.remoteItems
   })
@@ -589,7 +591,7 @@ async function runImport(
     offlinePolicy,
     plan,
     remoteItems: scan.remoteItems,
-    existingEntries: collectionEntries(entries, collection.remoteItemId),
+    existingEntries,
     canCommit: () =>
       (auth.getAuthGeneration?.() ?? 0) === authGeneration &&
       auth.getSession()?.userId === expectedUserId &&
@@ -626,7 +628,10 @@ export function refreshHhcLineFolder(
   options: { forceRetry?: boolean } = {}
 ): Promise<CloudRefreshSummary> {
   const existing = refreshesInFlight.get(rootFolderIdValue)
-  if (existing) return existing
+  if (existing)
+    return options.forceRetry
+      ? existing.then(() => refreshHhcLineFolder(auth, rootFolderIdValue, options))
+      : existing
 
   const pending = runHhcLineFolderRefresh(auth, rootFolderIdValue, options)
   refreshesInFlight.set(rootFolderIdValue, pending)
@@ -707,13 +712,13 @@ async function runHhcLineFolderRefresh(
     }
   assertCurrentAccount(auth, session.userId)
   const db = await openFileExplorerDB()
-  const [folders, allItems, entries, fileBlobs] = await Promise.all([
+  const [folders, allItems, entries] = await Promise.all([
     db.getAll('folder-records'),
     db.getAll('folder-items'),
-    listSyncEntriesByProviderConnection(connectionId),
-    db.getAll('file-blobs')
+    listSyncEntriesByProviderConnection(connectionId)
   ])
-  const existingBlobIds = await collectAvailableFileBlobIds(fileBlobs)
+  const existingEntries = collectionEntries(entries, root.syncLink.remoteFolderId)
+  const existingBlobIds = await collectAvailableFileBlobIds(existingEntries)
   assertCurrentAccount(auth, session.userId)
   let input = {
     providerConnectionId: connectionId,
@@ -724,7 +729,8 @@ async function runHhcLineFolderRefresh(
     platform: isElectron() ? ('electron' as const) : ('web' as const),
     existingFolders: folders,
     existingItems: allItems.filter((item): item is FileItemRecord => item.type === 'file'),
-    existingEntries: collectionEntries(entries, root.syncLink.remoteFolderId),
+    existingEntries,
+    offlinePolicyOverrides: await listSyncOfflinePolicyOverrides(connectionId),
     existingBlobIds,
     remoteItems: scan.remoteItems,
     forceRetry: options.forceRetry

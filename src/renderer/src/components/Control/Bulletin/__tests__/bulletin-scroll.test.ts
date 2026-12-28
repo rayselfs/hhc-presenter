@@ -25,3 +25,20 @@ it('follows the operator through image-only viewports including the bottom edge'
   }
   expect(isBulletinScroll({ pageId: 'page', position: { scrollRatio: 1.5 } })).toBe(false)
 })
+
+it('preserves horizontal position on a zoomed paper page', () => {
+  const editor = scroller(400, 800)
+  const projection = scroller(600, 1200)
+  Object.defineProperty(editor, 'scrollWidth', { value: 200 })
+  Object.defineProperty(projection, 'scrollWidth', { value: 600 })
+  editor.scrollLeft = 100
+  editor.scrollTop = 400
+  const position = readPosition(editor)!
+  expect(isBulletinScroll({ pageId: 'page', position })).toBe(true)
+  expect(isBulletinScroll({ pageId: 'page', position: { ...position, horizontalRatio: 2 } })).toBe(
+    false
+  )
+  followPosition(projection, position)
+  expect(projection.scrollLeft).toBe(300)
+  expect(projection.scrollTop).toBe(600)
+})

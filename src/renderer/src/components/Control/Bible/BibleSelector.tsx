@@ -3,6 +3,7 @@ import { ListBox } from '@heroui/react/list-box'
 import { Select } from '@heroui/react/select'
 import { Spinner } from '@heroui/react/spinner'
 import { toast } from '@heroui/react/toast'
+import { Tooltip } from '@heroui/react/tooltip'
 import React, { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useBibleStore } from '@renderer/stores/bible'
@@ -49,16 +50,16 @@ export default function BibleSelector({ onOpenDialog }: BibleSelectorProps): Rea
   const busy = isLoading || isSwitching
 
   return (
-    <div className="flex flex-row items-center gap-2">
+    <div className="flex min-w-0 flex-row items-center gap-2">
       <Select
         value={effectiveValue}
         onChange={handleChange}
         aria-label={t('bible.selector.selectVersion')}
         isDisabled={busy}
-        className="w-44"
+        className="w-44 min-w-0"
       >
         <Select.Trigger className="rounded-full h-10 items-center bg-transparent border border-border hover:bg-default/60 transition-colors">
-          <Select.Value className="justify-center flex" />
+          <Select.Value className="min-w-0 truncate text-center" />
           <Select.Indicator />
         </Select.Trigger>
         <Select.Popover>
@@ -77,9 +78,21 @@ export default function BibleSelector({ onOpenDialog }: BibleSelectorProps): Rea
           </ListBox>
         </Select.Popover>
       </Select>
-      <Button isIconOnly onPress={onOpenDialog} isDisabled={busy} variant="outline" size="lg">
-        {busy ? <Spinner /> : '📖'}
-      </Button>
+      <Tooltip delay={300}>
+        <Button
+          isIconOnly
+          className="shrink-0"
+          aria-label={t('bible.selector.choosePassage')}
+          aria-haspopup="dialog"
+          onPress={onOpenDialog}
+          isDisabled={busy}
+          variant="outline"
+          size="lg"
+        >
+          <span aria-hidden="true">{busy ? <Spinner /> : '📖'}</span>
+        </Button>
+        <Tooltip.Content placement="bottom">{t('bible.selector.choosePassage')}</Tooltip.Content>
+      </Tooltip>
     </div>
   )
 }

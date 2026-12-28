@@ -88,6 +88,44 @@ it('applies a media replay in one reducer action', () => {
   expect(retried.vlcStartRevision).toBe(2)
 })
 
+it.each([
+  { seekSeconds: 42, transport: undefined, position: 42, playing: false },
+  { seekSeconds: 42, transport: 'play' as const, position: 42, playing: true },
+  { seekSeconds: undefined, transport: 'play' as const, position: 0, playing: true }
+])(
+  'restores pending controls from EOF at $position seconds (playing=$playing)',
+  ({ seekSeconds, transport, position, playing }) => {
+    const media = snapshot('media')
+    media.media.state = {
+      itemId: 'clip',
+      positionSeconds: 100,
+      durationSeconds: 100,
+      isPlaying: false,
+      isEnded: true,
+      volume: 0.35,
+      pdfPage: 1,
+      pdfScroll: 0,
+      pdfViewMode: 'single',
+      zoom: 1,
+      pan: { x: 0, y: 0 }
+    }
+    const next = reduceProjectionRenderState(initialProjectionRenderState, {
+      type: 'replay',
+      payload: {
+        generation: 2,
+        snapshot: media,
+        pendingFileControls: { itemId: 'clip', seekSeconds, transport }
+      }
+    })
+    expect(next.mediaReplayState).toMatchObject({
+      positionSeconds: position,
+      isPlaying: playing,
+      isEnded: false
+    })
+    expect(media.media.state).toMatchObject({ positionSeconds: 100, isEnded: true })
+  }
+)
+
 it('selects intentional blackout without losing retained content', () => {
   const mediaSnapshot = snapshot('media')
   mediaSnapshot.media.show = {

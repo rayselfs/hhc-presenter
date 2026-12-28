@@ -3,7 +3,7 @@ import type { ElectronApplication, Page, TestInfo } from '@playwright/test'
 import { access, mkdir, readFile, readdir, stat, utimes, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { dirname, join, resolve } from 'node:path'
-import { launchPackaged as launchPackagedApp } from './helpers/packaged-app'
+import { launchPackaged as launchPackagedApp, closePackaged } from './helpers/packaged-app'
 import { pageDeck } from './helpers/presentation-fixtures'
 import { verifyVlcFixtures } from './helpers/vlc-fixtures'
 
@@ -195,9 +195,7 @@ async function attachEvidence(testInfo: TestInfo, userDataPath?: string): Promis
 }
 
 test.afterEach(async ({ browserName: _browserName }, testInfo) => {
-  // A native deadlock must leave evidence without hanging the test runner's teardown.
   const testedApp = electronApp
-  const shutdownDeadline = setTimeout(() => testedApp?.process().kill('SIGKILL'), 10_000)
   try {
     await attachEvidence(testInfo, currentUserDataPath ?? undefined)
     if (currentControl && !currentControl.isClosed()) {
@@ -206,13 +204,12 @@ test.afterEach(async ({ browserName: _browserName }, testInfo) => {
         contentType: 'application/json'
       })
     }
-    await testedApp?.close()
   } finally {
-    clearTimeout(shutdownDeadline)
     electronApp = null
     currentControl = null
     currentUserDataPath = null
     processLogs = ''
+    if (testedApp) await closePackaged(testedApp)
   }
 })
 
@@ -302,9 +299,7 @@ test('VLC production matrix', async ({ browserName: _browserName }, testInfo) =>
   })
 
   let healthyMkvItemId = ''
-  let healthyCacheMetadataPath = ''
-  let healthyCacheMtime = 0
-  await test.step('queued VLC controls and healthy MKV cache', async () => {
+  await test.step('queued VLC controls and direct indexed MKV playback', async () => {
     await selectGridItem(control, 'healthy.mkv')
     await queueInitialVlcControls(control, itemIds['healthy.mkv'])
     await expectPlayingState(control, itemIds['healthy.mkv'])
@@ -406,14 +401,31 @@ test('VLC production matrix', async ({ browserName: _browserName }, testInfo) =>
       expect(confirmedVolume).toBeCloseTo(0.4, 1)
     })
 
+    await test.step('seek from the end and resume at the chosen position', async () => {
+      await seekCurrentVideo(control, 10)
+      await expect.poll(async () => (await latestState(control))?.isEnded).toBe(true)
+      await seekCurrentVideo(control, -5)
+      await expect
+        .poll(async () => {
+          const state = await latestState(control)
+          return state?.phase === 'paused' && state.currentTime > 2 && state.currentTime < 4
+        })
+        .toBe(true)
+      await startCurrentVideo(control)
+      const resumed = await expectPlayingState(control, healthyMkvItemId)
+      expect(resumed.currentTime).toBeGreaterThan(2)
+      expect(resumed.currentTime).toBeLessThan(6)
+    })
+
     const cache = join(userDataPath, 'video-remux-cache')
-    await expect
-      .poll(
-        async () => (await readdir(cache).catch(() => [])).filter((f) => f.endsWith('.json')).length
+    await expect(access(join(cache, healthyMkvItemId + '.mkv'))).rejects.toMatchObject({
+      code: 'ENOENT'
+    })
+    expect(
+      (await evidence(control)).states.some(
+        (state) => state.itemId === healthyMkvItemId && state.preparationPhase === 'remux'
       )
-      .toBe(1)
-    healthyCacheMetadataPath = join(cache, (await readdir(cache)).find((f) => f.endsWith('.json'))!)
-    healthyCacheMtime = (await stat(healthyCacheMetadataPath)).mtimeMs
+    ).toBe(false)
   })
 
   let brokenItemId = ''
@@ -438,12 +450,18 @@ test('VLC production matrix', async ({ browserName: _browserName }, testInfo) =>
     expect((await latestState(control))?.itemId).toBe(brokenItemId)
   })
 
-  await test.step('healthy MKV reuses its source-hash cache', async () => {
+  await test.step('repaired MKV reuses its source-hash cache', async () => {
+    const sidecar = join(userDataPath, 'video-remux-cache', brokenItemId + '.json')
+    const modified = (await stat(sidecar)).mtimeMs
     await selectGridItem(control, 'healthy.mkv')
     await waitForItemState(control, healthyMkvItemId)
     await startCurrentVideo(control)
     await expectPlayingState(control, healthyMkvItemId)
-    expect((await stat(healthyCacheMetadataPath)).mtimeMs).toBe(healthyCacheMtime)
+    await selectGridItem(control, 'broken-cues-readable.mkv')
+    await waitForItemState(control, brokenItemId)
+    await startCurrentVideo(control)
+    await expectPlayingState(control, brokenItemId)
+    expect((await stat(sidecar)).mtimeMs).toBe(modified)
   })
 
   await test.step('unreadable truncation fails and retry creates a fresh attempt', async () => {
@@ -501,7 +519,7 @@ test('VLC production matrix', async ({ browserName: _browserName }, testInfo) =>
 
   await test.step('packaged restart removes only stale remux temps', async () => {
     await attachEvidence(testInfo, userDataPath)
-    await electronApp!.close()
+    await closePackaged(electronApp!)
     electronApp = null
     const cache = join(userDataPath, 'video-remux-cache')
     await mkdir(cache, { recursive: true })
@@ -633,3 +651,98 @@ test('PPTX editable import, focused F5, 22 slides and persisted reopen', async (
   ).toBeVisible()
   expect(errors).toEqual([])
 })
+
+// Opt in with the silent UHD fixture described in e2e/fixtures/vlc/README.md.
+const uhdFixture = process.env.PACKAGED_UHD_FIXTURE
+if (uhdFixture) {
+  test('UHD continuous playback, repeated seeking, end and replay', async ({
+    browserName: _browserName
+  }, testInfo) => {
+    test.setTimeout(240_000)
+    const executable = process.env.PACKAGED_APP_PATH
+    if (!executable) throw new Error('PACKAGED_APP_PATH is required')
+    currentUserDataPath = testInfo.outputPath('user-data')
+    const launched = await launchPackaged(resolve(executable), currentUserDataPath)
+    electronApp = launched.app
+    const control = launched.control
+    currentControl = control
+    await control.evaluate(() => {
+      window.location.hash = '/files'
+    })
+    await installVlcEvidenceCapture(control)
+    await control
+      .locator('input[type="file"]:not([webkitdirectory])')
+      .first()
+      .setInputFiles(resolve(uhdFixture))
+    const row = control.locator('[data-item-id]').filter({ hasText: 'uhd-sample.mkv' }).first()
+    await expect(row).toBeVisible({ timeout: 30_000 })
+    const start = Date.now()
+    await row.dblclick()
+    await expect.poll(() => electronApp?.windows().length ?? 0).toBe(2)
+    // A poster or a frame produced only after pressing Play cannot satisfy this check.
+    const frame = control.locator('img[data-vlc-live-preview="true"]')
+    await expect(frame).toBeVisible({ timeout: 5_000 })
+    await frame.evaluate((image: HTMLImageElement) => image.decode())
+    const firstPreviewMs = Date.now() - start
+    expect(firstPreviewMs).toBeLessThan(5000)
+    const paused = await latestState(control)
+    expect(paused?.isPlaying).toBe(false)
+    expect(paused?.currentTime).toBeLessThan(0.25)
+    await startCurrentVideo(control)
+    expect(
+      (await evidence(control)).states.some((state) => state.preparationPhase === 'remux')
+    ).toBe(false)
+    await expect(
+      access(
+        join(
+          currentUserDataPath,
+          'video-remux-cache',
+          (await latestState(control))!.itemId + '.mkv'
+        )
+      )
+    ).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect.poll(async () => (await latestState(control))?.isPlaying).toBe(true)
+    const initial = (await latestState(control))!
+    expect([480, 4800]).toContain(Math.round(initial.duration))
+    const started = Date.now()
+    const rss: number[] = []
+    for (let i = 1; i <= 12; i++) {
+      const before = await frame.getAttribute('src')
+      await expect
+        .poll(async () => (await latestState(control))?.currentTime, {
+          timeout: 15_000,
+          intervals: [500]
+        })
+        .toBeGreaterThanOrEqual(initial.currentTime + i * 10)
+      await expect(frame).toBeVisible()
+      expect(await frame.getAttribute('src')).not.toBe(before)
+      rss.push(
+        await electronApp.evaluate(({ app }) =>
+          app.getAppMetrics().reduce((total, process) => total + process.memory.workingSetSize, 0)
+        )
+      )
+    }
+    const elapsed = Date.now() - started
+    console.log(JSON.stringify({ firstPreviewMs, elapsed, rssKiB: rss }))
+    expect(elapsed).toBeLessThan(130_000)
+    for (const seconds of [30, 30, 30]) await seekCurrentVideo(control, seconds)
+    await expectConfirmedSeek(control, initial.itemId, 209)
+    await seekCurrentVideo(control, -60)
+    await expect.poll(async () => (await latestState(control))?.currentTime).toBeLessThan(160)
+    await seekCurrentVideo(control, initial.duration + 1)
+    await expect
+      .poll(async () => (await latestState(control))?.isEnded, { timeout: 10_000 })
+      .toBe(true)
+    await startCurrentVideo(control)
+    await expect
+      .poll(
+        async () => {
+          const state = await latestState(control)
+          return state?.isPlaying && state.currentTime < 10
+        },
+        { timeout: 10_000 }
+      )
+      .toBe(true)
+    expect((await evidence(control)).failures).toEqual([])
+  })
+}

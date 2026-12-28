@@ -2,7 +2,16 @@ import { useState } from 'react'
 import { Modal } from '@heroui/react/modal'
 import { useOverlayState } from '@renderer/lib/use-overlay-state'
 import { useTranslation } from 'react-i18next'
-import { Timer, BookOpen, Film, Monitor, Camera } from 'lucide-react'
+import {
+  Timer,
+  BookOpen,
+  Film,
+  Monitor,
+  Camera,
+  Presentation,
+  Pencil,
+  AudioLines
+} from 'lucide-react'
 import { SHORTCUTS } from '@renderer/config/shortcuts'
 import { getMetaKeyLabel } from '@renderer/lib/env'
 import { ShortcutConfig, getPlatformShortcut } from '@renderer/lib/shortcut-config'
@@ -19,6 +28,9 @@ const KEY_DISPLAY_MAP: Record<string, string> = {
   ArrowLeft: '←',
   ArrowRight: '→',
   Space: 'Space',
+  Period: '.',
+  Equal: '=',
+  Minus: '-',
   Escape: 'Esc',
   Backspace: '⌫',
   Delete: 'Del',
@@ -40,12 +52,22 @@ const getDisplayKey = (code: string): string => {
   return code
 }
 
-type SectionId = 'projection' | 'timer' | 'bible' | 'media' | 'camera'
+type SectionId =
+  | 'projection'
+  | 'timer'
+  | 'bible'
+  | 'media'
+  | 'camera'
+  | 'presentation'
+  | 'edit'
+  | 'music'
 
 interface SectionItem {
   id: SectionId
   icon: React.ComponentType<{ className?: string }>
   labelKey: string
+  hintKey?: string
+  labels?: Record<string, string>
   shortcuts: Record<string, ShortcutConfig>
 }
 
@@ -64,7 +86,45 @@ const SECTIONS: SectionItem[] = [
     labelKey: 'shortcuts.sections.camera',
     shortcuts: SHORTCUTS.CAMERA
   },
-  { id: 'media', icon: Film, labelKey: 'shortcuts.sections.media', shortcuts: SHORTCUTS.MEDIA }
+  { id: 'media', icon: Film, labelKey: 'shortcuts.sections.media', shortcuts: SHORTCUTS.MEDIA },
+  {
+    id: 'presentation',
+    icon: Presentation,
+    labelKey: 'shortcuts.sections.presentation',
+    shortcuts: SHORTCUTS.PRESENTATION,
+    hintKey: 'shortcuts.presentationFocus',
+    labels: {
+      SAVE: 'common.save',
+      START_FROM_BEGINNING: 'presentationWorkspace.presentFromBeginning',
+      START_FROM_CURRENT: 'presentationWorkspace.presentFromCurrent',
+      UNDO: 'presentationWorkspace.undo',
+      REDO: 'presentationWorkspace.redo',
+      NEW_SLIDE: 'presentationWorkspace.newSlide',
+      DUPLICATE: 'presentationWorkspace.duplicateElement',
+      ZOOM_IN: 'presentationWorkspace.zoomIn',
+      ZOOM_IN_ALT: 'presentationWorkspace.zoomIn',
+      ZOOM_OUT: 'presentationWorkspace.zoomOut',
+      ZOOM_FIT: 'presentationWorkspace.fit',
+      BOLD: 'presentationWorkspace.bold',
+      ITALIC: 'presentationWorkspace.italic',
+      UNDERLINE: 'presentationWorkspace.underline'
+    }
+  },
+  {
+    id: 'edit',
+    icon: Pencil,
+    labelKey: 'shortcuts.sections.edit',
+    shortcuts: SHORTCUTS.EDIT,
+    hintKey: 'shortcuts.editFocus'
+  },
+  {
+    id: 'music',
+    icon: AudioLines,
+    labelKey: 'music.title',
+    shortcuts: SHORTCUTS.MUSIC,
+    hintKey: 'shortcuts.musicFocus',
+    labels: { PANIC: 'music.panic' }
+  }
 ]
 
 function buildKeysFromConfig(config: ShortcutConfig): string[] {
@@ -118,7 +178,8 @@ export default function KeyboardShortcutsDialog({
 
   const current = SECTIONS.find((s) => s.id === activeSection)!
   const entries = Object.entries(current.shortcuts).map(([key, config]) => ({
-    label: t(`shortcuts.${current.id}.${key.toLowerCase()}`),
+    id: key,
+    label: t(current.labels?.[key] ?? `shortcuts.${current.id}.${key.toLowerCase()}`),
     keys: buildKeysFromConfig(config)
   }))
 
@@ -130,7 +191,7 @@ export default function KeyboardShortcutsDialog({
             <Modal.Body className="p-0">
               <ShortcutScope name="overlay">
                 <div className="flex" style={{ height: '380px' }}>
-                  <nav className="flex w-44 shrink-0 flex-col gap-2 rounded-tr-3xl rounded-br-3xl bg-surface-secondary text-foreground py-2 px-2">
+                  <nav className="flex w-44 shrink-0 flex-col gap-2 overflow-y-auto rounded-tr-3xl rounded-br-3xl bg-surface-secondary text-foreground py-2 px-2">
                     <ul className="flex flex-col gap-1">
                       {SECTIONS.map((section) => {
                         const active = activeSection === section.id
@@ -155,11 +216,12 @@ export default function KeyboardShortcutsDialog({
                       })}
                     </ul>
                   </nav>
-                  <div className="flex-1 overflow-y-auto p-5">
+                  <div key={activeSection} className="flex-1 overflow-y-auto p-5">
                     <h3 className="text-sm font-semibold mb-3">{t(current.labelKey)}</h3>
+                    {current.hintKey && <p className="mb-2 text-sm">{t(current.hintKey)}</p>}
                     <div className="space-y-1">
                       {entries.map((entry) => (
-                        <ShortcutRow key={entry.label} label={entry.label} keys={entry.keys} />
+                        <ShortcutRow key={entry.id} label={entry.label} keys={entry.keys} />
                       ))}
                     </div>
                   </div>

@@ -6,6 +6,7 @@ export interface ConfirmOptions {
   status?: ConfirmDialogStatus
   title?: string
   description: string
+  details?: { label: string; items: string[] }
   confirmLabel?: string
   cancelLabel?: string
 }

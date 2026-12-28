@@ -37,6 +37,9 @@ it('shows canvas and reset without duplicate header controls', () => {
   expect(screen.queryByRole('heading')).toBeNull()
   expect(screen.getAllByRole('button')).toHaveLength(3)
   expect(screen.getByRole('button', { name: 'camera.present' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'camera.present' })).toHaveAccessibleDescription(
+    'camera.empty'
+  )
   expect(screen.getByRole('button', { name: 'camera.lock' })).toBeDisabled()
   expect(screen.getByRole('button', { name: 'camera.reset' })).toBeDisabled()
   expect(screen.queryByText(/contain|stretch/i)).toBeNull()
@@ -193,8 +196,25 @@ it('shows an accessible icon-only lock indicator and red active lock button', ()
   useCameraStore.setState({ locked: false })
 })
 
+it('distinguishes a pending source from live and lost capture', () => {
+  projection.activeOwner = 'camera'
+  useCameraStore.setState({ capturing: true, connection: 'connecting' })
+  render(
+    <MemoryRouter>
+      <CameraWorkspacePage />
+    </MemoryRouter>
+  )
+  expect(screen.getByRole('button', { name: 'camera.connecting' })).toBeDisabled()
+  act(() => useCameraStore.setState({ connection: 'live' }))
+  expect(screen.getByRole('button', { name: 'camera.presenting' })).toBeDisabled()
+  act(() => useCameraStore.setState({ connection: 'unavailable' }))
+  expect(screen.getByRole('button', { name: 'camera.disconnected' })).toBeDisabled()
+  act(() => useCameraStore.setState({ capturing: false, connection: 'idle' }))
+  projection.activeOwner = 'timer'
+})
+
 it.each(['timer', 'bible', 'media'])(
-  'explicitly reclaims projection from %s using the red page action',
+  'explicitly reclaims projection from %s using the primary page action',
   (owner) => {
     projection.activeOwner = owner
     projection.isProjectionOpen = true

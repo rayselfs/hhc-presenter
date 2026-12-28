@@ -96,6 +96,8 @@ for (const editable of [false, true]) {
   })
 }
 
+test.use({ serviceWorkers: 'block' })
+
 test('imports 22 editable pages, projects a focused edit with F5 and saves across reopen', async ({
   page,
   context
@@ -124,13 +126,33 @@ test('imports 22 editable pages, projects a focused edit with F5 and saves acros
   const focusedText = page.locator('.presentation-stage [contenteditable="true"]')
   await focusedText.fill('Edited opening page')
   await expect(focusedText).toBeFocused()
+  // Keep the operator preview unloaded until the audience has received slide two.
+  let releasePreview!: () => void
+  const previewGate = new Promise<void>((resolve) => {
+    releasePreview = resolve
+  })
+  await page.route(/\/Media(?:Workspace|Presenter)Page-[\w-]+\.js/, async (route) => {
+    await previewGate
+    await route.continue()
+  })
   const popup = context.waitForEvent('page')
   await page.keyboard.press('F5')
   const projection = await popup
   projection.on('pageerror', (error) => errors.push(error.message))
   await expect(page).toHaveURL(/#\/media$/)
   await expect(projection.getByText('Edited opening page', { exact: true })).toBeVisible()
-  for (let number = 2; number <= 22; number++) {
+  try {
+    await expect(page.getByTestId('media-presenter')).not.toBeAttached()
+    await page.keyboard.press('ArrowRight')
+    await expect(projection.getByText('Presenter page 2', { exact: true }).first()).toBeVisible()
+  } finally {
+    releasePreview()
+  }
+  await expect(page.getByTestId('media-presenter')).toBeVisible()
+  await expect(
+    page.locator('.presenter-current').getByText('Presenter page 2', { exact: true }).first()
+  ).toBeVisible()
+  for (let number = 3; number <= 22; number++) {
     await page.keyboard.press('ArrowRight')
     await expect(page.getByText(`Presenter page ${number}`, { exact: true }).first()).toBeVisible()
     await expect(

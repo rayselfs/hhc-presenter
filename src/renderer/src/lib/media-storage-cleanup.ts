@@ -67,15 +67,15 @@ export async function clearUnpinnedSyncCache(): Promise<MediaStorageCleanupResul
   const entries = await listSyncEntries()
   const db = await openFileExplorerDB()
   const deletedSyncBlobIds: string[] = []
+  const folders = new Map((await db.getAll('folder-records')).map((folder) => [folder.id, folder]))
 
   for (const entry of entries) {
     if (!entry.blobId) continue
-    if (!['available-offline', 'outdated', 'deleted-pending-release'].includes(entry.status)) {
+    // Revocation owns pending releases. Changing their status would cancel recovery on restart.
+    if (!['available-offline', 'outdated'].includes(entry.status)) {
       continue
     }
     if (isMediaResourceLocked(entry.blobId)) continue
-    const preference = await getSyncEntryPreference(entry.providerConnectionId, entry.remoteItemId)
-    if (preference?.offlinePolicyOverride === 'always-offline') continue
 
     await withMediaResourceCleanup(
       entry.blobId,
@@ -84,15 +84,41 @@ export async function clearUnpinnedSyncCache(): Promise<MediaStorageCleanupResul
           entry.providerConnectionId,
           entry.remoteItemId
         )
-        if (!current || current.blobId !== entry.blobId || current.updatedAt !== entry.updatedAt)
+        if (
+          !current ||
+          current.status !== entry.status ||
+          current.blobId !== entry.blobId ||
+          current.updatedAt !== entry.updatedAt
+        )
+          return
+        const preference = await getSyncEntryPreference(
+          current.providerConnectionId,
+          current.remoteItemId
+        )
+        const item = current.itemId ? await db.get('folder-items', current.itemId) : undefined
+        let folder = item ? folders.get(item.parentId) : undefined
+        const seen = new Set<string>()
+        while (folder?.parentId && !seen.has(folder.id)) {
+          seen.add(folder.id)
+          const parent = folders.get(folder.parentId)
+          if (parent?.syncLink?.providerConnectionId !== current.providerConnectionId) break
+          folder = parent
+        }
+        if (
+          (preference?.offlinePolicyOverride ?? folder?.syncLink?.offlinePolicy) ===
+          'always-offline'
+        )
           return
         await deleteFileBlob(db, entry.blobId!)
-        await putSyncEntry({
-          ...current,
-          blobId: undefined,
-          size: undefined,
-          status: 'remote-only'
-        })
+        await putSyncEntry(
+          {
+            ...current,
+            blobId: undefined,
+            size: undefined,
+            status: 'remote-only'
+          },
+          current
+        )
         deletedSyncBlobIds.push(entry.blobId!)
       },
       { defer: false }

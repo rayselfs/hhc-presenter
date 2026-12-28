@@ -26,6 +26,14 @@ describe('LAN remote contract', () => {
     ).toBeNull()
   })
 
+  it('publishes only known sources while the window is open', () => {
+    const read = (source: string, isOpen = true): string | undefined =>
+      sanitizeLanRemoteSnapshot({ projection: { isOpen, source } }).projection.source
+    expect(read('bible')).toBe('bible')
+    expect(read('media', false)).toBeUndefined()
+    expect(read('private')).toBeUndefined()
+  })
+
   it('sanitizes snapshots by whitelisting fields', () => {
     const snapshot = sanitizeLanRemoteSnapshot({
       revision: 1,

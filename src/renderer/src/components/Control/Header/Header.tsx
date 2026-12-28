@@ -1,13 +1,15 @@
-import { useSettingsStore } from '@renderer/stores/settings'
-import { useCurrentFolderDisplay } from '@renderer/stores/file-explorer'
+import { useExplorerView } from '@renderer/stores/explorer-view'
+import { useFileExplorerSearch, useCurrentFolderDisplay } from '@renderer/stores/file-explorer'
 import { useTranslation } from 'react-i18next'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useProjection } from '@renderer/contexts/ProjectionContext'
-import { useCallback } from 'react'
+import ProjectionRecoveryNotice from '../ProjectionRecoveryNotice'
+import { useCallback, useLayoutEffect, useMemo, useRef } from 'react'
 import { ButtonGroup } from '@heroui/react/button-group'
 import { Switch } from '@heroui/react/switch'
 import { Label } from '@heroui/react/label'
 import { useCameraLyricsStore } from '@renderer/stores/camera-lyrics'
+import { Tooltip } from '@heroui/react/tooltip'
 import { Button } from '@heroui/react/button'
 import { toast } from '@heroui/react/toast'
 import { X, Monitor } from 'lucide-react'
@@ -30,7 +32,6 @@ import {
 import { EVENTS } from '@renderer/config/events'
 import { useTimerStore } from '@renderer/stores/timer'
 import {
-  useFileExplorerCustomOrder,
   useFileExplorerStore,
   useFavoritesExplorerSettings,
   useTrashExplorerSettings
@@ -56,6 +57,18 @@ export default function Header(): React.JSX.Element {
   const showCameraControls = location.pathname === '/camera'
   const lyricsEnabled = useCameraLyricsStore((state) => state.enabled)
   const stopCurrentProjection = isProjectionOpen
+  const projectionLabel = t(
+    stopCurrentProjection ? 'projection.stopButton' : 'projection.startButton'
+  )
+  const hadToolbarFocus = useRef(false)
+  useLayoutEffect(() => {
+    if (!hadToolbarFocus.current) return
+    hadToolbarFocus.current = false
+    const entry =
+      document.querySelector<HTMLElement>('nav [aria-current="page"]') ??
+      document.querySelector<HTMLElement>('header button:not(:disabled):not([inert] *)')
+    entry?.focus()
+  }, [location.pathname])
   const mode = useTimerStore((s) => s.mode)
 
   const currentFolderId = useFileExplorerStore((state) => state.currentFolderId)
@@ -85,11 +98,23 @@ export default function Header(): React.JSX.Element {
   const showFavoritesControls = isFavoritesRoute(location.pathname)
   const showTrashControls = isTrashRoute(location.pathname)
   const showExplorerControls = showFilesControls || showFavoritesControls || showTrashControls
-  useSettingsStore((state) => state.timezone)
-  useFileExplorerCustomOrder((state) => state.orders[currentFolderId])
-  const presentableItems = getExplorerProjectionPlaylist(
-    fileItems.filter((item) => item.parentId === currentFolderId && !item.deletedAt)
-  )
+  const view = useExplorerView((state) => state.view)
+  const query = useFileExplorerSearch((state) => state.searchQuery.trim())
+  const presentableItems = useMemo(() => {
+    if (!showFilesControls) return []
+    if (view) return view.folderId === currentFolderId && view.query === query ? view.playlist : []
+    const folder = useFileExplorerStore.getState().folders[currentFolderId]
+    if (
+      query ||
+      folder?.sharedRecipientId ||
+      folder?.personalOwnerId ||
+      location.pathname !== '/files'
+    )
+      return []
+    return getExplorerProjectionPlaylist(
+      fileItems.filter((item) => item.parentId === currentFolderId && !item.deletedAt)
+    )
+  }, [currentFolderId, fileItems, location.pathname, query, showFilesControls, view])
   const projectionHeaderState = getProjectionHeaderState({
     cameraReady,
     pathname: location.pathname,
@@ -133,7 +158,11 @@ export default function Header(): React.JSX.Element {
       biblePayloads,
       presentableItems,
       startMediaPresentation: (items, startIndex) =>
-        useMediaProjectionStore.getState().startPresentationWithReadiness(items, startIndex),
+        view?.selectedIds.length
+          ? useMediaProjectionStore
+              .getState()
+              .startPresentationWithReadiness(items, view.startIndex, { prioritizeStartItem: true })
+          : useMediaProjectionStore.getState().startPresentationWithReadiness(items, startIndex),
       onNoProjectableFiles: () => toast.warning(t('fileExplorer.noProjectableFiles'))
     })
     if (started && isFilesRoute(location.pathname)) navigate('/media')
@@ -144,6 +173,7 @@ export default function Header(): React.JSX.Element {
     location.pathname,
     presentableItems,
     projectionHeaderState.disabled,
+    view,
     navigate,
     startProjection,
     t
@@ -179,6 +209,7 @@ export default function Header(): React.JSX.Element {
   }
 
   const handleBreadcrumbNavigate = (folderId: string | null): void => {
+    useFileExplorerSearch.getState().setSearchQuery('')
     if (folderId === null) {
       navigateToRoot()
     } else {
@@ -188,6 +219,12 @@ export default function Header(): React.JSX.Element {
 
   return (
     <header
+      onFocusCapture={() => {
+        hadToolbarFocus.current = true
+      }}
+      onBlurCapture={(event) => {
+        if (event.relatedTarget) hadToolbarFocus.current = false
+      }}
       className={`relative items-center gap-2 p-2 ${showCameraControls ? 'grid grid-cols-[auto_minmax(0,1fr)_auto] lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)_minmax(0,1fr)]' : 'flex justify-end'}`}
     >
       {showCameraControls && (
@@ -204,12 +241,15 @@ export default function Header(): React.JSX.Element {
         </Switch>
       )}
       {(showTimerControls || showBibleControls) && (
-        <div className="absolute left-2 top-1/2 -translate-y-1/2 flex items-center gap-2">
+        <div
+          className={`flex items-center gap-2 ${showBibleControls ? 'mr-auto min-w-0 [&>button]:shrink-0 max-[680px]:[header:has([data-search-open=true])_&]:hidden lg:absolute lg:left-2' : 'absolute left-2'}`}
+        >
           <SettingsPopover
             variant={showBibleControls ? 'bible' : mode === 'stopwatch' ? 'stopwatch' : 'timer'}
           />
           <div
-            className={`lg:hidden transition-all duration-200 ${showBibleControls ? 'opacity-100 translate-x-0 pointer-events-auto' : 'opacity-0 -translate-x-3 pointer-events-none'}`}
+            inert={!showBibleControls}
+            className={`min-w-0 lg:hidden transition-all duration-200 ${showBibleControls ? 'opacity-100 translate-x-0 pointer-events-auto' : 'opacity-0 -translate-x-3 pointer-events-none'}`}
           >
             <BibleSelector onOpenDialog={handleOpenBibleSelector} />
           </div>
@@ -217,7 +257,8 @@ export default function Header(): React.JSX.Element {
       )}
 
       <div
-        className={`absolute left-2 top-1/2 -translate-y-1/2 flex items-center gap-2 max-w-[50%] transition-all duration-200 ${showExplorerControls ? 'opacity-100 translate-x-0 pointer-events-auto' : 'opacity-0 -translate-x-3 pointer-events-none'}`}
+        inert={!showExplorerControls}
+        className={`absolute left-2 top-1/2 -translate-y-1/2 flex items-center gap-2 max-w-[50%] max-[760px]:[header:has([data-search-open=true])_&]:hidden transition-all duration-200 ${showExplorerControls ? 'opacity-100 translate-x-0 pointer-events-auto' : 'opacity-0 -translate-x-3 pointer-events-none'}`}
       >
         <ButtonGroup size="lg">
           <ViewModeDropdown viewMode={activeViewMode} onViewModeChange={activeSetViewMode} />
@@ -247,6 +288,7 @@ export default function Header(): React.JSX.Element {
       </div>
 
       <div
+        inert={!showTimerControls}
         className={`absolute inset-0 flex items-center lg:justify-center max-lg:justify-start max-lg:pl-14 pointer-events-none transition-all duration-200 ${showTimerControls ? 'opacity-100 translate-x-0' : 'opacity-0 -translate-x-3'}`}
       >
         <div className={showTimerControls ? 'pointer-events-auto' : undefined}>
@@ -255,6 +297,7 @@ export default function Header(): React.JSX.Element {
       </div>
 
       <div
+        inert={!showBibleControls}
         className={`absolute inset-0 flex items-center justify-center pointer-events-none transition-all duration-200 ${showBibleControls ? 'opacity-100 translate-x-0' : 'opacity-0 translate-x-3'}`}
       >
         <div className={`max-lg:hidden ${showBibleControls ? 'pointer-events-auto' : ''}`}>
@@ -269,26 +312,34 @@ export default function Header(): React.JSX.Element {
           <CameraSelector />
         </div>
       )}
-      <div className="flex items-center justify-self-end gap-2">
+      <div
+        className={`flex items-center justify-self-end gap-2 ${showBibleControls ? 'shrink-0 lg:max-w-[calc(50%-8rem)]' : ''}`}
+      >
         {(showBibleControls || showFilesControls) && (
           <SearchBarToggle variant={showBibleControls ? 'bible' : 'fileExplorer'} />
         )}
-        <Button
-          size="lg"
-          isIconOnly
-          variant="outline"
-          className={`size-10 min-w-10 rounded-full p-0 ${
-            stopCurrentProjection ? 'text-danger' : 'text-default-foreground'
-          }`}
-          onPress={() => void handleProjectionAction()}
-          isDisabled={
-            !stopCurrentProjection &&
-            (showCameraControls ? !cameraReady : projectionHeaderState.disabled)
-          }
-          aria-label={t(stopCurrentProjection ? 'projection.stopButton' : 'projection.startButton')}
-        >
-          {stopCurrentProjection ? <X className="size-4" /> : <Monitor className="size-4" />}
-        </Button>
+        <ProjectionRecoveryNotice inline />
+        <Tooltip closeDelay={0} delay={300}>
+          <Button
+            size="lg"
+            isIconOnly
+            variant="outline"
+            className={`size-10 min-w-10 rounded-full p-0 ${
+              stopCurrentProjection ? 'text-danger' : 'text-default-foreground'
+            }`}
+            onPress={() => void handleProjectionAction()}
+            isDisabled={
+              !stopCurrentProjection &&
+              (showCameraControls ? !cameraReady : projectionHeaderState.disabled)
+            }
+            aria-label={projectionLabel}
+          >
+            {stopCurrentProjection ? <X className="size-4" /> : <Monitor className="size-4" />}
+          </Button>
+          <Tooltip.Content placement="bottom">
+            {stopCurrentProjection ? t('projection.end') : projectionLabel}
+          </Tooltip.Content>
+        </Tooltip>
       </div>
     </header>
   )

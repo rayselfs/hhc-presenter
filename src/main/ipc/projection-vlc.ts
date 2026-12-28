@@ -45,11 +45,13 @@ interface OwnedVlcSession {
   sourceInstalled: boolean
   mediaReady: boolean
   confirmedPlaybackStarted: boolean
+  ended: boolean
   seekable: boolean | null
   pending: PendingVlcControls
   phase: 'opening' | 'waiting-media' | 'waiting-seek' | 'waiting-transport' | 'ready'
   seekTargetSeconds?: number
   durationMs?: number
+  outputTimer?: ReturnType<typeof setTimeout>
   progressTimer?: ReturnType<typeof setTimeout>
   listenerCleanup: (() => void) | null
   resizeCleanup: (() => void) | null
@@ -65,6 +67,8 @@ const authoritativeContent = new WeakMap<
   }
 >()
 let activeSession: OwnedVlcSession | null = null
+let shuttingDown = false
+const pendingNative = new Set<Promise<unknown>>()
 let lifecycleVersion = 0
 
 const VLC_PROGRESS_PUBLICATION_INTERVAL_MS = 250
@@ -364,8 +368,10 @@ function sendState(
     currentTime = Math.max(0, ownerPlayer.getTime()) / 1000
     if (duration === 0) duration = Math.max(0, ownerPlayer.getLength()) / 1000
     if (next?.isPlaying === undefined) isPlaying = ownerPlayer.isPlaying()
-    if (next?.isEnded === undefined) isEnded = ownerPlayer.getState() === 6
-    seekable = ownerPlayer.isSeekable()
+    if (next?.isEnded === undefined) isEnded = session.ended || ownerPlayer.getState() === 6
+    // Native inputs can lose their seekable flag once the decoder reaches EOF.
+    seekable = session.ended ? (session.seekable ?? undefined) : ownerPlayer.isSeekable()
+    if (seekable !== undefined) session.seekable = seekable
     const nativeVolume = ownerPlayer.getVolume()
     if (Number.isFinite(nativeVolume) && nativeVolume >= 0) {
       volume = Math.max(0, Math.min(100, nativeVolume)) / 100
@@ -375,6 +381,7 @@ function sendState(
   }
   if (!ownsSession(wm, session, ownerPlayer)) return
 
+  if (session.ended && duration > 0) currentTime = duration
   const phase = isEnded
     ? 'ended'
     : isPlaying
@@ -430,6 +437,7 @@ function destroySessionResources(session: OwnedVlcSession): void {
   if (session.watchdog) clearTimeout(session.watchdog)
   session.watchdog = null
   clearTimeout(session.progressTimer)
+  clearTimeout(session.outputTimer)
   session.preview = null
   const currentPlayer = session.player
   session.player = null
@@ -486,7 +494,29 @@ function runOwnedNativeAction(
   }
 }
 
-async function stopVlc(request?: ProjectionVlcStopRequest): Promise<void> {
+// BrowserWindow.destroy() bypasses close. Detach libVLC callbacks while Node is still alive.
+export async function shutdownVlc(): Promise<void> {
+  shuttingDown = true
+  await stopVlc({ force: true })
+  if (!pendingNative.size) return
+  // A stalled projection renderer may never answer embed's DOM measurement.
+  let deadline: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      Promise.allSettled(pendingNative),
+      new Promise<void>((resolve) => {
+        deadline = setTimeout(() => {
+          console.warn('[VLC] Shutdown deadline reached after player teardown', pendingNative.size)
+          resolve()
+        }, 10_000)
+      })
+    ])
+  } finally {
+    clearTimeout(deadline)
+  }
+}
+
+export async function stopVlc(request?: ProjectionVlcStopRequest): Promise<void> {
   const session = activeSession
   if (!session) return
   if (
@@ -507,6 +537,15 @@ function applyPendingVolume(wm: WindowManager, session: OwnedVlcSession): boolea
   })
 }
 
+function armStartupWatchdog(wm: WindowManager, session: OwnedVlcSession): void {
+  if (session.watchdog) clearTimeout(session.watchdog)
+  session.watchdog = setTimeout(() => {
+    if (!ownsSession(wm, session)) return
+    publishFailure(wm, 'media-open-failed', session)
+    invalidateSession(session)
+  }, VLC_START_WATCHDOG_MS)
+}
+
 function finishStartup(wm: WindowManager, session: OwnedVlcSession, isPlaying: boolean): void {
   const ownerPlayer = session.player
   if (!ownerPlayer || !ownsSession(wm, session, ownerPlayer)) return
@@ -516,8 +555,8 @@ function finishStartup(wm: WindowManager, session: OwnedVlcSession, isPlaying: b
   session.pending.transport = undefined
   if (session.watchdog) clearTimeout(session.watchdog)
   session.watchdog = null
-  setNativePlayerWindowVisible(session, ownerPlayer, true)
-  sendState(wm, session, { isPlaying, isEnded: false })
+  setNativePlayerWindowVisible(session, ownerPlayer, !session.ended)
+  sendState(wm, session, { isPlaying, isEnded: session.ended })
   publishStarted(wm, session)
 }
 
@@ -537,7 +576,7 @@ function applyFinalTransport(wm: WindowManager, session: OwnedVlcSession): void 
   session.phase = 'waiting-transport'
   runOwnedNativeAction(wm, session, (player) => {
     if (session.pending.transport === 'play') player.play()
-    else player.pause()
+    else player.setPaused(true)
   })
 }
 
@@ -632,6 +671,7 @@ async function startVlc(
     runtime: null,
     sourceInstalled: false,
     mediaReady: false,
+    ended: request.initialPlaybackState === 'ended',
     confirmedPlaybackStarted:
       (request.initialPositionSeconds ?? 0) > 0 ||
       request.initialPlaybackState === 'playing' ||
@@ -639,7 +679,9 @@ async function startVlc(
     seekable: null,
     pending: {
       ...(request.initialVolume !== undefined ? { volume: request.initialVolume } : {}),
-      ...(request.initialPositionSeconds !== undefined && request.initialPositionSeconds > 0
+      ...(request.initialPlaybackState !== 'ended' &&
+      request.initialPositionSeconds !== undefined &&
+      request.initialPositionSeconds > 0
         ? { seekSeconds: request.initialPositionSeconds }
         : {}),
       transport: request.initialPlaybackState === 'playing' ? 'play' : 'pause'
@@ -654,7 +696,11 @@ async function startVlc(
   activeSession = session
   const onClose = (): void => invalidateSession(session)
   projectionWindow.once('close', onClose)
-  session.closeCleanup = () => projectionWindow.removeListener('close', onClose)
+  projectionWindow.once('closed', onClose)
+  session.closeCleanup = () => {
+    projectionWindow.removeListener('close', onClose)
+    projectionWindow.removeListener('closed', onClose)
+  }
   if (previousSession) destroySessionResources(previousSession)
   const publishPreparing = (preparationPhase: VideoPreparationPhase): void => {
     if (!ownsSession(wm, session)) return
@@ -675,6 +721,7 @@ async function startVlc(
   let playbackPath: string
   try {
     const deadline = await readNativeSourceDeadline(request.sourceFileId)
+    if (!ownsSession(wm, session)) return
     if (deadline !== undefined)
       session.deadlineCleanup = watchHhcSourceDeadline(deadline, () => {
         if (ownsSession(wm, session)) publishFailure(wm, 'media-open-failed', session)
@@ -692,11 +739,7 @@ async function startVlc(
   }
   if (!ownsSession(wm, session)) return
   publishPreparing('player')
-  session.watchdog = setTimeout(() => {
-    if (!ownsSession(wm, session)) return
-    publishFailure(wm, 'media-open-failed', session)
-    invalidateSession(session)
-  }, VLC_START_WATCHDOG_MS)
+  armStartupWatchdog(wm, session)
 
   const { info, runtime, vlcDir } = await resolveVlcInfo(loadRuntime)
   if (!ownsSession(wm, session)) return
@@ -732,18 +775,33 @@ async function startVlc(
       controls: false,
       autoAdvancePlaylist: false
     })
-    session.player = nextPlayer
+    // A replacement must detach constructor listeners before taking its own snapshot.
+    session.listenerCleanup = createListenerCleanup(
+      projectionWindow,
+      beforeWindowListeners,
+      beforeWebContentsListeners
+    )
+    // embed() can allocate the native player after destroy() has become a no-op.
+    let embedding: Promise<void> | undefined
+    try {
+      embedding = nextPlayer.embed()
+      pendingNative.add(embedding)
+      await embedding
+    } finally {
+      if (embedding) pendingNative.delete(embedding)
+      session.player = nextPlayer
+    }
+    if (!ownsSession(wm, session, nextPlayer)) {
+      destroySessionResources(session)
+      if (!activeSession && !projectionWindow.isDestroyed())
+        createListenerCleanup(projectionWindow, beforeWindowListeners, beforeWebContentsListeners)()
+      return
+    }
+    if (!nextPlayer.isEmbedded()) throw new Error('VLC player failed to embed')
     const previewPlayer = nextPlayer
     session.preview = createVlcLivePreview(previewPlayer, () =>
       ownsSession(wm, session, previewPlayer)
     )
-    await nextPlayer.embed()
-    if (!ownsSession(wm, session, nextPlayer)) {
-      createListenerCleanup(projectionWindow, beforeWindowListeners, beforeWebContentsListeners)()
-      if (session.player === nextPlayer) destroySessionResources(session)
-      return
-    }
-    if (!nextPlayer.isEmbedded()) throw new Error('VLC player failed to embed')
 
     session.listenerCleanup = createListenerCleanup(
       projectionWindow,
@@ -824,6 +882,33 @@ async function startVlc(
           finishStartup(wm, session, true)
           return
         }
+        // VLC can report playing before creating a video output. Pausing there can
+        // leave the decoder without a first frame indefinitely. Stay hidden and muted.
+        const show = authoritativeContent.get(wm)?.show
+        if (
+          session.pending.transport === 'pause' &&
+          session.pending.seekSeconds === undefined &&
+          !session.ended &&
+          show?.itemId === session.itemId &&
+          show.mimeType.startsWith('video/')
+        ) {
+          const deadline = performance.now() + 200
+          const waitForOutput = (): void => {
+            if (!ownsSession(wm, session, embeddedPlayer) || session.phase !== 'waiting-media')
+              return
+            try {
+              if (!embeddedPlayer.hasVout() && performance.now() < deadline) {
+                session.outputTimer = setTimeout(waitForOutput, 10)
+                return
+              }
+            } catch {
+              // If output probing is unsupported, honor pause immediately.
+            }
+            continueStartupAfterReadiness(wm, session)
+          }
+          waitForOutput()
+          return
+        }
         continueStartupAfterReadiness(wm, session)
         return
       }
@@ -847,10 +932,15 @@ async function startVlc(
     nextPlayer.on('endReached', () => {
       if (!ownsSession(wm, session, embeddedPlayer)) return
       const endedPrematurely = didPlaybackEndPrematurely(session)
-      sendState(wm, session, { isPlaying: false, isEnded: true })
+      session.ended = !endedPrematurely
+      session.pending.transport = undefined
       if (endedPrematurely) {
+        sendState(wm, session, { isPlaying: false, isEnded: true })
         publishFailure(wm, 'playback-failed', session)
-      }
+        invalidateSession(session)
+      } else if (session.phase !== 'ready') {
+        finishStartup(wm, session, false)
+      } else sendState(wm, session, { isPlaying: false, isEnded: true })
     })
     nextPlayer.on('error', () => {
       if (!ownsSession(wm, session, embeddedPlayer)) return
@@ -865,7 +955,11 @@ async function startVlc(
     if (!applyPendingVolume(wm, session)) return
     if (!runOwnedNativeAction(wm, session, (player) => player.play())) return
   } catch (error) {
-    if (!session.listenerCleanup) {
+    if (
+      !session.listenerCleanup &&
+      (!activeSession || activeSession === session) &&
+      !projectionWindow.isDestroyed()
+    ) {
       try {
         session.listenerCleanup = createListenerCleanup(
           projectionWindow,
@@ -894,25 +988,55 @@ function controlVlc(wm: WindowManager, command: ProjectionVlcControlRequest): vo
   switch (command.action) {
     case 'play':
       session.pending.transport = 'play'
+      if (session.phase !== 'ready') session.ended = false
       if (session.phase === 'ready')
         runOwnedNativeAction(wm, session, (player) => {
-          if (player.shouldReplayFromStart()) player.replayFromStart()
-          else player.play()
+          const replay = player.shouldReplayFromStart() || session.ended
+          session.ended = false
+          if (replay) {
+            player.replayFromStart()
+            setNativePlayerWindowVisible(session, player, true)
+          } else player.play()
         })
       else if (session.mediaReady && session.phase !== 'waiting-seek')
         applyFinalTransport(wm, session)
       break
     case 'pause':
       session.pending.transport = 'pause'
-      if (session.phase === 'ready') runOwnedNativeAction(wm, session, (player) => player.pause())
-      else if (session.mediaReady && session.phase !== 'waiting-seek')
-        applyFinalTransport(wm, session)
+      if (session.phase === 'ready')
+        runOwnedNativeAction(wm, session, (player) => player.setPaused(true))
+      // A repeated pause must not interrupt decoder priming or a pending seek.
+      else if (session.phase === 'waiting-transport') applyFinalTransport(wm, session)
       break
     case 'seek':
       session.pending.seekSeconds = command.value
+      if (session.phase !== 'ready' && session.seekable !== false) session.ended = false
       if (session.phase === 'ready' && session.seekable === true) {
         runOwnedNativeAction(wm, session, (player) => {
-          player.setTime(Math.max(0, Math.round(command.value * 1000)))
+          const duration = session.durationMs || player.getLength()
+          const requested = Math.max(0, Math.round(command.value * 1000))
+          if (session.ended) {
+            if (duration > 0 && requested >= duration) {
+              session.pending.seekSeconds = undefined
+              return
+            }
+            // An ended libVLC decoder ignores setTime. Restart out of view and
+            // reuse the initial seek confirmation before restoring sound and transport.
+            session.ended = false
+            session.confirmedPlaybackStarted = true
+            session.pending.transport = 'pause'
+            session.pending.seekSeconds = requested > 0 ? requested / 1000 : undefined
+            session.mediaReady = false
+            session.phase = 'waiting-media'
+            clearTimeout(session.progressTimer)
+            session.progressTimer = undefined
+            armStartupWatchdog(wm, session)
+            setNativePlayerWindowVisible(session, player, false)
+            if (applyPendingVolume(wm, session)) player.replayFromStart()
+            return
+          }
+          player.setTime(duration > 0 ? Math.min(duration, requested) : requested)
+          session.pending.seekSeconds = undefined
         })
       } else if (session.mediaReady && session.seekable === true) {
         continueStartupAfterReadiness(wm, session)
@@ -937,6 +1061,7 @@ export function registerProjectionVlcHandlers(
   wm: WindowManager,
   loadRuntime: LoadVlcPlayerRuntime = loadVlcPlayerRuntime
 ): void {
+  shuttingDown = false
   authoritativeContent.delete(wm)
   ipcMain.handle('projection-vlc:get-info', async (event): Promise<ProjectionVlcInfo> => {
     if (!isKnownWindow(wm, event)) return { status: 'error', message: 'Unauthorized VLC access' }
@@ -948,20 +1073,31 @@ export function registerProjectionVlcHandlers(
     if (typeof itemId !== 'string' || !getSafeItemId(itemId))
       throw new Error('Invalid VLC preview item')
     const session = activeSession
-    if (!session || session.itemId !== itemId || session.phase !== 'ready' || !session.preview)
+    if (
+      !session ||
+      session.itemId !== itemId ||
+      session.phase !== 'ready' ||
+      session.ended ||
+      !session.preview
+    )
       return null
+    const capture = session.preview()
+    pendingNative.add(capture)
     try {
-      const frame = await session.preview()
+      const frame = await capture
       return frame && ownsSession(wm, session)
         ? { ...frame, itemId, generation: session.generation, attemptId: session.attemptId }
         : null
     } catch (cause) {
       throw new Error('VLC live preview is unavailable', { cause })
+    } finally {
+      pendingNative.delete(capture)
     }
   })
 
   ipcMain.handle('projection-vlc:start', async (event, request: unknown) => {
     if (!isProjectionOrMainWindow(wm, event)) throw new Error('Unauthorized VLC access')
+    if (shuttingDown) return
     const validatedRequest = validateVlcStartRequest(request)
     try {
       await startVlc(wm, loadRuntime, validatedRequest)

@@ -8,6 +8,7 @@ export type PersonalItemStatus = 'pending' | 'synced' | 'conflict' | 'failed'
 interface PersonalSyncState {
   itemStatuses: Record<string, PersonalItemStatus>
   lastOwnerId: string | null
+  sessionUserId: string | null
   activeOwnerId: string | null
   accountStatus: PersonalAccountStatus
   syncStatus: 'idle' | 'pending' | 'syncing' | 'synced' | 'conflict' | 'auth-required' | 'failed'
@@ -22,6 +23,7 @@ export const usePersonalSyncStore = create<PersonalSyncState>()(
     (set) => ({
       itemStatuses: {},
       lastOwnerId: null,
+      sessionUserId: null,
       activeOwnerId: null,
       accountStatus: 'loading',
       syncStatus: 'idle',
@@ -31,6 +33,12 @@ export const usePersonalSyncStore = create<PersonalSyncState>()(
       setAccount: (status, ownerId, allowed = false) =>
         set((state) => ({
           accountStatus: status,
+          sessionUserId:
+            status === 'authenticated'
+              ? (ownerId ?? null)
+              : status === 'unavailable'
+                ? state.sessionUserId
+                : null,
           activeOwnerId:
             status === 'authenticated'
               ? allowed

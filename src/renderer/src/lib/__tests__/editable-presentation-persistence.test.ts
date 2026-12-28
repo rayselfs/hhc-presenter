@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Blob as NodeBlob, File as NodeFile } from 'node:buffer'
+import { usePersonalSyncStore } from '../../stores/personal-sync'
 import type { FileItemRecord } from '@shared/types/folder'
 import {
   addElementToSlide,
@@ -91,6 +92,7 @@ beforeEach(async () => {
 })
 
 afterEach(() => {
+  usePersonalSyncStore.getState().setAccount('anonymous')
   vi.unstubAllGlobals()
 })
 
@@ -113,6 +115,24 @@ describe('persistEditablePresentationRevision', () => {
     expect(JSON.parse(await readBlobText(source?.blob))).toMatchObject({ name: 'Renamed' })
     expect(catalog).toMatchObject({ name: 'Renamed', size: source?.blob?.size })
     expect(mirror).toBeUndefined()
+  })
+
+  it('detaches shared copies before saving and preserves the original on later edits', async () => {
+    await seedAuthority()
+    const db = await openFileExplorerDB()
+    const original = await db.get('file-blobs', 'deck-source')
+    await db.put('file-blobs', { ...original!, refCount: 2 })
+    await db.put('folder-items', { ...item, id: 'other' })
+    const result = await persistEditablePresentationRevision(createWrite())
+    const id = result.detached!.url.slice(5)
+    expect(id).not.toBe('deck-source')
+    await persistEditablePresentationRevision(createWrite({ revision: 5, sourceBlobId: id }))
+    expect(await db.get('file-blobs', id)).toMatchObject({ revision: 5, refCount: 1 })
+    expect(await db.get('file-blobs', 'deck-source')).toMatchObject({ refCount: 1, revision: 1 })
+    expect(await db.get('folder-items', 'other')).toMatchObject({ url: 'blob:deck-source' })
+    await expect(persistEditablePresentationRevision(createWrite({ revision: 6 }))).rejects.toThrow(
+      'source changed'
+    )
   })
 
   it('rejects an equal revision without changing the source or catalog', async () => {
@@ -238,6 +258,9 @@ describe('refreshEditablePresentationThumbnail', () => {
 it('rejects unreadable personal revisions and saves valid bytes without overwriting uploads', async () => {
   await seedAuthority()
   const db = await openFileExplorerDB()
+  const personal = { ...item, personalOwnerId: 'alice' }
+  await db.put('folder-items', personal)
+  usePersonalSyncStore.getState().setAccount('authenticated', 'alice', true)
   await db.put('personal-sync-state', {
     ownerId: 'alice',
     collectionId: 'cloud',
@@ -272,14 +295,17 @@ it('rejects unreadable personal revisions and saves valid bytes without overwrit
       })
     )
   ).rejects.toThrow()
-  expect(await db.get('folder-items', item.id)).toEqual(item)
+  expect(await db.get('folder-items', item.id)).toEqual(personal)
   expect(await db.getAll('personal-sync-outbox')).toEqual([])
   expect(await db.getAllKeys('file-blobs')).toEqual(['deck-source'])
   expect((await db.get('personal-sync-nodes', item.id))?.localRevision).toBe(1)
   expect(await readBlobText((await db.get('file-blobs', 'deck-source'))?.blob)).toBe(
     JSON.stringify(initialDocument)
   )
-  await persistEditablePresentationRevision(createWrite())
+  usePersonalSyncStore.getState().setAccount('authenticated', 'bob', true)
+  await expect(persistEditablePresentationRevision(createWrite())).rejects.toThrow('Reopen')
+  usePersonalSyncStore.getState().setAccount('authenticated', 'alice', true)
+  const saved = await persistEditablePresentationRevision(createWrite())
   const firstCatalog = await db.get('folder-items', item.id)
   const firstOperations = await db.getAll('personal-sync-outbox')
   expect(firstCatalog).toMatchObject({ name: 'Renamed' })
@@ -295,7 +321,11 @@ it('rejects unreadable personal revisions and saves valid bytes without overwrit
   })
 
   await persistEditablePresentationRevision(
-    createWrite({ revision: 5, document: { ...initialDocument, name: 'Later' } })
+    createWrite({
+      sourceBlobId: saved.detached!.url.slice(5),
+      revision: 5,
+      document: { ...initialDocument, name: 'Later' }
+    })
   )
   expect(await db.getAll('personal-sync-outbox')).toHaveLength(3)
   expect(await db.get('file-blobs', replace?.snapshotBlobId ?? '')).toMatchObject({ revision: 4 })
@@ -347,6 +377,15 @@ it('rejects an oversized image before replacing the saved revision', async () =>
   }
   await expect(persistEditablePresentationRevision(createWrite({ document }))).rejects.toThrow()
   expect((await (await openFileExplorerDB()).get('file-blobs', 'deck-source'))?.revision).toBe(1)
+})
+
+it('persists a draft without changing the source identity', async () => {
+  const db = await openFileExplorerDB()
+  await db.put('presentation-drafts', { id: item.id, item, document: initialDocument, revision: 1 })
+  const saved = await persistEditablePresentationRevision(createWrite())
+  expect(saved).toEqual({ revision: 4, mirrorWarnings: [] })
+  expect(await db.get('presentation-drafts', item.id)).toMatchObject({ revision: 4 })
+  expect(await db.get('folder-items', item.id)).toBeUndefined()
 })
 
 it('keeps a recoverable draft unchanged when an image cannot be reloaded', async () => {

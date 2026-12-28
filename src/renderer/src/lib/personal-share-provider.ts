@@ -138,6 +138,7 @@ async function saveDownloaded(
 
 export class PersonalShareProvider implements ReadOnlySyncProvider {
   readonly providerType = 'hhc-share' as const
+  private snapshotRevision?: number
   private readonly metadata = new Map<string, RemoteSyncItem>()
   private readonly save: NonNullable<Options['saveDownloadedContent']>
 
@@ -256,7 +257,16 @@ export class PersonalShareProvider implements ReadOnlySyncProvider {
           status: 404
         })
       }
+      if (
+        this.snapshotRevision !== undefined &&
+        this.snapshotRevision !== root.collectionRevision
+      ) {
+        throw Object.assign(new Error('Shared snapshot changed during handoff'), {
+          classification: 'retryable'
+        })
+      }
       if (cursor === `steady:${root.collectionRevision}`) {
+        this.snapshotRevision = undefined
         return { items: [], nextCursor: cursor, hasMore: false, reset: false }
       }
     }
@@ -264,6 +274,14 @@ export class PersonalShareProvider implements ReadOnlySyncProvider {
       grantId,
       cursor?.startsWith('page:') ? cursor.slice(5) : undefined
     )
+    if (
+      page.grantId !== grantId ||
+      (page.hasMore && !page.nextCursor) ||
+      (cursor?.startsWith('page:') && page.collectionRevision !== this.snapshotRevision)
+    ) {
+      throw new Error('Shared snapshot changed during pagination')
+    }
+    this.snapshotRevision = page.collectionRevision
     const items = page.items.map((node) => mapNode(grantId, node))
     for (const item of items) this.metadata.set(item.remoteItemId, item)
     return page.hasMore

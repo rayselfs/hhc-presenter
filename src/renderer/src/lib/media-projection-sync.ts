@@ -24,7 +24,13 @@ import {
   isEditablePresentationMimeType,
   isPresentationMimeType
 } from '@renderer/lib/presentation-media'
-import { registerMediaProjectionPreflight } from '@renderer/lib/media-projection-preflight'
+import type { HhcLinePresentationSource } from './hhc-line-connect'
+import type { PresentationSnapshotEntry } from './presentation-readiness'
+import { getFileSource, openFileExplorerDB } from './file-explorer-db'
+import {
+  registerMediaProjectionPreflight,
+  registerMediaSourcePreflight
+} from '@renderer/lib/media-projection-preflight'
 import type { EditablePresentationDocument } from '@renderer/lib/editable-presentation'
 import type { PresentationEditorSession } from '@renderer/lib/presentation-editor-session'
 
@@ -59,12 +65,15 @@ export function useMediaProjectionSync(options: MediaProjectionSyncOptions = {})
     project,
     startProjection,
     stopProjection,
+    retryProjection,
+    vlcFailure,
     activeOwner,
     getProjectionIntentRevision,
     getProjectionSnapshot
   } = useProjection()
   const registry = usePresentationSessionRegistry()
   const projectSequenceRef = useRef(0)
+  const pendingStartIntent = useRef<number | null>(null)
   const editableOwnershipRef = useRef(
     new Map<
       string,
@@ -97,8 +106,11 @@ export function useMediaProjectionSync(options: MediaProjectionSyncOptions = {})
   const sessionUserId = auth?.getSession()?.userId ?? null
 
   const canPresent = useCallback(
-    (item: FileItemRecord): boolean =>
-      canAccessPresentation(item, auth?.getSession()?.userId, useFileExplorerStore.getState()),
+    (item: FileItemRecord): boolean => {
+      const userId = auth?.getSession()?.userId
+      const catalog = useFileExplorerStore.getState()
+      return canAccessPresentation(item, userId, catalog)
+    },
     [auth]
   )
   useEffect(
@@ -173,6 +185,156 @@ export function useMediaProjectionSync(options: MediaProjectionSyncOptions = {})
     void release(leaseId).catch(() => release(leaseId).catch(() => undefined))
   }, [])
 
+  const stagedSourceRef = useRef<{
+    item: FileItemRecord
+    source: HhcLinePresentationSource | null
+  } | null>(null)
+  const releasePrepared = useCallback(
+    (prepared?: HhcLinePresentationSource | null): void => {
+      if (prepared?.source.kind === 'browser-lease') releaseHhcBrowserLease(prepared.source.url)
+      if (prepared?.source.kind === 'native-lease') releaseLease(prepared.source.leaseId)
+    },
+    [releaseLease]
+  )
+
+  const acquireSource = useCallback(
+    async (item: FileItemRecord, entry: PresentationSnapshotEntry) => {
+      if (!entry.remoteItem) return null
+      if (!auth) throw new Error('Missing session')
+      if (entry.remoteItem.providerConnectionId.startsWith('hhc-share:')) {
+        const { ensurePersonalShareItemAvailableForPresentation } =
+          await import('./personal-share-sync')
+        if (!(await ensurePersonalShareItemAvailableForPresentation(auth, item)))
+          throw new Error('Share unavailable')
+        return null
+      }
+      if (entry.playbackMode === 'vlc-embedded' && isElectron()) {
+        const { ensureHhcLineDesktopItemAvailableForPresentation } =
+          await import('./hhc-line-connect')
+        if (!(await ensureHhcLineDesktopItemAvailableForPresentation(auth, item)))
+          throw new Error('Download unavailable')
+        return null
+      }
+      const { prepareHhcLinePresentationSource } = await import('./hhc-line-connect')
+      return prepareHhcLinePresentationSource(auth, item)
+    },
+    [auth]
+  )
+
+  useEffect(() => {
+    let active = true
+    const unregister = registerMediaSourcePreflight(async (item, entry, current) => {
+      const intent = getProjectionIntentRevision()
+      const valid = (): boolean =>
+        active &&
+        current() &&
+        intent === getProjectionIntentRevision() &&
+        canPresent(item) &&
+        (item.sourceExpiresAt === undefined || item.sourceExpiresAt > Date.now())
+      const target = { itemId: item.id, name: item.name }
+      useMediaProjectionStore.setState({ sourceTransition: { ...target, status: 'preparing' } })
+      let source: HhcLinePresentationSource | null = null
+      let probing = false
+      try {
+        source = await acquireSource(item, entry)
+        if (!valid()) return false
+        if (item.mimeType.startsWith('image/') || item.mimeType === 'application/pdf') {
+          const local = source
+            ? null
+            : await getFileSource(await openFileExplorerDB(), entry.blobId, item.mimeType)
+          try {
+            const url = source?.source.url ?? local?.url
+            if (!url) throw new Error('Source unavailable')
+            probing = true
+            if (item.mimeType === 'application/pdf') {
+              const { loadPdfjsLib } = await import('./pdfjs-loader')
+              const task = (await loadPdfjsLib()).getDocument({ url })
+              try {
+                const page = await (await task.promise).getPage(1)
+                if (!valid()) return false
+                // Decode the first page before changing owners, keeping the probe bitmap small.
+                const size = page.getViewport({ scale: 1 })
+                const viewport = page.getViewport({
+                  scale: 128 / Math.max(size.width, size.height)
+                })
+                const canvas = document.createElement('canvas')
+                canvas.width = Math.max(1, Math.ceil(viewport.width))
+                canvas.height = Math.max(1, Math.ceil(viewport.height))
+                try {
+                  await page.render({ canvas, viewport }).promise
+                } finally {
+                  canvas.width = canvas.height = 0
+                }
+              } finally {
+                await task.destroy()
+              }
+            } else {
+              const image = new Image()
+              image.src = url
+              await image.decode()
+            }
+          } finally {
+            local?.revoke()
+          }
+        }
+        if (!valid()) return false
+        useMediaProjectionStore.setState({ sourceTransition: null })
+        if (entry.remoteItem) {
+          const staged = { item, source }
+          stagedSourceRef.current = staged
+          source = null
+          // The store commits synchronously after preflight. Release if its final guard rejects.
+          setTimeout(() => {
+            if (stagedSourceRef.current === staged) {
+              stagedSourceRef.current = null
+              releasePrepared(staged.source)
+            }
+          }, 0)
+        }
+        return true
+      } catch (error) {
+        if (!valid()) return false
+        const failure = error as { classification?: string; status?: number }
+        const revoked =
+          failure.classification === 'access-revoked' &&
+          (failure.status === 403 || failure.status === 404)
+        useMediaProjectionStore.setState({
+          sourceTransition: {
+            ...target,
+            status: 'failed',
+            reason:
+              revoked || failure.classification === 'auth-required'
+                ? 'auth-required'
+                : probing
+                  ? 'decode-failed'
+                  : 'source-unavailable'
+          }
+        })
+        if (!isElectron() && !getProjectionSnapshot()) void stopProjection()
+        if (revoked && entry.remoteItem)
+          await onAccessRevoked?.({
+            providerConnectionId: entry.remoteItem.providerConnectionId,
+            remoteItemId: entry.remoteItem.remoteItemId
+          })
+        return false
+      } finally {
+        releasePrepared(source)
+      }
+    })
+    return () => {
+      active = false
+      unregister()
+    }
+  }, [
+    acquireSource,
+    canPresent,
+    getProjectionIntentRevision,
+    getProjectionSnapshot,
+    onAccessRevoked,
+    releasePrepared,
+    stopProjection
+  ])
+
   const clearRemoteSource = useCallback((): void => {
     if (renewalTimerRef.current) clearTimeout(renewalTimerRef.current)
     renewalTimerRef.current = null
@@ -231,6 +393,9 @@ export function useMediaProjectionSync(options: MediaProjectionSyncOptions = {})
       }
       if (item && !canPresent(item)) return
       const snapshotEntry = state.snapshot?.entries.find((entry) => entry.itemId === item?.id)
+      if (startSession)
+        pendingStartIntent.current =
+          getProjectionSnapshot()?.owner === 'media' ? null : intentRevision
       if (item && auth && snapshotEntry?.remoteItem) {
         try {
           const promoteLocalSource = (): boolean => {
@@ -256,33 +421,24 @@ export function useMediaProjectionSync(options: MediaProjectionSyncOptions = {})
             })
             return true
           }
-          let sharedAvailable: boolean | null = null
-          if (snapshotEntry.remoteItem.providerConnectionId.startsWith('hhc-share:')) {
-            const { ensurePersonalShareItemAvailableForPresentation } =
-              await import('@renderer/lib/personal-share-sync')
-            sharedAvailable =
-              (await ensurePersonalShareItemAvailableForPresentation(auth, item)) ?? false
-          }
-          if (sharedAvailable !== null) {
-            if (!sharedAvailable || !promoteLocalSource()) return
-          } else if (snapshotEntry.playbackMode === 'vlc-embedded' && isElectron()) {
-            const { ensureHhcLineDesktopItemAvailableForPresentation } =
-              await import('@renderer/lib/hhc-line-connect')
-            const available = await ensureHhcLineDesktopItemAvailableForPresentation(auth, item)
-            if (available !== true || !promoteLocalSource()) return
-          } else if (forceRemoteSource || !snapshotEntry.remoteSource) {
-            const { prepareHhcLinePresentationSource } =
-              await import('@renderer/lib/hhc-line-connect')
-            const prepared = await prepareHhcLinePresentationSource(auth, item)
+          if (forceRemoteSource || !snapshotEntry.remoteSource) {
+            const staged = stagedSourceRef.current
+            if (staged?.item === item) stagedSourceRef.current = null
+            else if (!snapshotEntry.remoteSource)
+              useMediaProjectionStore.setState({
+                sourceTransition: { itemId: item.id, name: item.name, status: 'preparing' }
+              })
+            const prepared =
+              staged?.item === item ? staged.source : await acquireSource(item, snapshotEntry)
             if (!isCurrent() || !canPresent(item)) {
-              if (prepared?.source.kind === 'browser-lease')
-                releaseHhcBrowserLease(prepared.source.url)
-              if (prepared?.source.kind === 'native-lease') releaseLease(prepared.source.leaseId)
+              releasePrepared(prepared)
               return
             }
+            if (useMediaProjectionStore.getState().sourceTransition?.itemId === item.id)
+              useMediaProjectionStore.setState({ sourceTransition: null })
             if (!prepared) {
               if (activeRemoteRef.current?.itemId === item.id) clearRemoteSource()
-              if (isLinePresentation(item) && !promoteLocalSource()) return
+              if (!promoteLocalSource()) return
             }
             if (prepared && isCurrent()) {
               const previous = activeRemoteRef.current
@@ -372,7 +528,19 @@ export function useMediaProjectionSync(options: MediaProjectionSyncOptions = {})
                 .current(useMediaProjectionStore.getState(), false, true)
                 .catch(() => undefined)
             }, RENEWAL_RETRY_MS)
-          } else failLineDeck()
+          } else if (isLinePresentation(item)) failLineDeck()
+          else
+            useMediaProjectionStore.setState({
+              sourceTransition: {
+                itemId: item.id,
+                name: item.name,
+                status: 'failed',
+                reason:
+                  classified.classification === 'auth-required'
+                    ? 'auth-required'
+                    : 'source-unavailable'
+              }
+            })
           return
         }
       }
@@ -435,6 +603,7 @@ export function useMediaProjectionSync(options: MediaProjectionSyncOptions = {})
 
       if (isCurrent()) {
         if (startSession) {
+          pendingStartIntent.current = null
           void startProjection('media', [['file:show', payload]])
         } else {
           void project('file:show', payload)
@@ -442,6 +611,7 @@ export function useMediaProjectionSync(options: MediaProjectionSyncOptions = {})
       }
     },
     [
+      acquireSource,
       auth,
       canPresent,
       clearRemoteSource,
@@ -450,6 +620,7 @@ export function useMediaProjectionSync(options: MediaProjectionSyncOptions = {})
       onAccessRevoked,
       project,
       registry,
+      releasePrepared,
       releaseLease,
       startProjection,
       stopCurrentMedia,
@@ -467,8 +638,11 @@ export function useMediaProjectionSync(options: MediaProjectionSyncOptions = {})
 
       const started =
         (!prev.isPresenting && state.isPresenting) || state.sessionRevision !== prev.sessionRevision
-      if (!started && activeOwner !== 'media') return
       const retryRequested = state.projectionRetryRevision !== prev.projectionRetryRevision
+      const restart =
+        pendingStartIntent.current === getProjectionIntentRevision() &&
+        (retryRequested || state.currentIndex !== prev.currentIndex)
+      if (!started && !restart && activeOwner !== 'media') return
       const indexChanged = state.currentItem()?.id !== prev.playlist[prev.currentIndex]?.id
       const playlistChanged =
         playlistContentChanged(prev.playlist, state.playlist) &&
@@ -489,14 +663,29 @@ export function useMediaProjectionSync(options: MediaProjectionSyncOptions = {})
         presentationChanged ||
         retryRequested
       ) {
+        if (
+          retryRequested &&
+          vlcFailure &&
+          state.snapshot?.entries[state.currentIndex]?.playbackMode === 'vlc-embedded'
+        ) {
+          void retryProjection()
+          return
+        }
         if (indexChanged || playlistChanged) clearRemoteSource()
-        void projectCurrentItem(state, started, retryRequested).catch(() => undefined)
+        void projectCurrentItem(state, started || restart, retryRequested).catch(() => undefined)
       }
     })
     return () => {
       unsub()
     }
-  }, [activeOwner, clearRemoteSource, projectCurrentItem])
+  }, [
+    activeOwner,
+    clearRemoteSource,
+    getProjectionIntentRevision,
+    projectCurrentItem,
+    retryProjection,
+    vlcFailure
+  ])
 
   useEffect(() => {
     if (!useMediaProjectionStore.getState().isPresenting) {
@@ -506,6 +695,7 @@ export function useMediaProjectionSync(options: MediaProjectionSyncOptions = {})
     const unsub = useMediaProjectionStore.subscribe((state, prev) => {
       if (prev.isPresenting && !state.isPresenting) {
         projectSequenceRef.current += 1
+        pendingStartIntent.current = null
         editableOwnershipRef.current.clear()
         clearRemoteSource()
       }
@@ -605,9 +795,13 @@ export function useMediaProjectionSync(options: MediaProjectionSyncOptions = {})
       projectSequenceRef.current += 1
       clearRemoteSource()
       const playback = useMediaProjectionStore.getState()
-      const item = playback.currentItem()
       if (getProjectionSnapshot()?.owner === 'media') void stopProjection()
-      if (item && isLinePresentation(item)) playback.endLiveSession()
+      if (
+        playback.playlist.some(
+          (item) => item.sharedRecipientId || item.personalOwnerId || isLinePresentation(item)
+        )
+      )
+        playback.endLiveSession()
     }
   }, [clearRemoteSource, sessionUserId, getProjectionSnapshot, stopProjection])
 

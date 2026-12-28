@@ -1,9 +1,9 @@
-import { notifyThumbnailReady } from './thumbnail-events'
+import { usePersonalSyncStore } from '@renderer/stores/personal-sync'
+import { prepareFilePreview } from './file-previews'
 import { PPTX_MIME_TYPE } from './presentation-media'
 import { formatPptxCompatibilityError } from './pptx-compatibility-message'
 import { useMediaImportStore } from '@renderer/stores/media-import'
 import { openFileExplorerDB } from './file-explorer-db'
-import { getBlobId } from './blob-identity'
 import { assertPersonalUploadPolicy, PersonalUploadPolicyError } from './personal-upload-policy'
 import { toast } from '@heroui/react/toast'
 import {
@@ -11,8 +11,7 @@ import {
   createExplorerFolder,
   useFileExplorerStore
 } from '@renderer/stores/file-explorer'
-import { generateThumbnail, yieldToMain } from '@renderer/lib/thumbnail-generator'
-import { saveThumbnail } from '@renderer/lib/thumbnail-db'
+import { yieldToMain } from '@renderer/lib/thumbnail-generator'
 import { isWeb } from '@renderer/lib/env'
 import {
   canGenerateMediaThumbnail,
@@ -21,12 +20,9 @@ import {
 } from '@renderer/lib/media-capabilities'
 import { classifyMediaImport, type MediaImportDecision } from '@renderer/lib/media-import-policy'
 import { resolveUniqueName } from '@renderer/lib/file-naming'
-import { enqueueVideoPosterJob } from '@renderer/lib/video-poster-jobs'
 import { MAX_FILE_SIZE_WEB } from '@renderer/lib/media-limits'
 import { isIgnoredSystemFile } from '@shared/file-ignore-policy'
 import i18n from '@renderer/i18n'
-import { enqueueCoverThumbnailJob } from '@renderer/lib/cover-thumbnail-jobs'
-import { ensurePdfPageJob } from '@renderer/lib/pdf-page-jobs'
 
 export { MAX_FILE_SIZE_WEB }
 
@@ -43,11 +39,13 @@ export async function importFromFileInput(
   readOnly: boolean,
   upload: (files: File[]) => Promise<number>
 ): Promise<void> {
+  const session = activeImportBatches
   const files = Array.from(input.files ?? [])
   try {
     if (!readOnly && files.length) await upload(files)
   } catch (error) {
-    reportUploadError(files.map((file) => file.name).join(', '), error)
+    if (session === activeImportBatches)
+      reportUploadError(files.map((file) => file.name).join(', '), error)
   } finally {
     input.value = ''
   }
@@ -168,6 +166,7 @@ async function prepareUploadCandidates(
   files: File[],
   parentId?: string
 ): Promise<UploadCandidate[]> {
+  const session = activeImportBatches
   const personal = parentId
     ? (await (await openFileExplorerDB()).get('folder-records', parentId))?.personalOwnerId
     : undefined
@@ -177,6 +176,7 @@ async function prepareUploadCandidates(
   let unsupportedCount = 0
   for (const file of files) {
     await budget.yieldIfNeeded()
+    if (session !== activeImportBatches) return []
     if (isIgnoredSystemFile(file)) continue
     const classification = classifyMediaImport(file, platform)
     if (classification.action === 'skip') {
@@ -219,41 +219,20 @@ async function prepareUploadCandidates(
   return candidates
 }
 
-async function enrichUploadedFile(
-  id: string,
-  sourceBlobId: string,
-  file: File,
-  classification: AcceptedMediaImportDecision
-): Promise<void> {
-  try {
-    if (canGenerateThumbnail(classification.mimeType, file.name)) {
-      if (classification.kind === 'video' && isWeb()) {
-        const dataUrl = await generateThumbnail(file, classification.mimeType)
-        if (typeof dataUrl === 'string') await saveThumbnail(sourceBlobId, dataUrl)
-        notifyThumbnailReady(id, sourceBlobId)
-      } else if (classification.kind !== 'video') {
-        await enqueueCoverThumbnailJob({
-          sourceBlobId,
-          itemId: id,
-          mimeType: classification.mimeType
-        })
-      }
-    }
-
-    if (classification.kind === 'video' && !isWeb()) {
-      await enqueueVideoPosterJob({ sourceBlobId, itemId: id })
-    }
-
-    if (classification.kind === 'pdf') {
-      await ensurePdfPageJob({ sourceBlobId, itemId: id, priority: -1 })
-    }
-  } catch (error) {
-    console.warn('[media-enrichment] Failed to enqueue upload enrichment', { blobId: id, error })
-  }
-}
-
 let failedImports: UploadDestination[] = []
-const activeImportBatches = new Set<string>()
+let activeImportBatches = new Set<string>()
+
+// Keep pending callbacks and retryable File handles within the same account session.
+usePersonalSyncStore.subscribe((state, previous) => {
+  if (
+    state.activeOwnerId === previous.activeOwnerId &&
+    state.sessionUserId === previous.sessionUserId
+  )
+    return
+  activeImportBatches = new Set()
+  failedImports = []
+  useMediaImportStore.setState(useMediaImportStore.getInitialState())
+})
 
 export function dismissImportResults(): void {
   if (useMediaImportStore.getState().running) return
@@ -267,6 +246,7 @@ export async function retryFailedImports(): Promise<number> {
 
 async function uploadPreparedFiles(destinations: UploadDestination[]): Promise<number> {
   if (!destinations.length) return 0
+  const session = activeImportBatches
   const fingerprint = JSON.stringify(
     destinations
       .map(({ file, parentId }) => [parentId, file.name, file.size, file.lastModified, file.type])
@@ -318,7 +298,7 @@ async function uploadPreparedFiles(destinations: UploadDestination[]): Promise<n
     while (nextIndex < destinations.length && !useMediaImportStore.getState().cancelRequested) {
       const { file, classification, parentId } = destinations[nextIndex++]
       const release = await uploadSemaphore.acquire()
-      if (useMediaImportStore.getState().cancelRequested) {
+      if (session !== activeImportBatches || useMediaImportStore.getState().cancelRequested) {
         release()
         break
       }
@@ -327,24 +307,28 @@ async function uploadPreparedFiles(destinations: UploadDestination[]): Promise<n
       }))
       let id: string | undefined
       try {
-        id =
-          classification.mimeType === PPTX_MIME_TYPE
-            ? (await (await import('./pptx-import')).importEditablePptx(file, parentId)).id
-            : await addFileItemToStore(file, parentId, classification.mimeType)
+        if (classification.mimeType === PPTX_MIME_TYPE) {
+          const { importEditablePptx } = await import('./pptx-import')
+          if (session !== activeImportBatches) return
+          id = (await importEditablePptx(file, parentId)).id
+        } else id = await addFileItemToStore(file, parentId, classification.mimeType)
+        if (session !== activeImportBatches) return
         uploadedCount++
         useMediaImportStore.setState((state) => ({ succeeded: state.succeeded + 1 }))
       } catch (error) {
+        if (session !== activeImportBatches) return
         failedImports.push({ file, classification, parentId })
         const reason = formatPptxCompatibilityError(error)
         useMediaImportStore.setState((state) => ({
           failures: [...state.failures, { name: file.name, reason }]
         }))
       } finally {
-        useMediaImportStore.setState((state) => {
-          const names = [...state.currentNames]
-          names.splice(names.indexOf(file.name), 1)
-          return { completed: state.completed + 1, currentNames: names }
-        })
+        if (session === activeImportBatches)
+          useMediaImportStore.setState((state) => {
+            const names = [...state.currentNames]
+            names.splice(names.indexOf(file.name), 1)
+            return { completed: state.completed + 1, currentNames: names }
+          })
         release()
       }
       await yieldToMain()
@@ -352,7 +336,10 @@ async function uploadPreparedFiles(destinations: UploadDestination[]): Promise<n
         try {
           const item = await (await openFileExplorerDB()).get('folder-items', id)
           if (item?.type === 'file')
-            void enrichUploadedFile(id, getBlobId(item), file, classification)
+            void prepareFilePreview(
+              { ...item, name: file.name, mimeType: classification.mimeType },
+              file
+            )
         } catch (error) {
           console.warn('[media-enrichment] Failed to read persisted upload', { itemId: id, error })
         }
@@ -364,14 +351,15 @@ async function uploadPreparedFiles(destinations: UploadDestination[]): Promise<n
       Array.from({ length: Math.min(UPLOAD_CONCURRENCY, destinations.length) }, uploadNext)
     )
   } finally {
-    activeImportBatches.delete(fingerprint)
-    if (activeImportBatches.size === 0)
+    session.delete(fingerprint)
+    if (session === activeImportBatches && session.size === 0)
       useMediaImportStore.setState({ running: false, currentNames: [] })
   }
   return uploadedCount
 }
 
 export async function uploadFiles(files: File[], parentId: string): Promise<number> {
+  const session = activeImportBatches
   const candidates = await prepareUploadCandidates(files, parentId)
   const destinations: UploadDestination[] = []
   const budget = createRendererBudget()
@@ -379,7 +367,7 @@ export async function uploadFiles(files: File[], parentId: string): Promise<numb
     destinations.push({ ...candidate, parentId })
     await budget.yieldIfNeeded()
   }
-  return uploadPreparedFiles(destinations)
+  return session === activeImportBatches ? uploadPreparedFiles(destinations) : 0
 }
 
 export async function uploadFolderFiles(
@@ -387,6 +375,7 @@ export async function uploadFolderFiles(
   currentFolderId: string,
   addFolder: (name: string, parentId: string) => string | Promise<string>
 ): Promise<number> {
+  const session = activeImportBatches
   const candidates = await prepareUploadCandidates(allFiles, currentFolderId)
   if (candidates.length === 0) return 0
 
@@ -412,6 +401,7 @@ export async function uploadFolderFiles(
         const parentPath = parts.slice(0, depth - 1).join('/')
         const parentId =
           depth === 1 ? currentFolderId : (pathToFolderId.get(parentPath) ?? currentFolderId)
+        if (session !== activeImportBatches) return 0
         const id = await addFolder(reserveFolderName(parentId, parts[depth - 1]), parentId)
         if (!id) throw new Error('Folder creation failed')
         await yieldToMain()
@@ -431,13 +421,14 @@ export async function uploadFolderFiles(
     })
     await budget.yieldIfNeeded()
   }
-  return uploadPreparedFiles(destinations)
+  return session === activeImportBatches ? uploadPreparedFiles(destinations) : 0
 }
 
 export async function uploadFromDataTransfer(
   items: DataTransferItemList,
   targetFolderId: string
 ): Promise<number> {
+  const session = activeImportBatches
   const entries: FileSystemEntry[] = []
   for (let index = 0; index < items.length; index++) {
     const entry = items[index].webkitGetAsEntry?.()
@@ -445,6 +436,7 @@ export async function uploadFromDataTransfer(
   }
 
   const filesWithPaths = (await Promise.all(entries.map((entry) => collectFromEntry(entry)))).flat()
+  if (session !== activeImportBatches) return 0
   const candidates = await prepareUploadCandidates(
     filesWithPaths.map(({ file }) => file),
     targetFolderId
@@ -478,6 +470,7 @@ export async function uploadFromDataTransfer(
         const parentPath = parts.slice(0, depth - 1).join('/')
         const parentId =
           depth === 1 ? targetFolderId : (pathToFolderId.get(parentPath) ?? targetFolderId)
+        if (session !== activeImportBatches) return 0
         const id = await addFolder(reserveFolderName(parentId, parts[depth - 1]), parentId)
         if (!id) throw new Error('Folder creation failed')
         await yieldToMain()
@@ -497,5 +490,5 @@ export async function uploadFromDataTransfer(
     })
     await budget.yieldIfNeeded()
   }
-  return uploadPreparedFiles(destinations)
+  return session === activeImportBatches ? uploadPreparedFiles(destinations) : 0
 }

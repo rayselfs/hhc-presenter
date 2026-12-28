@@ -105,6 +105,7 @@ vi.mock('../sync-db', () => ({
   getSyncEntryByRemoteItem: vi.fn(async () => undefined),
   listProviderConnectionsByType: vi.fn(async () => []),
   listSyncEntriesByProviderConnection: vi.fn(async () => []),
+  listSyncOfflinePolicyOverrides: vi.fn(async () => new Map()),
   putProviderConnection: vi.fn(async (record) => ({
     ...record,
     createdAt: 1,
@@ -118,8 +119,8 @@ vi.mock('../sync-db', () => ({
 vi.mock('../file-resource-cleanup', () => cleanupMocks)
 
 vi.mock('../file-explorer-db', () => ({
-  collectAvailableFileBlobIds: vi.fn(async (records: Array<{ id: string }>) => {
-    return new Set(records.map((record) => record.id))
+  collectAvailableFileBlobIds: vi.fn(async (records: Array<{ blobId?: string }>) => {
+    return new Set(records.map((record) => record.blobId).filter(Boolean))
   }),
   getFileBlobRecord: vi.fn(async () => undefined),
   openFileExplorerDB: vi.fn()

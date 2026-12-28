@@ -13,6 +13,7 @@ import type { FileItemRecord } from '@shared/types/folder'
 export interface BuildFileProjectionPayloadInput {
   playlist: FileItemRecord[]
   currentIndex: number
+  outputVolume?: number
   snapshot?: PresentationSnapshot | null
   typeStates?: Partial<{ [K in keyof MediaTypeStateMap]: MediaTypeStateMap[K] }>
 }
@@ -62,6 +63,7 @@ export function buildEditableSlideProjectionPayload(
 export function buildFileProjectionPayload({
   playlist,
   currentIndex,
+  outputVolume,
   snapshot,
   typeStates
 }: BuildFileProjectionPayloadInput): ProjectionPayload<'file:show'> | null {
@@ -87,6 +89,9 @@ export function buildFileProjectionPayload({
       mimeType: file.mimeType
     })),
     currentIndex,
+    ...(getMediaType(item.mimeType) === 'video' && outputVolume !== undefined
+      ? { initialVolume: outputVolume }
+      : {}),
     playbackMode: snapshotEntry?.playbackMode,
     playbackVariant: snapshotEntry?.playbackVariant,
     seekable: snapshotEntry?.seekable,

@@ -1,5 +1,6 @@
+import { isAccessibleFolder } from '@renderer/lib/file-explorer-search'
 import { useFileExplorerStore } from '@renderer/stores/file-explorer'
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from '@heroui/react/toast'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
@@ -18,9 +19,18 @@ export default function MediaWorkspacePage(): React.JSX.Element {
   const { stopProjection } = useProjection()
   const isPresenting = useMediaProjectionStore((state) => state.isPresenting)
   const endLiveSession = useMediaProjectionStore((state) => state.endLiveSession)
-  const filesPath = useFileExplorerStore((state) =>
-    state.folders[state.currentFolderId]?.personalOwnerId ? '/cloud-files' : '/files'
-  )
+  const [{ originFolder, filesPath }] = useState(() => {
+    const state = useFileExplorerStore.getState()
+    const folder = state.folders[state.currentFolderId]
+    return {
+      originFolder: state.currentFolderId,
+      filesPath: folder?.sharedRecipientId
+        ? '/shared-files'
+        : folder?.personalOwnerId
+          ? '/cloud-files'
+          : '/files'
+    }
+  })
   const currentItem = useMediaProjectionStore((state) => state.currentItem())
   const returnPathRef = useRef(filesPath)
   const isClosingRef = useRef(false)
@@ -32,9 +42,17 @@ export default function MediaWorkspacePage(): React.JSX.Element {
           ? getPresentationWorkspacePath(currentItem.id)
           : filesPath
     } else {
-      navigate(returnPathRef.current, { replace: true })
+      const state = useFileExplorerStore.getState()
+      if (
+        returnPathRef.current === filesPath &&
+        state.currentFolderId !== originFolder &&
+        !isAccessibleFolder(originFolder, state.folders)
+      ) {
+        toast.warning(t('fileExplorer.unavailable'))
+        navigate('/files', { replace: true })
+      } else navigate(returnPathRef.current, { replace: true })
     }
-  }, [currentItem, filesPath, isPresenting, navigate])
+  }, [currentItem, filesPath, originFolder, isPresenting, navigate, t])
 
   const handleExit = useCallback(async (): Promise<void> => {
     if (isClosingRef.current) return

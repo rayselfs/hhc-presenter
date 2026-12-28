@@ -83,6 +83,12 @@ export function readPosition(root: HTMLElement): BulletinPosition | undefined {
   const { top, bottom } = root.getBoundingClientRect()
   if (!root.clientHeight) return
   const extent = Math.max(0, root.scrollHeight - root.clientHeight)
+  const horizontal = root.scrollWidth - root.clientWidth
+  if (horizontal > 0)
+    return {
+      horizontalRatio: Math.max(0, Math.min(1, root.scrollLeft / horizontal)),
+      scrollRatio: extent ? Math.max(0, Math.min(1, root.scrollTop / extent)) : 0
+    }
   if (extent > 0 && root.scrollTop >= extent - 0.5) return { scrollRatio: 1 }
   for (const element of root.querySelectorAll<HTMLElement>(fragmentSelector)) {
     const box = element.getBoundingClientRect()
@@ -108,6 +114,8 @@ export function readPosition(root: HTMLElement): BulletinPosition | undefined {
 export function followPosition(root: HTMLElement, position: BulletinPosition): void {
   if (!root.clientHeight) return
   if ('scrollRatio' in position) {
+    root.scrollLeft =
+      (position.horizontalRatio ?? 0) * Math.max(0, root.scrollWidth - root.clientWidth)
     root.scrollTop = position.scrollRatio * Math.max(0, root.scrollHeight - root.clientHeight)
     return
   }

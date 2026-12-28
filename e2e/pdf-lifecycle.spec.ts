@@ -68,21 +68,29 @@ test('keeps a real 40-page PDF synchronized through navigation, continuous scrol
   await expectSinglePage(page, operatorCanvas, 21)
   await page.getByRole('button', { name: 'Continuous pages', exact: true }).first().click()
   const target = page.locator('canvas[data-page-index="26"]')
-  await expect(target).toBeAttached()
+  // Wait for the restored page before moving to a page whose canvas is still a placeholder.
+  await expect(page.locator('canvas[data-page-index="20"]')).toBeInViewport()
+  await target.evaluate((canvas) => canvas.scrollIntoView({ block: 'start' }))
+  await expect.poll(() => target.evaluate((canvas) => canvas.style.aspectRatio)).not.toBe('')
   await target.evaluate((canvas) => {
     canvas.parentElement!.scrollTop = (canvas as HTMLElement).offsetTop + canvas.clientHeight * 0.3
   })
   await expect(projection.locator('[data-pdf-canvas-host="27"] canvas')).toBeAttached()
-  const before = await projection.locator('[data-pdf-canvas-host="27"]').boundingBox()
+  const projectedPage = projection.locator('[data-pdf-canvas-host="27"]')
+  await expect
+    .poll(async () => {
+      const box = await projectedPage.boundingBox()
+      return box ? Math.abs(box.y + box.height * 0.3) : Infinity
+    })
+    .toBeLessThan(4)
+  const before = await projectedPage.boundingBox()
   expect(before).not.toBeNull()
   await projection.reload()
   await expect(projection.locator('[data-pdf-canvas-host="27"] canvas')).toBeAttached()
-  await expect
-    .poll(async () => (await projection.locator('[data-pdf-canvas-host="27"]').boundingBox())?.y)
-    .toBeLessThan(0)
+  await expect.poll(async () => (await projectedPage.boundingBox())?.y).toBeLessThan(0)
   await expect
     .poll(async () => {
-      const after = await projection.locator('[data-pdf-canvas-host="27"]').boundingBox()
+      const after = await projectedPage.boundingBox()
       return Math.abs((after?.y ?? Infinity) - before!.y)
     })
     .toBeLessThan(4)

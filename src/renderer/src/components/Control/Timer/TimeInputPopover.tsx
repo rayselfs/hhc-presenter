@@ -39,6 +39,8 @@ export default function TimeInputPopover({
   }
 
   const handleKeyDown = (e: React.KeyboardEvent): void => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return
+    if (e.key === 'Escape') setIsOpen(false)
     if (e.key === 'Enter') handleConfirm()
   }
 
@@ -48,9 +50,15 @@ export default function TimeInputPopover({
 
   return (
     <Popover isOpen={isOpen} onOpenChange={setIsOpen}>
-      <Popover.Trigger>{children}</Popover.Trigger>
+      <Button
+        variant="ghost"
+        aria-label={t('timer.inputDialog.title')}
+        className="h-auto min-w-0 overflow-visible rounded-md bg-transparent! p-0"
+      >
+        {children}
+      </Button>
       <Popover.Content>
-        <Popover.Dialog>
+        <Popover.Dialog aria-label={t('timer.inputDialog.title')}>
           <div className="px-1 py-3 flex flex-col gap-2 w-72 h-28">
             <Input
               type="text"
@@ -62,6 +70,7 @@ export default function TimeInputPopover({
               }}
               onKeyDown={handleKeyDown}
               placeholder={t('timer.inputDialog.placeholder')}
+              aria-label={t('timer.inputDialog.durationLabel')}
               autoFocus
               aria-invalid={Boolean(error)}
               aria-describedby={error ? 'time-input-popover-error' : undefined}

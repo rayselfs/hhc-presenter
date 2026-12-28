@@ -87,6 +87,10 @@ function validateProjectionPayload(channel: string, data: unknown): boolean {
         typeof obj.fileName === 'string' &&
         typeof obj.mimeType === 'string' &&
         (obj.contentRevision === undefined || isValidProjectionGeneration(obj.contentRevision)) &&
+        (obj.initialVolume === undefined ||
+          (isFiniteNumber(obj.initialVolume) &&
+            obj.initialVolume >= 0 &&
+            obj.initialVolume <= 1)) &&
         (obj.pdf === undefined ||
           (isRecord(obj.pdf) &&
             Number.isSafeInteger(obj.pdf.page) &&

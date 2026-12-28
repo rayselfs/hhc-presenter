@@ -18,6 +18,7 @@ export const DEFAULT_STATE: TimerState = {
 }
 
 export interface TimerRuntimeState extends TimerState {
+  pendingModeChanges: number
   hostRevision: number
   isRunning: () => boolean
   isPaused: () => boolean
@@ -40,7 +41,8 @@ export interface TimerRuntimeState extends TimerState {
   applyPreset: (id: string) => Promise<TimerRuntimeResult>
 }
 
-export const useTimerRuntimeStore = create<TimerRuntimeState>()((_set, get) => ({
+export const useTimerRuntimeStore = create<TimerRuntimeState>()((set, get) => ({
+  pendingModeChanges: 0,
   ...DEFAULT_STATE,
   remainingSeconds: useTimerConfigStore.getState().totalDuration,
   formattedTime: formatTimerTime(useTimerConfigStore.getState().totalDuration),
@@ -74,8 +76,13 @@ export const useTimerRuntimeStore = create<TimerRuntimeState>()((_set, get) => (
   removeTime: (seconds) => {
     return executeTimerRuntimeCommand({ type: 'removeTime', seconds })
   },
-  setMode: (mode) => {
-    return executeTimerRuntimeCommand({ type: 'setMode', mode })
+  setMode: async (mode) => {
+    set((s) => ({ pendingModeChanges: s.pendingModeChanges + 1 }))
+    try {
+      return await executeTimerRuntimeCommand({ type: 'setMode', mode })
+    } finally {
+      set((s) => ({ pendingModeChanges: s.pendingModeChanges - 1 }))
+    }
   },
   setReminder: (enabled, durationSeconds, color) => {
     return executeTimerRuntimeCommand({

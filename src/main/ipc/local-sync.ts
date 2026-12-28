@@ -5,7 +5,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'path'
 import type {
   LocalSyncConnectionInfo,
   LocalSyncImportFileRequest,
-  LocalSyncRemoteItem,
+  LocalSyncScanResult,
   LocalSyncWatchStatus
 } from '../../shared/ipc-channels'
 import { isValidNativeFileId } from '../../shared/native-media'
@@ -267,29 +267,37 @@ async function scanDirectory(
   rootPath: string,
   currentPath = rootPath,
   parentRemoteItemId: string | null = null,
-  items: LocalSyncRemoteItem[] = []
-): Promise<LocalSyncRemoteItem[]> {
-  if (items.length >= MAX_SCAN_ITEMS) return items
+  scan: LocalSyncScanResult = { items: [], unreadableRemoteIds: [], truncated: false }
+): Promise<LocalSyncScanResult> {
+  const { items, unreadableRemoteIds } = scan
   let entries: LocalSyncDirent[]
   try {
     entries = await fs.readdir(currentPath, { withFileTypes: true })
   } catch (error) {
-    if (currentPath !== rootPath && isRecoverableScanError(error)) return items
+    if (parentRemoteItemId && isRecoverableScanError(error)) {
+      unreadableRemoteIds.push(parentRemoteItemId)
+      return scan
+    }
     throw error
   }
   for (const entry of entries) {
-    if (items.length >= MAX_SCAN_ITEMS) break
     if (entry.isSymbolicLink()) continue
     const fullPath = join(currentPath, entry.name)
     const relativePath = relative(rootPath, fullPath)
     if (isIgnoredSystemPath(relativePath)) continue
     const remoteItemId = remoteIdForRelativePath(relativePath)
+    if (items.length >= MAX_SCAN_ITEMS) {
+      scan.truncated = true
+      break
+    }
     if (entry.isDirectory()) {
       let sourceCreatedAt: number | undefined
       try {
         sourceCreatedAt = sourceCreatedAtFromStat(await fs.stat(fullPath))
       } catch (error) {
         if (!isRecoverableScanError(error)) throw error
+        unreadableRemoteIds.push(remoteItemId)
+        continue
       }
       items.push({
         remoteItemId,
@@ -298,14 +306,16 @@ async function scanDirectory(
         name: entry.name,
         ...(sourceCreatedAt === undefined ? {} : { sourceCreatedAt })
       })
-      await scanDirectory(rootPath, fullPath, remoteItemId, items)
+      await scanDirectory(rootPath, fullPath, remoteItemId, scan)
+      if (scan.truncated) break
     } else if (entry.isFile()) {
       let stat: Awaited<ReturnType<typeof fs.stat>>
       try {
         stat = await fs.stat(fullPath)
       } catch (error) {
-        if (isRecoverableScanError(error)) continue
-        throw error
+        if (!isRecoverableScanError(error)) throw error
+        unreadableRemoteIds.push(remoteItemId)
+        continue
       }
       const sourceCreatedAt = sourceCreatedAtFromStat(stat)
       items.push({
@@ -319,7 +329,7 @@ async function scanDirectory(
       })
     }
   }
-  return items
+  return scan
 }
 
 export function registerLocalSyncHandlers(wm: WindowManager): void {
@@ -356,16 +366,17 @@ export function registerLocalSyncHandlers(wm: WindowManager): void {
 
   ipcMain.handle(
     'local-sync:scan-folder',
-    async (event, connectionId: unknown): Promise<LocalSyncRemoteItem[]> => {
+    async (event, connectionId: unknown): Promise<LocalSyncScanResult> => {
       if (!isMainWindow(wm, event)) throw new Error('Unauthorized local sync access')
       if (typeof connectionId !== 'string' || !isValidConnectionId(connectionId)) {
         throw new Error('Invalid local sync connection id')
       }
       const connection = await findConnection(connectionId)
       await validateConnectedDirectory(connection.rootPath)
-      const items = await scanDirectory(connection.rootPath)
-      clearWatchRescanStatus(connectionId)
-      return items
+      const scan = await scanDirectory(connection.rootPath)
+      await validateConnectedDirectory(connection.rootPath)
+      if (!scan.truncated && !scan.unreadableRemoteIds.length) clearWatchRescanStatus(connectionId)
+      return scan
     }
   )
 

@@ -136,21 +136,8 @@ export const GridView = React.memo(function GridView({
       break
   }
 
-  if (items.length === 0) {
-    return (
-      <div className="flex h-full flex-col items-center justify-center text-center p-4">
-        <h3 className="text-lg font-medium text-foreground">
-          {t('fileExplorer.empty.title', 'No files yet')}
-        </h3>
-        <p className="text-sm text-default-400 mt-1">
-          {t('fileExplorer.empty.description', 'Upload files to get started')}
-        </p>
-      </div>
-    )
-  }
-
   return (
-    <div className="overflow-y-auto h-full p-4">
+    <div data-explorer-scroll className="overflow-y-auto h-full p-4">
       <div className={`grid gap-4 ${gridColsClass}`}>
         {items.map((item, index) => {
           const isRenaming = renamingItemId === item.id
@@ -159,6 +146,7 @@ export const GridView = React.memo(function GridView({
             <div
               data-file-item
               data-item-id={item.id}
+              tabIndex={-1}
               className={`group relative flex flex-col items-center justify-start rounded-lg p-2 cursor-default transition-colors hover:bg-content2/60 ${
                 item.isSelected ? 'bg-surface' : ''
               }`}
@@ -167,27 +155,11 @@ export const GridView = React.memo(function GridView({
               onContextMenu={(e) => onItemContextMenu(item.id, e)}
             >
               {item.isFolder && onItemFavoriteToggle && (
-                <button
-                  className={`absolute top-1 right-1 rounded p-0.5 transition-opacity ${
-                    item.isFavorited
-                      ? 'opacity-100 text-yellow-400'
-                      : 'opacity-0 group-hover:opacity-100 text-default-400 hover:text-yellow-400'
-                  }`}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    onItemFavoriteToggle(item.id)
-                  }}
-                  aria-label={t(
-                    item.isFavorited
-                      ? 'fileExplorer.contextMenu.removeFavorite'
-                      : 'fileExplorer.contextMenu.addFavorite'
-                  )}
-                >
-                  <Star
-                    size={16}
-                    className={item.isFavorited ? 'fill-yellow-400 drop-shadow-sm' : ''}
-                  />
-                </button>
+                <FavoriteButton
+                  item={item}
+                  onToggle={onItemFavoriteToggle}
+                  className="absolute top-1 right-1 z-10"
+                />
               )}
               <div className="relative flex items-center justify-center">
                 {renderGridIcon(item, iconSize)}
@@ -256,3 +228,44 @@ export const GridView = React.memo(function GridView({
     </div>
   )
 })
+
+export function FavoriteButton({
+  item,
+  onToggle,
+  className = ''
+}: {
+  item: GridViewItem
+  onToggle: (id: string) => void
+  className?: string
+}): React.JSX.Element {
+  const { t } = useTranslation()
+  return (
+    <button
+      type="button"
+      className={`${className} shrink-0 rounded p-1 transition-opacity focus-visible:outline-2 focus-visible:outline-accent ${
+        item.isFavorited
+          ? 'text-yellow-500'
+          : 'opacity-0 group-hover:opacity-100 focus:opacity-100 [@media(any-pointer:coarse)]:opacity-100 text-foreground/70 hover:text-yellow-500'
+      }`}
+      onPointerDown={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.stopPropagation()
+        onToggle(item.id)
+      }}
+      aria-label={t(
+        item.isFavorited
+          ? 'fileExplorer.contextMenu.removeFavorite'
+          : 'fileExplorer.contextMenu.addFavorite'
+      )}
+      aria-description={item.name}
+      aria-pressed={Boolean(item.isFavorited)}
+    >
+      <Star
+        aria-hidden
+        size={16}
+        className={item.isFavorited ? 'fill-yellow-400 drop-shadow-sm' : ''}
+      />
+    </button>
+  )
+}

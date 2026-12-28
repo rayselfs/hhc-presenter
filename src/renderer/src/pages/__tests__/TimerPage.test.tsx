@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import type { RenderResult } from '@testing-library/react'
 import { I18nextProvider } from 'react-i18next'
 import i18n from '@renderer/i18n'
@@ -357,6 +357,42 @@ describe('TimerPage — Space projection action', () => {
     })
     return startProjection
   }
+
+  it('ignores play and reset until a mode change is confirmed', async () => {
+    const startProjection = mockProjectionForShortcut()
+    useTimerStore.getState().start()
+    renderTimerPage()
+    let change!: Promise<unknown>
+    act(() => {
+      change = useTimerStore.getState().setMode('stopwatch')
+    })
+    expect(screen.getByTestId('btn-start')).toBeDisabled()
+    fireEvent.keyDown(document.body, { code: 'Space' })
+    fireEvent.keyDown(document.body, { code: 'KeyR' })
+    expect(startProjection).not.toHaveBeenCalled()
+    expect(useTimerStore.getState().status).toBe('running')
+    expect(useStopwatchStore.getState().status).toBe('stopped')
+    await act(async () => {
+      await change
+    })
+    expect(screen.getByTestId('btn-start')).toBeEnabled()
+  })
+
+  it('uses the visible stopwatch for Space and R without starting a countdown', async () => {
+    const startProjection = mockProjectionForShortcut()
+    await useTimerStore.getState().setMode('stopwatch')
+    renderTimerPage()
+    fireEvent.keyDown(document.body, { code: 'Space' })
+    expect(useStopwatchStore.getState().status).toBe('running')
+    expect(useTimerStore.getState().status).toBe('stopped')
+    fireEvent.keyDown(document.body, { code: 'Space' })
+    expect(useStopwatchStore.getState().status).toBe('paused')
+    fireEvent.keyDown(document.body, { code: 'Space' })
+    expect(useStopwatchStore.getState().status).toBe('running')
+    expect(startProjection).toHaveBeenCalledTimes(2)
+    fireEvent.keyDown(document.body, { code: 'KeyR' })
+    expect(useStopwatchStore.getState().status).toBe('stopped')
+  })
 
   it('starts projection and timer when Space is pressed from stopped', () => {
     const startProjection = mockProjectionForShortcut()

@@ -31,7 +31,9 @@ function makeFolder(overrides: Partial<FolderRecord> = {}): FolderRecord {
 }
 
 function makeStoreState(items: AnyItemRecord[], folders: FolderRecord[] = []): FolderStoreState {
-  const folderMap: Record<string, FolderRecord> = {}
+  const folderMap: Record<string, FolderRecord> = {
+    'file-root': makeFolder({ id: 'file-root', parentId: null })
+  }
   for (const f of folders) {
     folderMap[f.id] = f
   }
@@ -228,4 +230,38 @@ describe('searchAllItems', () => {
     expect(searchAllItems('2024', state, 'Files')).toHaveLength(1)
     expect(searchAllItems('annual', state, 'Files')).toHaveLength(1)
   })
+})
+
+it('separates personal files, grants, detached shares and revoked paths for one account', () => {
+  const root = makeFolder({
+    id: 'hhc-share-root:alice',
+    sharedRecipientId: 'alice',
+    parentId: null
+  })
+  const grant = makeFolder({
+    id: 'grant',
+    sharedRecipientId: 'alice',
+    parentId: root.id,
+    syncLink: {
+      providerType: 'hhc-share',
+      providerConnectionId: 'c',
+      remoteFolderId: 'r',
+      status: 'active'
+    }
+  })
+  const personal = makeFile({ id: 'mine', personalOwnerId: 'alice', parentId: 'cloud' })
+  const shared = makeFile({ id: 'shared', sharedRecipientId: 'alice', parentId: grant.id })
+  const catalog = makeStoreState(
+    [personal, shared],
+    [root, grant, makeFolder({ id: 'cloud', personalOwnerId: 'alice' })]
+  )
+  expect(searchAllItems('untitled', catalog, 'Cloud', 'alice')).toMatchObject([{ item: personal }])
+  expect(searchAllItems('untitled', catalog, 'Shared', 'alice', true)).toMatchObject([
+    { item: shared }
+  ])
+  grant.syncLink!.status = 'access-revoked'
+  expect(searchAllItems('untitled', catalog, 'Shared', 'alice', true)).toEqual([])
+  grant.syncLink!.status = 'active'
+  grant.parentId = null
+  expect(searchAllItems('untitled', catalog, 'Shared', 'alice', true)).toEqual([])
 })

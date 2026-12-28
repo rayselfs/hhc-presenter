@@ -1,20 +1,31 @@
-import { useRouteError, isRouteErrorResponse } from 'react-router-dom'
-import { useTranslation } from 'react-i18next'
+import { useContext } from 'react'
+import { useRouteError, isRouteErrorResponse, useLocation, useNavigate } from 'react-router-dom'
+import { usePresentationSessionRegistry } from '@renderer/contexts/PresentationSessionRegistryContext'
+import { retryFailedPages } from '@renderer/lib/lazy-page'
+import { RecoveryRoute } from '@renderer/lib/recovery-route'
+import RecoveryScreen from './RecoveryScreen'
 
 export default function RouteError(): React.JSX.Element {
   const error = useRouteError()
-  const { t } = useTranslation()
-
-  const message = isRouteErrorResponse(error)
-    ? `${error.status}: ${error.statusText}`
-    : error instanceof Error
-      ? error.message
-      : 'Unknown error'
-
+  const { pathname } = useLocation()
+  const navigate = useNavigate()
+  const sessions = usePresentationSessionRegistry()
+  const lastSafe = useContext(RecoveryRoute)
+  const code =
+    isRouteErrorResponse(error) && error.status === 404
+      ? 'notFound'
+      : error instanceof Error && /dynamic.*import|module script|loading chunk/i.test(error.message)
+        ? 'module'
+        : 'page'
+  const recover = async (retry: boolean): Promise<void> => {
+    await (sessions.checkpointAll?.() ?? sessions.flushAll())
+    const safe =
+      lastSafe.current.find((route) => route !== pathname) ??
+      (pathname === '/files' ? '/bible' : '/files')
+    retryFailedPages()
+    await navigate(retry ? pathname : safe, { replace: true })
+  }
   return (
-    <div className="flex h-full w-full flex-col items-center justify-center gap-4 p-8">
-      <h1 className="text-2xl font-bold text-danger">{t('error.pageError')}</h1>
-      <pre className="max-w-xl overflow-auto rounded bg-default-100 p-4 text-sm">{message}</pre>
-    </div>
+    <RecoveryScreen code={code} onRetry={() => recover(true)} onReturn={() => recover(false)} />
   )
 }

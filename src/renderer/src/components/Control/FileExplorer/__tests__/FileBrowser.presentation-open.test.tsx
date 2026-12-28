@@ -1,3 +1,5 @@
+import { useExplorerView } from '@renderer/stores/explorer-view'
+import { openFileExplorerDB } from '@renderer/lib/file-explorer-db'
 import { useItemSelection } from '@renderer/hooks/useItemSelection'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -14,6 +16,7 @@ import type { FileItemRecord, FolderRecord } from '@shared/types/folder'
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
+  onDelete: vi.fn(),
   ensureProjectionOpen: vi.fn(() => Promise.resolve()),
   startMediaProjection: vi.fn()
 }))
@@ -108,6 +111,7 @@ async function renderWithItems(items: readonly FileItemRecord[]): Promise<void> 
 describe('FileBrowser presentation open behavior', () => {
   beforeEach(() => {
     mocks.navigate.mockClear()
+    mocks.onDelete.mockClear()
     mocks.ensureProjectionOpen.mockClear()
     mocks.startMediaProjection.mockClear()
     act(() => {
@@ -218,6 +222,7 @@ describe('FileBrowser presentation open behavior', () => {
     })
     await renderWithItems([image])
 
+    fireEvent.click(screen.getByText('Photo.png'))
     fireEvent.keyDown(document, { code: 'F5', key: 'F5', shiftKey: true })
 
     await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith('/media'))
@@ -228,6 +233,7 @@ describe('FileBrowser presentation open behavior', () => {
     mocks.startMediaProjection.mockRejectedValue(new Error('preparation failed'))
     await renderWithItems([image])
 
+    fireEvent.click(screen.getByText('Photo.png'))
     fireEvent.keyDown(document, { code: 'F5', key: 'F5', shiftKey: true })
     await act(async () => Promise.resolve())
 
@@ -291,7 +297,6 @@ describe('FileBrowser presentation open behavior', () => {
     })
     await renderWithItems([image, video, deck])
     fireEvent.click(screen.getByText('Deck.pptx'))
-
     fireEvent.keyDown(document, { code: 'F5', key: 'F5', shiftKey: true })
 
     await waitFor(() =>
@@ -376,6 +381,68 @@ describe('FileBrowser presentation open behavior', () => {
     expect(mocks.navigate).toHaveBeenCalledWith('/media')
   })
 
+  it('discards the previous selection and targets only selected search results for Shift+F5 and Delete', async () => {
+    const red = makeFile({ id: 'red', name: 'Red.png' })
+    const blue = makeFile({ id: 'blue', name: 'Blue.png' })
+    await renderWithItems([red, blue])
+    fireEvent.click(screen.getByText('Red.png'))
+    act(() => useFileExplorerSearch.setState({ searchQuery: 'Blue' }))
+    const project = (): boolean =>
+      fireEvent.keyDown(document, { key: 'F5', code: 'F5', shiftKey: true })
+    const remove = (): boolean => fireEvent.keyDown(document, { key: 'Delete', code: 'Delete' })
+    project()
+    remove()
+    expect(mocks.startMediaProjection).not.toHaveBeenCalled()
+    expect(mocks.onDelete).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('Blue.png'))
+    expect(useExplorerView.getState().view?.playlist).toEqual([blue])
+    mocks.startMediaProjection.mockResolvedValue({
+      summary: { ready: 1 },
+      items: [{ itemId: blue.id, status: 'ready' }]
+    })
+    await act(async () => {
+      project()
+      remove()
+    })
+    expect(mocks.startMediaProjection).toHaveBeenCalledWith([blue], 0, expect.any(Object), {
+      prioritizeStartItem: true
+    })
+    expect(mocks.onDelete).toHaveBeenCalledWith(new Set(['blue']))
+  })
+
+  it('finds unopened folder metadata and limits Select All to the visible page', async () => {
+    const folder = {
+      ...makeRootFolder(),
+      id: 'unvisited',
+      name: 'Unvisited',
+      parentId: FILE_EXPLORER_ROOT_ID
+    }
+    const db = await openFileExplorerDB()
+    for (let i = 0; i < 21; i++)
+      await db.put(
+        'folder-items',
+        makeFile({
+          id: 'cold-' + i,
+          name: 'Cold-' + String(i).padStart(2, '0') + '.png',
+          parentId: folder.id
+        })
+      )
+    await renderWithItems([])
+    act(() => {
+      useFileExplorerStore.setState((state) => ({
+        folders: { ...state.folders, [folder.id]: folder },
+        _foldersArray: [...state._foldersArray, folder]
+      }))
+      useFileExplorerSearch.setState({ searchQuery: 'Cold-' })
+    })
+    await screen.findByText('Cold-00.png')
+    expect(screen.queryByText('Cold-20.png')).not.toBeInTheDocument()
+    fireEvent.keyDown(document, { key: 'a', code: 'KeyA', ctrlKey: true })
+    expect(useExplorerView.getState().view?.selectedIds).toHaveLength(20)
+    fireEvent.click(screen.getByRole('button', { name: 'Show more results' }))
+    expect(screen.getByText('Cold-20.png')).toBeInTheDocument()
+  })
+
   it('shows safe error health for an access-revoked sync root', async () => {
     const root = makeRootFolder()
     const revoked: FolderRecord = {
@@ -417,5 +484,5 @@ describe('FileBrowser presentation open behavior', () => {
 
 function SelectedFileBrowser(): React.JSX.Element {
   const selection = useItemSelection()
-  return <FileBrowser selection={selection} />
+  return <FileBrowser selection={selection} onDelete={mocks.onDelete} />
 }

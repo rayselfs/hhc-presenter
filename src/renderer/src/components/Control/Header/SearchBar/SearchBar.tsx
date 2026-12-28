@@ -29,6 +29,7 @@ export default function SearchBar({
   const [query, setQuery] = useState('')
 
   const containerRef = useRef<HTMLDivElement>(null)
+  const toggleRef = useRef<HTMLButtonElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
   const collapse = useCallback((): void => {
@@ -53,9 +54,14 @@ export default function SearchBar({
   }, [query, onSearch, collapse, collapseUI])
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>): void => {
-    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      toggleRef.current?.focus()
       handleSubmit()
     } else if (e.key === 'Escape') {
+      e.preventDefault()
+      toggleRef.current?.focus()
       collapse()
     }
   }
@@ -70,9 +76,7 @@ export default function SearchBar({
   }
 
   useEffect(() => {
-    if (!isExpanded) return
-    const timer = setTimeout(() => inputRef.current?.focus(), 200)
-    return () => clearTimeout(timer)
+    if (isExpanded) inputRef.current?.focus()
   }, [isExpanded])
 
   useEffect(() => {
@@ -95,12 +99,15 @@ export default function SearchBar({
     <div
       ref={containerRef}
       data-testid={testId}
-      className={`relative h-10 transition-[width] duration-250 ease-in-out rounded-full border border-border ${
-        isExpanded ? 'w-64' : 'w-10'
+      data-search-open={isExpanded}
+      className={`relative h-10 min-w-10 transition-[width] duration-250 ease-in-out rounded-full border border-border ${
+        isExpanded ? 'w-64 max-w-[calc(100vw-11rem)]' : 'w-10'
       } ${disabled ? 'opacity-40' : ''}`}
     >
       <input
         ref={inputRef}
+        disabled={!isExpanded || disabled}
+        aria-hidden={!isExpanded}
         type="text"
         value={query}
         onChange={(e) => {
@@ -117,6 +124,8 @@ export default function SearchBar({
       />
       <button
         type="button"
+        ref={toggleRef}
+        aria-expanded={isExpanded}
         onClick={isExpanded ? handleSubmit : handleToggle}
         disabled={disabled}
         aria-label={isExpanded ? submitLabel : placeholder}

@@ -11,10 +11,11 @@ import {
   FILE_EXPLORER_ROOT_ID,
   useFileExplorerStore,
   useTrashExplorerSettings,
-  permanentDeleteFolderFromStore,
+  deleteLocalTrashSelection,
   restoreExplorerEntry,
-  permanentDeleteFileItemFromStore
+  loadTrashCatalog
 } from '@renderer/stores/file-explorer'
+import { previewTrashFolders } from '@renderer/lib/file-resource-cleanup'
 import { useContextMenu } from '@renderer/contexts/ContextMenuContext'
 import { useConfirm } from '@renderer/contexts/ConfirmDialogContext'
 import { useKeyboardShortcuts } from '@renderer/hooks/useKeyboardShortcuts'
@@ -75,7 +76,7 @@ export default function TrashPage(): React.JSX.Element {
   } | null>(null)
 
   useEffect(() => {
-    void useFileExplorerStore.getState().initialize()
+    void loadTrashCatalog().catch((error) => toast.danger(String(error)))
   }, [])
 
   const entries: TrashEntry[] = useMemo(() => {
@@ -180,6 +181,7 @@ export default function TrashPage(): React.JSX.Element {
         (entry.kind === 'folder' ? entry.folder : entry.item).personalOwnerId
       )
       const name = entry.kind === 'folder' ? entry.folder.name : entry.item.name
+      await useFileExplorerStore.getState().ensureItemsLoaded(targetParentId)
       if (hasNameConflict(name, getActiveSiblingNames(entry, targetParentId))) {
         setRestoreConflict({ entry, targetParentId, name })
         return false
@@ -284,47 +286,74 @@ export default function TrashPage(): React.JSX.Element {
   )
 
   const permanentlyDeleteIds = useCallback(
-    async (ids: Set<string>, allCloud = false): Promise<void> => {
-      if (ids.size === 0) return
-      const confirmed = await confirm({
-        title: t('trash.permanentDeleteTitle'),
-        description: t('trash.permanentDeleteDescription'),
-        status: 'danger'
-      })
-      if (!confirmed) return
+    async (ids: Set<string>): Promise<void> => {
+      const records = entries
+        .map((entry) => (entry.kind === 'folder' ? entry.folder : entry.item))
+        .filter((record) => ids.has(record.id))
+      if (!records.length) return
+      const cloud = records.filter((record) => record.personalOwnerId)
+      const local = records.filter((record) => !record.personalOwnerId)
       try {
-        const selected = entries.filter((entry) =>
-          ids.has(entry.kind === 'folder' ? entry.folder.id : entry.item.id)
+        const preview = await previewTrashFolders(
+          local.filter((row) => !('type' in row)).map((row) => row.id)
         )
-        const cloudIds = selected
-          .filter((entry) =>
-            Boolean((entry.kind === 'folder' ? entry.folder : entry.item).personalOwnerId)
-          )
-          .map((entry) => (entry.kind === 'folder' ? entry.folder.id : entry.item.id))
-        const key = allCloud ? 'all' : [...cloudIds].sort().join(',')
-        if (cloudIds.length) {
-          const { purgePersonalTrash } = await import('@renderer/lib/personal-file-actions')
-          await purgePersonalTrash(allCloud ? { key, all: true } : { key, itemIds: cloudIds }, {
-            getSession: async () => sessionRef.current,
-            getAccessToken,
-            refreshAfterUnauthorized
-          })
-        }
-        for (const entry of selected) {
-          const record = entry.kind === 'folder' ? entry.folder : entry.item
-          if (record.personalOwnerId) continue
-          if (entry.kind === 'folder') {
-            await permanentDeleteFolderFromStore(entry.folder.id)
-          } else {
-            await permanentDeleteFileItemFromStore(entry.item.id)
+        const confirmed = await confirm({
+          title: t('trash.permanentDeleteTitle'),
+          description: [
+            records.length === 1 ? records[0].name : '',
+            t('trash.selectionScope', { local: local.length, cloud: cloud.length }),
+            preview.descendants.size
+              ? t('trash.descendants', {
+                  count: preview.descendants.size,
+                  size: (preview.bytes / 1024 ** 2).toFixed(1)
+                })
+              : '',
+            t('trash.permanentDeleteDescription')
+          ]
+            .filter(Boolean)
+            .join(' '),
+          status: 'danger'
+        })
+        if (!confirmed) return
+        if (cloud.length) {
+          const { purgePersonalTrash, PersonalPurgeIncompleteError } =
+            await import('@renderer/lib/personal-file-actions')
+          try {
+            await purgePersonalTrash(cloud, {
+              getSession: async () => sessionRef.current,
+              getAccessToken,
+              refreshAfterUnauthorized
+            })
+          } catch (error) {
+            if (!(error instanceof PersonalPurgeIncompleteError)) throw error
+            setSelectedIds(new Set([...error.unconfirmedIds, ...local.map((item) => item.id)]))
+            toast.warning(
+              t('trash.cloudIncomplete', {
+                confirmed: error.confirmedCount,
+                unconfirmed: error.unconfirmedIds.length,
+                local: local.length
+              })
+            )
+            return
           }
         }
+        await deleteLocalTrashSelection(local, preview.descendants)
         clearSelection()
       } catch (error) {
-        toast.danger(error instanceof Error ? error.message : t('personalCloud.failed'))
+        if (
+          error instanceof Error &&
+          [
+            'Trash changed. Review the updated selection.',
+            'Personal trash selection is unavailable'
+          ].includes(error.message)
+        ) {
+          clearSelection()
+          toast.danger(t('trash.changed'))
+          void loadTrashCatalog().catch(() => toast.danger(t('personalCloud.failed')))
+        } else toast.danger(error instanceof Error ? error.message : t('personalCloud.failed'))
       }
     },
-    [clearSelection, confirm, entries, getAccessToken, refreshAfterUnauthorized, t]
+    [clearSelection, confirm, entries, getAccessToken, refreshAfterUnauthorized, setSelectedIds, t]
   )
 
   const handleContextMenu = useCallback(
@@ -370,7 +399,7 @@ export default function TrashPage(): React.JSX.Element {
             label: t('trash.emptyTrash'),
             icon: React.createElement(Trash2, { size: 14 }),
             variant: 'danger',
-            onAction: () => void permanentlyDeleteIds(new Set(allIds), true)
+            onAction: () => void permanentlyDeleteIds(new Set(allIds))
           }
         ],
         event

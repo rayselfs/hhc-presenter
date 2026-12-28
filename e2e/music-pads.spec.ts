@@ -28,6 +28,23 @@ test('keeps panic in view on a narrow workbench', async ({ page }) => {
   await page.goto('/')
   await completeOnboarding(page)
   await page.locator('a[href="#/music"]').click()
+  await page.getByTestId('music-edit').click()
+  const bank = page.locator('.mp-sub input')
+  await bank.fill('A'.repeat(100))
+  await page.locator('.mp-browser input[aria-label="Song"]').fill('B'.repeat(100))
+  for (const [width, height] of [
+    [900, 600],
+    [910, 512],
+    [1280, 720]
+  ]) {
+    await page.setViewportSize({ width, height })
+    await expect(page.getByTestId('music-enable')).toBeInViewport({ ratio: 1 })
+    await expect(page.getByTestId('music-stop')).toBeInViewport({ ratio: 1 })
+    const field = await bank.boundingBox()
+    const enable = await page.getByTestId('music-enable').boundingBox()
+    expect(field!.x + field!.width).toBeLessThanOrEqual(enable!.x)
+  }
+  await page.setViewportSize({ width: 720, height: 520 })
   await page.locator('.music-workbench').evaluate((el) => el.scrollTo(900, 900))
   await expect(page.getByTestId('music-back')).toBeInViewport({ ratio: 1 })
   await expect(page.getByTestId('music-stop')).toBeInViewport({ ratio: 1 })

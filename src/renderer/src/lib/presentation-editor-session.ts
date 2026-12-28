@@ -292,6 +292,7 @@ export function createPresentationEditorSession(options: {
     },
     flush: async () => {
       commitDraft()
+      if (coordinator.getState().status === 'error') coordinator.retry()
       await coordinator.flush()
     },
     retry: () => {

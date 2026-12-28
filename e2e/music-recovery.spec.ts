@@ -414,7 +414,10 @@ test('a replacement deleted while confirmation is open cannot displace the origi
   const file = other.locator('[data-item-id]').filter({ hasText: '990' }).first()
   await file.click({ button: 'right' })
   await other.getByRole('menuitem', { name: 'Delete', exact: true }).click()
-  await other.getByRole('alertdialog').getByRole('button', { name: 'Confirm', exact: true }).click()
+  await other
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Move to trash', exact: true })
+    .click()
   await expect(file).toHaveCount(0)
   await other.close()
 

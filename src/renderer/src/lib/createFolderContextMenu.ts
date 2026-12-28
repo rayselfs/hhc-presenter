@@ -54,7 +54,7 @@ export interface ShowFolderMenuOptions {
   clipboard: ClipboardState | null
   onCopy: (targetIds: Set<string>) => void
   onCut: (targetIds: Set<string>) => void
-  onPaste: () => void
+  onPaste: (folderId: string) => void
   onDelete: (targetIds: Set<string>) => void
   onEdit?: (folder: FolderRecord) => void
   isReadOnly?: boolean
@@ -200,7 +200,7 @@ export function createFolderContextMenu(
                 id: 'paste',
                 label: tKey('paste'),
                 icon: React.createElement(Clipboard, { size: 14 }),
-                onAction: onPaste
+                onAction: () => onPaste(folder.id)
               }
             ]
           : []

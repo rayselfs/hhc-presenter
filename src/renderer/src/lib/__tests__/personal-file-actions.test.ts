@@ -21,7 +21,9 @@ vi.mock('../personal-cloud-provider', () => ({
 }))
 
 beforeEach(async () => {
-  cloud.purgeTrash.mockReset().mockResolvedValue({ purgedItemIds: [] })
+  cloud.purgeTrash
+    .mockReset()
+    .mockImplementation(async ({ itemIds }) => ({ purgedItemIds: itemIds }))
   cloud.getUsage.mockReset().mockResolvedValue({
     activeBytes: 0,
     trashBytes: 0,
@@ -42,15 +44,14 @@ beforeEach(async () => {
 
 it('maps local trash IDs and refreshes usage after an idempotent purge', async () => {
   const folder = await createPersonalFolder('Old', 'personal:space')
+  await mutatePersonalNode(folder, { type: 'delete' })
+  const selection = [(await (await openFileExplorerDB()).get('folder-records', folder))!]
   const node = await (await openFileExplorerDB()).get('personal-sync-nodes', folder)
-  await purgePersonalTrash(
-    { key: folder, itemIds: [folder] },
-    {
-      getSession: async () => ({ userId: 'alice', displayName: 'Alice', roles: [] }),
-      getAccessToken: async () => 'token',
-      refreshAfterUnauthorized: async () => 'token'
-    }
-  )
+  await purgePersonalTrash(selection, {
+    getSession: async () => ({ userId: 'alice', displayName: 'Alice', roles: [] }),
+    getAccessToken: async () => 'token',
+    refreshAfterUnauthorized: async () => 'token'
+  })
   expect(cloud.purgeTrash).toHaveBeenCalledWith({
     operationId: expect.any(String),
     itemIds: [node?.remoteId]
@@ -60,14 +61,20 @@ it('maps local trash IDs and refreshes usage after an idempotent purge', async (
 
 it('reuses the purge operation ID after an uncertain failure', async () => {
   const folder = await createPersonalFolder('Old', 'personal:space')
+  await mutatePersonalNode(folder, { type: 'delete' })
+  const selection = [(await (await openFileExplorerDB()).get('folder-records', folder))!]
   cloud.purgeTrash.mockRejectedValueOnce(new TypeError('Response lost'))
   const auth = {
     getSession: async () => ({ userId: 'alice', displayName: 'Alice', roles: [] }),
     getAccessToken: async () => 'token',
     refreshAfterUnauthorized: async () => 'token'
   }
-  await expect(purgePersonalTrash({ key: folder, itemIds: [folder] }, auth)).rejects.toThrow()
-  await purgePersonalTrash({ key: folder, itemIds: [folder] }, auth)
+  await expect(purgePersonalTrash([{ id: folder, deletedAt: 1 }], auth)).rejects.toThrow(
+    'unavailable'
+  )
+  expect(cloud.purgeTrash).not.toHaveBeenCalled()
+  await expect(purgePersonalTrash(selection, auth)).rejects.toThrow('Response lost')
+  await purgePersonalTrash(selection, auth)
   expect(cloud.purgeTrash.mock.calls[1][0].operationId).toBe(
     cloud.purgeTrash.mock.calls[0][0].operationId
   )
@@ -75,23 +82,102 @@ it('reuses the purge operation ID after an uncertain failure', async () => {
 
 it('schedules reconciliation when purge succeeds but usage refresh fails', async () => {
   const folder = await createPersonalFolder('Old', 'personal:space')
+  await mutatePersonalNode(folder, { type: 'delete' })
+  const selection = [(await (await openFileExplorerDB()).get('folder-records', folder))!]
   const sync = vi.fn()
   window.addEventListener('hhc:personal-sync', sync)
   cloud.getUsage.mockRejectedValueOnce(new TypeError('Usage unavailable'))
 
   await expect(
-    purgePersonalTrash(
-      { key: folder, itemIds: [folder] },
-      {
-        getSession: async () => ({ userId: 'alice', displayName: 'Alice', roles: [] }),
-        getAccessToken: async () => 'token',
-        refreshAfterUnauthorized: async () => 'token'
-      }
-    )
+    purgePersonalTrash(selection, {
+      getSession: async () => ({ userId: 'alice', displayName: 'Alice', roles: [] }),
+      getAccessToken: async () => 'token',
+      refreshAfterUnauthorized: async () => 'token'
+    })
   ).resolves.toBeUndefined()
   expect(sync).toHaveBeenCalledOnce()
 
   window.removeEventListener('hhc:personal-sync', sync)
+})
+
+const purgeAuth = {
+  getSession: async () => ({ userId: 'alice', displayName: 'Alice', roles: [] }),
+  getAccessToken: async () => 'token',
+  refreshAfterUnauthorized: async () => 'token'
+}
+
+async function seedTrash(count: number): Promise<{ id: string; deletedAt: number }[]> {
+  const db = await openFileExplorerDB()
+  const tx = db.transaction(['personal-sync-nodes', 'folder-records'], 'readwrite')
+  const selected = Array.from({ length: count }, (_, i) => ({
+    id: 'local-' + String(i).padStart(4, '0'),
+    deletedAt: 100
+  }))
+  await Promise.all(
+    selected.flatMap(({ id, deletedAt }, i) => [
+      tx.objectStore('personal-sync-nodes').put({
+        id,
+        remoteId: 'remote-' + i,
+        ownerId: 'alice',
+        kind: 'folder',
+        localRevision: 0,
+        syncedLocalRevision: 0,
+        remoteRevision: 1
+      }),
+      tx.objectStore('folder-records').put({
+        id,
+        deletedAt,
+        personalOwnerId: 'alice',
+        parentId: 'personal:space',
+        name: id,
+        sortIndex: i,
+        createdAt: 1,
+        expiresAt: null
+      })
+    ])
+  )
+  await tx.done
+  return selected
+}
+
+it('does not acknowledge an empty purge and uses a fresh operation for the confirmed retry', async () => {
+  const selection = await seedTrash(1)
+  cloud.purgeTrash.mockResolvedValueOnce({ purgedItemIds: [] })
+  await expect(purgePersonalTrash(selection, purgeAuth)).rejects.toMatchObject({
+    confirmedCount: 0,
+    unconfirmedIds: [selection[0].id]
+  })
+  await purgePersonalTrash(selection, purgeAuth)
+  expect(cloud.purgeTrash.mock.calls[1][0].operationId).not.toBe(
+    cloud.purgeTrash.mock.calls[0][0].operationId
+  )
+})
+
+it('counts only requested IDs once, and retries only the unconfirmed selection', async () => {
+  const selection = await seedTrash(3)
+  cloud.purgeTrash.mockResolvedValueOnce({ purgedItemIds: ['remote-1', 'remote-1', 'outside'] })
+  await expect(purgePersonalTrash(selection, purgeAuth)).rejects.toMatchObject({
+    confirmedCount: 1,
+    unconfirmedIds: [selection[0].id, selection[2].id]
+  })
+  await purgePersonalTrash(selection, purgeAuth)
+  expect(cloud.purgeTrash.mock.calls[1][0].itemIds).toEqual(['remote-0', 'remote-2'])
+})
+
+it('resumes at the interrupted second batch without losing its idempotency key', async () => {
+  const selection = await seedTrash(1001)
+  cloud.purgeTrash
+    .mockImplementationOnce(async ({ itemIds }) => ({ purgedItemIds: itemIds }))
+    .mockRejectedValueOnce(new TypeError('Response lost'))
+  await expect(purgePersonalTrash(selection, purgeAuth)).rejects.toMatchObject({
+    confirmedCount: 1000,
+    unconfirmedIds: [selection[1000].id]
+  })
+  expect(cloud.purgeTrash.mock.calls[0][0].itemIds).toHaveLength(1000)
+  await purgePersonalTrash(selection, purgeAuth)
+  expect(cloud.purgeTrash).toHaveBeenCalledTimes(3)
+  expect(cloud.purgeTrash.mock.calls[2][0]).toEqual(cloud.purgeTrash.mock.calls[1][0])
+  expect(cloud.purgeTrash.mock.calls[2][0].itemIds).toEqual(['remote-1000'])
 })
 
 it('keeps local favorites separate from queued cloud metadata', async () => {

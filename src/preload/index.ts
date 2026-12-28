@@ -106,6 +106,8 @@ const speechApi = {
 }
 
 const nativeFsApi = {
+  copyFile: (sourceId: string, targetId: string) =>
+    typedInvoke('native-fs:copy-file', sourceId, targetId),
   importFile: async (id: string, file: File) => {
     const sourcePath = webUtils.getPathForFile(file)
     if (sourcePath) return typedInvoke('native-fs:import-file', id, sourcePath)

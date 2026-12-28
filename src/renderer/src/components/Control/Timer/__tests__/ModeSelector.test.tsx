@@ -39,7 +39,7 @@ describe('ModeSelector', () => {
     renderWithI18n()
     expect(screen.getByTestId('mode-timer')).toBeInTheDocument()
     expect(screen.getByTestId('mode-clock')).toBeInTheDocument()
-    expect(screen.getByTestId('mode-both')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Countdown and clock' })).toBeInTheDocument()
     expect(screen.getByTestId('mode-stopwatch')).toBeInTheDocument()
   })
 

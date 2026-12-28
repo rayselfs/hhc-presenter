@@ -779,6 +779,23 @@ export function reorderElementInSlide(
   }
 }
 
+function releaseDeletedImages(
+  document: EditablePresentationDocument,
+  removed: EditablePresentationElement[]
+): EditablePresentationDocument {
+  const unused = new Set(
+    removed.flatMap((element) => (element.type === 'image' ? [element.assetId] : []))
+  )
+  if (!unused.size) return document
+  for (const slide of Object.values(document.slides))
+    for (const element of Object.values(slide.elements))
+      if (element.type === 'image') unused.delete(element.assetId)
+  if (!unused.size) return document
+  const assets = { ...document.assets }
+  for (const id of unused) delete assets[id]
+  return { ...document, assets }
+}
+
 export function removeElementFromSlide(
   document: EditablePresentationDocument,
   slideId: string,
@@ -787,18 +804,21 @@ export function removeElementFromSlide(
   const slide = document.slides[slideId]
   if (!slide?.elements[elementId]) return document
   const { [elementId]: _removed, ...elements } = slide.elements
-  return {
-    ...document,
-    slides: {
-      ...document.slides,
-      [slideId]: {
-        ...slide,
-        elementOrder: slide.elementOrder.filter((id) => id !== elementId),
-        elements
-      }
+  return releaseDeletedImages(
+    {
+      ...document,
+      slides: {
+        ...document.slides,
+        [slideId]: {
+          ...slide,
+          elementOrder: slide.elementOrder.filter((id) => id !== elementId),
+          elements
+        }
+      },
+      updatedAt: Date.now()
     },
-    updatedAt: Date.now()
-  }
+    [_removed]
+  )
 }
 
 export function duplicateElementInSlide(
@@ -1054,12 +1074,15 @@ export function removeEditableSlides(
   const slides = Object.fromEntries(
     Object.entries(document.slides).filter(([id]) => !requestedIds.has(id))
   )
-  return {
-    ...document,
-    slideOrder,
-    slides,
-    updatedAt: Date.now()
-  }
+  return releaseDeletedImages(
+    {
+      ...document,
+      slideOrder,
+      slides,
+      updatedAt: Date.now()
+    },
+    [...requestedIds].flatMap((id) => Object.values(document.slides[id]?.elements ?? {}))
+  )
 }
 
 export async function createEditablePresentation(
@@ -2706,7 +2729,9 @@ function createDocumentBlob(document: EditablePresentationDocument): Blob {
   })
 }
 
-async function parseEditablePresentation(value: string): Promise<EditablePresentationDocument> {
+export async function parseEditablePresentation(
+  value: string
+): Promise<EditablePresentationDocument> {
   assertPortablePresentationSize(new Blob([value]).size)
   const parsed = JSON.parse(value) as EditablePresentationDocument
   validatePortablePresentation(parsed)

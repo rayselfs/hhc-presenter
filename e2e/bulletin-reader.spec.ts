@@ -30,7 +30,7 @@ const older = {
   issueDate: '2026-11-15'
 }
 
-function documentFixture(): Record<string, unknown> {
+function documentFixture(paper = false): Record<string, unknown> {
   const pages = [
     ['Cover reading'],
     Array.from({ length: 42 }, (_, i) => 'Reading passage ' + (i + 1) + ' — 今天我們一起讀週報。'),
@@ -49,7 +49,7 @@ function documentFixture(): Record<string, unknown> {
       ...issue,
       contentLocale: issue.locale,
       canonicalMetadata: {
-        title: issue.title,
+        title: paper ? 'Heading one\nHeading two' : issue.title,
         issueNumber: issue.issueNumber,
         subtitle: '',
         date: issue.issueDate
@@ -64,11 +64,37 @@ function documentFixture(): Record<string, unknown> {
           rendererVersion: 'v13',
           pages: pages.map((paragraphs, p) => ({
             pageId: 'paper-' + p,
+            fixedSlots: paper
+              ? [
+                  {
+                    id: 'heading',
+                    element: 'title',
+                    box: { x: 0.05, y: 0, width: 0.9, height: 0.06 },
+                    style: { fontSize: 12, lineHeight: 17 }
+                  },
+                  {
+                    id: 'date',
+                    element: 'date',
+                    box: { x: 0.05, y: 0.06, width: 0.9, height: 0.025 },
+                    style: { fontSize: 9, lineHeight: 11 }
+                  },
+                  {
+                    id: 'line',
+                    element: 'topRule',
+                    box: { x: 0.05, y: 0.085, width: 0.9, height: 0.002 }
+                  }
+                ]
+              : [],
             slots: paragraphs.map((text, i) => ({
               id: 'slot-' + p + '-' + i,
               blockId: 'block-' + p + '-' + i,
               componentId: 'body',
-              box: { x: 0.05, y: i / paragraphs.length, width: 0.9, height: 0.015 },
+              box: {
+                x: 0.05,
+                y: paper ? 0.1 + (0.9 * i) / paragraphs.length : i / paragraphs.length,
+                width: 0.9,
+                height: 0.015
+              },
               fragments: [
                 { sentenceId: 'p' + p + '-s' + i, start: 0, end: Array.from(text).length }
               ]
@@ -76,7 +102,15 @@ function documentFixture(): Record<string, unknown> {
           }))
         },
         components: [
-          { id: 'body', type: 'bodySection', bodySection: { paragraphs: [{ sentences }] } }
+          {
+            id: 'body',
+            type: 'bodySection',
+            bodySection: {
+              paragraphs: [
+                { sentences, ...(paper ? { style: { fontSize: 8, lineHeight: 9 } } : {}) }
+              ]
+            }
+          }
         ]
       }
     },
@@ -95,7 +129,11 @@ function documentFixture(): Record<string, unknown> {
   }
 }
 
-async function installBrowserApi(context: BrowserContext, hasPermission: boolean): Promise<void> {
+async function installBrowserApi(
+  context: BrowserContext,
+  hasPermission: boolean,
+  paper = false
+): Promise<void> {
   const token =
     'header.' +
     Buffer.from(JSON.stringify({ sub: accountId, roles: [], exp: 4102444800 })).toString(
@@ -132,7 +170,7 @@ async function installBrowserApi(context: BrowserContext, hasPermission: boolean
   await context.route('https://www.alive.org.tw/api/member/bulletins/**', async (route) => {
     expect(route.request().headers().authorization).toBe('Bearer ' + token)
     if (route.request().method() === 'POST') {
-      const body = JSON.stringify({ data: documentFixture(), meta: {}, error: null })
+      const body = JSON.stringify({ data: documentFixture(paper), meta: {}, error: null })
       await route.fulfill({
         body,
         contentType: 'application/json',
@@ -324,6 +362,9 @@ test('weekly archive closes a newly opened projection when the document is rejec
   await expect(page.getByRole('alert')).toBeVisible()
   await expect.poll(() => projection.isClosed()).toBe(true)
   await expect(earlier).toBeEnabled()
+  await earlier.click()
+  await expect(page.getByRole('alert')).toBeHidden()
+  expect(context.pages()).toHaveLength(1)
 })
 
 test('weekly archive preserves an existing timer projection on document rejection', async ({
@@ -464,4 +505,112 @@ test('Electron bulletin presenter synchronizes preview and projection and retain
     await closePackaged(app)
     await rm(profile, { recursive: true, force: true })
   }
+})
+
+test('previews paper without taking over, keeps an authorized page on 503 and exits on revocation', async ({
+  page,
+  context
+}) => {
+  await installBrowserApi(context, true, true)
+  await page.goto('/')
+  await completeOnboarding(page)
+  await page.locator('a[href="#/bulletins"]').click()
+  await page.getByRole('button', { name: /1800-Testimony/ }).click()
+  await page.getByRole('button', { name: 'Preview', exact: true }).click()
+  const easy = page.locator('[data-bulletin-layout="reading"]')
+  await expect(easy).toBeVisible()
+  // Measured from the online easy edition at desktop width and default scale.
+  await expect(easy).toHaveCSS('font-size', '18px')
+  await expect(easy).toHaveCSS('line-height', '32.4px')
+  await expect(easy.locator('[data-reading-kind="title"]')).toHaveCSS('font-size', '28.008px')
+  const topic = easy.locator('[data-slot-id="slot-0-0"]')
+  await expect(topic).toHaveAttribute('data-reading-kind', 'framed')
+  await expect(topic).toHaveCSS('border-top-width', '1px')
+  await expect(topic).toHaveCSS('font-size', '21.006px')
+  expect(await topic.evaluate((el) => el.clientWidth)).toBeLessThan(664)
+  await expect
+    .poll(() =>
+      easy.evaluate(async (el) => {
+        await el.ownerDocument.fonts.ready
+        return Array.from(el.ownerDocument.fonts).some(
+          (face) => face.family.includes('Presenter Weekly Serif') && face.status === 'loaded'
+        )
+      })
+    )
+    .toBe(true)
+  await page.getByRole('button', { name: 'Full page', exact: true }).click()
+  const paper = page.locator('[data-bulletin-layout="page"]')
+  await expect(paper).toBeVisible()
+  expect(context.pages()).toHaveLength(1)
+  await page.getByRole('button', { name: 'Next page' }).click()
+  const ready = context.waitForEvent('page')
+  await page.getByRole('button', { name: 'Present', exact: true }).click()
+  const projection = await ready
+  const projected = projection.locator('[data-bulletin-layout="page"]')
+  await expect(projected.locator('[data-bulletin-sentence="p1-s0"]')).toBeVisible()
+  for (const article of [paper, projected]) {
+    const geometry = await article.evaluate((element) => {
+      const page = element.getBoundingClientRect()
+      const child = element.querySelector('[data-slot-id="slot-1-0"]')!.getBoundingClientRect()
+      const title = element.querySelector('[data-slot-id="heading"] h2')!
+      const date = element.querySelector('[data-slot-id="date"]')!.getBoundingClientRect()
+      const rule = element.querySelector('[data-slot-id="line"]')!.getBoundingClientRect()
+      return {
+        headingHeight: (title.getBoundingClientRect().height * 600) / page.height,
+        separate:
+          title.getBoundingClientRect().bottom <= date.top &&
+          date.bottom <= rule.top &&
+          rule.bottom <= child.top,
+        aspect: page.width / page.height,
+        x: (child.left - page.left) / page.width,
+        w: child.width / page.width
+      }
+    })
+    expect(geometry.headingHeight).toBeCloseTo(34, 0)
+    expect(geometry.separate).toBe(true)
+    expect(geometry.aspect).toBeCloseTo(0.7)
+    expect(geometry.x).toBeCloseTo(0.05)
+    expect(geometry.w).toBeCloseTo(0.9)
+  }
+  await page.getByRole('button', { name: 'Fit width' }).click()
+  await expect(projection.locator('[data-bulletin-layout="width"]')).toBeVisible()
+  await page.getByRole('button', { name: 'Reading', exact: true }).click()
+  const audience = projection.locator('[data-bulletin-layout="reading"]')
+  await expect(audience).toBeVisible()
+  await expect(easy.locator('[data-slot-id="slot-1-0"]')).toHaveCSS('width', '664px')
+  for (const width of [1280, 1920, 3840]) {
+    await projection.setViewportSize({ width, height: (width * 9) / 16 })
+    await expect
+      .poll(() =>
+        audience.evaluate((el) => {
+          const parent = el.parentElement!
+          return [
+            el.clientWidth,
+            el.getBoundingClientRect().width > el.clientWidth,
+            parent.scrollWidth === parent.clientWidth
+          ]
+        })
+      )
+      .toEqual([664, true, true])
+  }
+  await easy.evaluate((el) => {
+    el.parentElement!.scrollTop = el.parentElement!.scrollHeight
+  })
+  await expect
+    .poll(() =>
+      audience.evaluate((el) => {
+        const parent = el.parentElement!
+        return Math.abs(parent.scrollHeight - parent.clientHeight - parent.scrollTop)
+      })
+    )
+    .toBeLessThan(2)
+  const access = 'https://www.alive.org.tw/api/operations/me/access'
+  await context.route(access, (r) => r.fulfill({ status: 503, json: {} }))
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(page.getByText(/Connection interrupted/)).toBeVisible()
+  await expect(projection.locator('[data-bulletin-sentence="p1-s0"]')).toBeVisible()
+  await context.route(access, (r) => r.fulfill({ status: 403, json: {} }))
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(page).toHaveURL(/#\/bulletins$/)
+  await expect.poll(() => projection.isClosed()).toBe(true)
 })

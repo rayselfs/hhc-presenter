@@ -23,6 +23,7 @@ import {
   getProviderConnection,
   getSyncEntryByLocalItem,
   listSyncEntriesByProviderConnection,
+  listSyncOfflinePolicyOverrides,
   getSyncCursor,
   putProviderConnection,
   putSyncCursor,
@@ -675,7 +676,10 @@ export async function refreshOneDriveFolder(
   options: { forceRetry?: boolean } = {}
 ): Promise<OneDriveRefreshSummary> {
   const existing = oneDriveRefreshesInFlight.get(rootFolderId)
-  if (existing) return existing
+  if (existing)
+    return options.forceRetry
+      ? existing.then(() => refreshOneDriveFolder(rootFolderId, options))
+      : existing
   const refresh = runOneDriveFolderRefresh(rootFolderId, options)
   oneDriveRefreshesInFlight.set(rootFolderId, refresh)
   try {
@@ -695,10 +699,9 @@ async function runOneDriveFolderRefresh(
   const store = useFileExplorerStore.getState()
   await store.initialize()
   const db = await openFileExplorerDB()
-  const [folders, allItems, fileBlobs] = await Promise.all([
+  const [folders, allItems] = await Promise.all([
     db.getAll('folder-records'),
-    db.getAll('folder-items'),
-    db.getAll('file-blobs')
+    db.getAll('folder-items')
   ])
   const rootFolder = folders.find((folder) => folder.id === rootFolderId)
   const syncLink = rootFolder?.syncLink
@@ -761,7 +764,8 @@ async function runOneDriveFolderRefresh(
       (item): item is FileItemRecord => item.type === 'file' && existingItemIds.has(item.id)
     ),
     existingEntries,
-    existingBlobIds: await collectAvailableFileBlobIds(fileBlobs),
+    offlinePolicyOverrides: await listSyncOfflinePolicyOverrides(syncLink.providerConnectionId),
+    existingBlobIds: await collectAvailableFileBlobIds(existingEntries),
     forceRetry: options.forceRetry
   }
 

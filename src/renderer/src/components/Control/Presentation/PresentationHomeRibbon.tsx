@@ -107,6 +107,11 @@ export default function PresentationHomeRibbon(
     <section
       role="group"
       aria-label={t('presentationWorkspace.textFormatting', 'Text formatting')}
+      aria-description={
+        props.disabled
+          ? t('presentationWorkspace.selectTextForFont', 'Select text to format')
+          : undefined
+      }
       data-testid="presentation-ribbon-group"
       className="grid h-full w-max shrink-0 grid-rows-2 gap-1 border-r border-separator px-2 py-1"
     >
@@ -496,13 +501,15 @@ function FontFamilyPicker(props: PresentationHomeRibbonProps): React.JSX.Element
     <Popover isOpen={isOpen} onOpenChange={changeOpen}>
       <AriaButton
         aria-label={t('presentationWorkspace.fontFamily', 'Font family')}
-        className="flex h-7 w-44 items-center justify-between gap-2 rounded-md border border-separator bg-surface-secondary px-2 text-sm disabled:opacity-30 disabled:cursor-not-allowed"
+        className="flex h-7 w-44 items-center justify-between gap-2 rounded-md border border-separator bg-surface-secondary px-2 text-sm disabled:text-foreground/80 disabled:cursor-not-allowed"
         isDisabled={props.disabled}
       >
         <span className="truncate">
-          {props.fontFamily === 'mixed'
-            ? t('presentationWorkspace.mixed', 'Mixed')
-            : props.fontFamily}
+          {props.disabled
+            ? t('presentationWorkspace.selectTextForFont', 'Select text to format')
+            : props.fontFamily === 'mixed'
+              ? t('presentationWorkspace.mixed', 'Mixed')
+              : props.fontFamily}
         </span>
         <ChevronDown size={12} />
       </AriaButton>

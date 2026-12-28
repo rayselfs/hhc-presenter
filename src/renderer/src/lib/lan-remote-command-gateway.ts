@@ -24,7 +24,10 @@ function accept(requestId: string): LanRemoteAck {
   return { requestId, status: 'accepted' }
 }
 
-export async function executeLanRemoteCommand(command: LanRemoteCommand): Promise<LanRemoteAck> {
+export async function executeLanRemoteCommand(
+  command: LanRemoteCommand,
+  control?: (action: 'play' | 'pause', itemId: string) => Promise<void>
+): Promise<LanRemoteAck> {
   if (
     'requiredRevision' in command &&
     command.requiredRevision !== undefined &&
@@ -67,36 +70,33 @@ export async function executeLanRemoteCommand(command: LanRemoteCommand): Promis
         return rejected(command.requestId, 'presentation-finalization-blocked')
       }
       return accept(command.requestId)
-    case 'media:play': {
-      const current = projection.currentItem()
-      if (!projection.isPresenting || !current || getMediaType(current.mimeType) !== 'video') {
-        return rejected(command.requestId, 'video-not-active')
-      }
-      const video = projection.getTypeState('video')
-      if (video?.isPlaying) return rejected(command.requestId, 'already-playing')
-      projection.setTypeState('video', {
-        ...video,
-        hasStarted: true,
-        isPlaying: true,
-        isEnded: false
-      })
-      return accept(command.requestId)
-    }
+    case 'media:play':
     case 'media:pause': {
       const current = projection.currentItem()
-      if (!projection.isPresenting || !current || getMediaType(current.mimeType) !== 'video') {
+      if (
+        !projection.isPresenting ||
+        projection.isEnded ||
+        !current ||
+        getMediaType(current.mimeType) !== 'video'
+      ) {
         return rejected(command.requestId, 'video-not-active')
       }
-      const video = projection.getTypeState('video')
-      if (!video?.isPlaying) return rejected(command.requestId, 'already-paused')
-      projection.setTypeState('video', {
-        ...video,
-        isPlaying: false
-      })
+      const playing = projection.getTypeState('video')?.isPlaying === true
+      const play = command.type === 'media:play'
+      if (playing === play)
+        return rejected(command.requestId, play ? 'already-playing' : 'already-paused')
+      if (!control) return rejected(command.requestId, 'video-not-active')
+      await control(play ? 'play' : 'pause', current.id)
       return accept(command.requestId)
     }
     case 'timer:command': {
-      const result = await executeTimerRuntimeCommand(command.command)
+      // The remote has one start button and a separate reset button.
+      const resume =
+        command.command.type === 'startStopwatch' &&
+        useStopwatchStore.getState().status === 'paused'
+      const result = await executeTimerRuntimeCommand(
+        resume ? { type: 'resumeStopwatch' } : command.command
+      )
       if (result.status === 'rejected')
         return rejected(
           command.requestId,
@@ -107,7 +107,10 @@ export async function executeLanRemoteCommand(command: LanRemoteCommand): Promis
   }
 }
 
-export function createLanRemoteSnapshot(isProjectionOpen: boolean): LanRemoteSnapshot {
+export function createLanRemoteSnapshot(
+  isProjectionOpen: boolean,
+  source?: LanRemoteSnapshot['projection']['source']
+): LanRemoteSnapshot {
   const projection = useMediaProjectionStore.getState()
   const timer = useTimerStore.getState()
   const stopwatch = useStopwatchStore.getState()
@@ -123,10 +126,14 @@ export function createLanRemoteSnapshot(isProjectionOpen: boolean): LanRemoteSna
       nextName: next?.name ?? null,
       canPrevious: projection.canPrev(),
       canNext: projection.canNext(),
-      isPlaying: projection.isPresenting
+      isPlaying:
+        projection.isPresenting &&
+        !projection.isEnded &&
+        projection.typeStates.video?.isPlaying === true
     },
     projection: {
-      isOpen: isProjectionOpen
+      isOpen: isProjectionOpen,
+      source
     },
     timer: {
       status: timer.status,

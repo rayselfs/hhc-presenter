@@ -57,3 +57,35 @@ describe('createFolderContextMenu HHC LINE action', () => {
     })
   })
 })
+
+it('pastes into the right-clicked folder and omits paste on read-only folders', () => {
+  const { result } = renderHook(() => createFolderContextMenu()())
+  const onPaste = vi.fn()
+  const show = (isReadOnly: boolean): void =>
+    result.current.showFolderMenu({
+      event: {} as React.MouseEvent,
+      folder: {
+        id: 'docs',
+        parentId: 'root',
+        name: 'Documents',
+        createdAt: 1,
+        expiresAt: null,
+        sortIndex: 0
+      },
+      isAlreadySelected: true,
+      setSelected: vi.fn(),
+      clipboard: { mode: 'copy', itemIds: new Set(['alpha']) },
+      onCopy: vi.fn(),
+      onCut: vi.fn(),
+      onDelete: vi.fn(),
+      onPaste,
+      isReadOnly
+    })
+  const action = (): { onAction: () => void } | undefined =>
+    showMenu.mock.calls.at(-1)![0].find((entry: { id?: string }) => entry.id === 'paste')
+  show(false)
+  action()?.onAction()
+  expect(onPaste).toHaveBeenCalledWith('docs')
+  show(true)
+  expect(action()).toBeUndefined()
+})

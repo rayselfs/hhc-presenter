@@ -33,7 +33,7 @@
       "allowedDiagnostics": [],
       "expectedSeekable": true,
       "expectedPlayback": "vlc-embedded",
-      "expectedRemux": "matroska-remux",
+      "expectedRemux": "source",
       "matroska": {
         "requiredElementIds": ["1a45dfa3", "114d9b74", "1f43b675", "1c53bb6b"]
       }

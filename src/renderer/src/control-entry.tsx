@@ -1,5 +1,4 @@
 import { StrictMode } from 'react'
-import { MediaImportStatus } from '@renderer/components/Control/FileExplorer/MediaImportStatus'
 import { createRoot } from 'react-dom/client'
 import { ThemeProvider } from '@renderer/contexts/ThemeContext'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
@@ -14,11 +13,10 @@ prefetchRouteChunks()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <ErrorBoundary>
+    <ErrorBoundary onReturn={() => void router.navigate('/files', { replace: true })}>
       <ThemeProvider>
         <HhcAuthProvider>
           <Toast.Provider placement="bottom end" />
-          <MediaImportStatus />
           <RouterProvider router={router} />
         </HhcAuthProvider>
       </ThemeProvider>

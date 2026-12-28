@@ -253,3 +253,60 @@ describe('media storage cleanup', () => {
     release()
   })
 })
+
+it('inherits the root offline policy across subfolders unless the file has an explicit override', async () => {
+  const db = await openFileExplorerDB()
+  const syncLink = {
+    providerConnectionId: 'connection',
+    providerType: 'local-fs' as const,
+    remoteFolderId: '.',
+    offlinePolicy: 'always-offline' as const
+  }
+  const root = {
+    id: 'root',
+    name: 'root',
+    parentId: null,
+    createdAt: 1,
+    sortIndex: 0,
+    expiresAt: null,
+    syncLink
+  }
+  await db.put('folder-records', root)
+  await db.put('folder-records', {
+    ...root,
+    id: 'child',
+    parentId: root.id,
+    syncLink: { ...syncLink, remoteFolderId: 'child', offlinePolicy: 'on-demand' }
+  })
+  await db.put('folder-items', {
+    id: 'item',
+    type: 'file',
+    parentId: 'child',
+    name: 'a.png',
+    createdAt: 1,
+    sortIndex: 0,
+    expiresAt: null,
+    url: 'blob:source',
+    mimeType: 'image/png',
+    size: 1
+  })
+  await db.put('file-blobs', { id: 'source', blob: new Blob(['x']), refCount: 1 })
+  await putSyncEntry({
+    providerConnectionId: 'connection',
+    remoteItemId: 'remote',
+    parentRemoteItemId: 'child',
+    itemId: 'item',
+    kind: 'file',
+    name: 'a.png',
+    blobId: 'source',
+    status: 'available-offline'
+  })
+  expect((await clearUnpinnedSyncCache()).deletedSyncBlobIds).toEqual([])
+  expect(await db.get('file-blobs', 'source')).toBeDefined()
+  await putSyncEntryPreference({
+    providerConnectionId: 'connection',
+    remoteItemId: 'remote',
+    offlinePolicyOverride: 'on-demand'
+  })
+  expect((await clearUnpinnedSyncCache()).deletedSyncBlobIds).toEqual(['source'])
+})

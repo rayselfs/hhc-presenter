@@ -36,3 +36,30 @@ test('a real Worker keeps an extended countdown moving past its original deadlin
   await expect(page.locator('.timer-digits').first()).toHaveText('00:03')
   expect(errors).toEqual([])
 })
+
+test('Space controls the visible stopwatch and a silent projection loses its source label', async ({
+  page,
+  context
+}) => {
+  await page.goto('/')
+  await completeOnboarding(page)
+  await page.getByTestId('mode-stopwatch').click()
+  const display = page.getByTestId('stopwatch-display')
+  await expect(display).toHaveText('00:00')
+  await display.click()
+  const popup = context.waitForEvent('page')
+  await page.keyboard.press('Space')
+  const projection = await popup
+  await expect(display).not.toHaveText('00:00')
+  const source = page.locator('header [role=status]')
+  await expect(source).toHaveAccessibleName('Timer')
+  await page.keyboard.press('Space')
+  await expect(page.getByTestId('btn-resume')).toBeVisible()
+  await page.keyboard.press('r')
+  await expect(display).toHaveText('00:00')
+  await page.locator('a[href="#/files"]').click()
+  await expect(page.getByRole('button', { name: 'Timer', exact: true })).toHaveCount(0)
+  await projection.goto('/#/files')
+  await projection.reload()
+  await expect(source).toHaveAccessibleName('Awaiting confirmation', { timeout: 8500 })
+})

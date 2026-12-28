@@ -33,20 +33,20 @@ import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { useNavigate } from 'react-router-dom'
 import { SHORTCUTS } from '@renderer/config/shortcuts'
-import { useConfirm } from '@renderer/contexts/ConfirmDialogContext'
 import { useProjection } from '@renderer/contexts/ProjectionContext'
 import { useKeyboardShortcuts } from '@renderer/hooks/useKeyboardShortcuts'
 import type { UseItemSelectionReturn } from '@renderer/hooks/useItemSelection'
 import { useOsFileDrop } from '@renderer/hooks/useOsFileDrop'
 import { useThumbnails, canHaveThumbnail } from '@renderer/hooks/useThumbnails'
 import { compareByField } from '@renderer/lib/file-explorer-sort'
-import { searchAllItems } from '@renderer/lib/file-explorer-search'
+import { useExplorerSearch } from './useExplorerSearch'
+import { useExplorerView } from '@renderer/stores/explorer-view'
+import { isFolderReadOnlyBySyncLink } from '@renderer/lib/sync-readonly'
+import { isAccessibleFolder } from '@renderer/lib/file-explorer-search'
 import {
   FILE_EXPLORER_ROOT_ID,
   renameExplorerEntry,
   moveExplorerEntry,
-  deleteFolderFromStore,
-  removeFileItemFromStore,
   useFileExplorerCustomOrder,
   useFileExplorerSearch,
   useFileExplorerSettings,
@@ -60,7 +60,7 @@ import { GridView, ListView, type GridViewItem } from './views'
 import type { SearchResult } from '@renderer/lib/file-explorer-search'
 import { formatFileKind } from '@renderer/lib/format-file-kind'
 import { isPresentable } from '@renderer/lib/presentability'
-import { getExplorerProjectionPlaylist } from '@renderer/lib/file-explorer-projection'
+import { visibleProjection } from '@renderer/lib/file-explorer-projection'
 import { presentMediaItem, startMediaProjection } from '@renderer/lib/projection-actions'
 import type { SortField } from '@renderer/stores/file-explorer'
 import {
@@ -94,12 +94,15 @@ export interface FileBrowserProps {
   onItemContextMenu?: (itemId: string, event: React.MouseEvent) => void
   onFolderContextMenu?: (folderId: string, event: React.MouseEvent) => void
   onRefreshSyncFolder?: (folderId: string) => Promise<void>
+  emptyMessage?: string
+  onUploadFiles?: () => void
   onEmptyAreaContextMenu?: (event: React.MouseEvent) => void
   selection: UseItemSelectionReturn
   onCopy?: (selectedIds: Set<string>) => void
   onCut?: (selectedIds: Set<string>) => void
   onDelete?: (selectedIds: Set<string>) => boolean | void | Promise<boolean | void>
   onPaste?: () => void
+  onMove?: (ids: Set<string>, destination: string) => Promise<void>
   clipboard?: ClipboardState | null
   onEscape?: () => void
   renameItemRequestId?: string | null
@@ -279,14 +282,16 @@ const SLOW_CLICK_RENAME_MIN_MS = 320
 
 function SearchResultsList({
   results,
-  selectedId,
+  selectedIds,
   onSelectId,
+  onContextMenu,
   onFileClick,
   onFolderClick
 }: {
   results: SearchResult[]
-  selectedId: string | null
-  onSelectId: (id: string) => void
+  selectedIds: Set<string>
+  onSelectId: (id: string, event: React.MouseEvent) => void
+  onContextMenu: (id: string, event: React.MouseEvent) => void
   onFileClick: (result: SearchResult & { kind: 'file' }) => void
   onFolderClick: (result: SearchResult & { kind: 'folder' }) => void
 }): React.JSX.Element {
@@ -335,13 +340,30 @@ function SearchResultsList({
           const mimeType = isFile ? result.item.mimeType : undefined
           const size = isFile ? result.item.size : undefined
           const createdAt = isFile ? result.item.createdAt : result.folder.createdAt
-          const isSelected = selectedId === id
+          const isSelected = selectedIds.has(id)
 
           return (
             <div
               key={id}
               className={`flex items-center rounded-md px-3 py-2 cursor-default transition-colors hover:bg-content2/60 ${isSelected ? 'bg-surface' : ''}`}
-              onClick={() => onSelectId(id)}
+              role="button"
+              tabIndex={0}
+              aria-pressed={isSelected}
+              data-file-item
+              data-item-id={id}
+              onContextMenu={(event) => onContextMenu(id, event)}
+              onClick={(event) => onSelectId(id, event)}
+              onKeyDown={(event) => {
+                if (event.key === ' ') {
+                  event.preventDefault()
+                  event.currentTarget.click()
+                }
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  if (result.kind === 'file') onFileClick(result)
+                  else onFolderClick(result)
+                }
+              }}
               onDoubleClick={() => {
                 if (result.kind === 'file') onFileClick(result)
                 else onFolderClick(result)
@@ -443,12 +465,15 @@ export function FileBrowser({
   onItemContextMenu,
   onFolderContextMenu,
   onRefreshSyncFolder,
+  emptyMessage,
+  onUploadFiles,
   onEmptyAreaContextMenu,
   selection,
   onCopy,
   onCut,
   onDelete,
   onPaste,
+  onMove,
   clipboard,
   onEscape,
   renameItemRequestId,
@@ -458,7 +483,6 @@ export function FileBrowser({
   const { ensureProjectionOpen } = useProjection()
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const confirm = useConfirm()
   const currentFolderId = useFileExplorerStore((state) => state.currentFolderId)
   const provider = useFileExplorerStore(
     (state) => state.folders[state.currentFolderId]?.syncLink?.providerType
@@ -468,7 +492,9 @@ export function FileBrowser({
   )
   const rawItems = useFileExplorerStore((s) => s._itemsByParent[s.currentFolderId] ?? EMPTY_ARRAY)
   const navigateToFolder = useFileExplorerStore((state) => state.navigateToFolder)
-  const toggleFavorite = useFileExplorerStore((state) => state.toggleFavorite)
+  const toggleFavorite = useFileExplorerStore((state) =>
+    state.folders[currentFolderId]?.sharedRecipientId ? undefined : state.toggleFavorite
+  )
   const openPresentationDocument = usePresentationWorkspaceStore((state) => state.openDocument)
   const customOrders = useFileExplorerCustomOrder((state) => state.orders)
   const setCustomOrder = useFileExplorerCustomOrder((state) => state.setOrder)
@@ -481,7 +507,6 @@ export function FileBrowser({
 
   const [activeId, setActiveId] = useState<string | null>(null)
   const [draggedIds, setDraggedIds] = useState<Set<string>>(new Set())
-  const [selectedSearchId, setSelectedSearchId] = useState<string | null>(null)
   const [renamingItemId, setRenamingItemId] = useState<string | null>(null)
   const renameSessionRef = React.useRef(0)
   const [syncStates, setSyncStates] = useState<Record<string, SyncItemViewState>>({})
@@ -520,36 +545,9 @@ export function FileBrowser({
         .sort((a, b) => a.sortIndex - b.sortIndex),
     [rawItems]
   )
-  const searchRevision = [
-    ...rawFolders.map((folder) => `${folder.id}:${folder.name}:${folder.deletedAt ?? ''}`),
-    ...rawItems.map(
-      (item) => `${item.id}:${'name' in item ? item.name : ''}:${item.deletedAt ?? ''}`
-    )
-  ].join('|')
-
-  const searchResults = useMemo(() => {
-    void searchRevision
-    if (!searchQuery.trim()) return []
-    const raw = searchAllItems(
-      searchQuery,
-      useFileExplorerStore.getState(),
-      t(
-        useFileExplorerStore.getState().folders[currentFolderId]?.sharedRecipientId
-          ? 'nav.sharedFiles'
-          : useFileExplorerStore.getState().folders[currentFolderId]?.personalOwnerId
-            ? 'nav.cloudFiles'
-            : 'fileExplorer.breadcrumb.root'
-      ),
-      useFileExplorerStore.getState().folders[currentFolderId]?.personalOwnerId ??
-        useFileExplorerStore.getState().folders[currentFolderId]?.sharedRecipientId ??
-        null
-    )
-    return [...raw].sort((a, b) => {
-      const nameA = a.kind === 'file' ? (a.displayName ?? a.item.name) : a.folder.name
-      const nameB = b.kind === 'file' ? (b.displayName ?? b.item.name) : b.folder.name
-      return nameA.localeCompare(nameB)
-    })
-  }, [currentFolderId, searchQuery, searchRevision, t])
+  const query = searchQuery.trim()
+  const search = useExplorerSearch(query, currentFolderId, sortField, sortDir)
+  const searchResults = search.status === 'ready' ? search.results : EMPTY_ARRAY
 
   const thumbnails = useThumbnails(fileItems, { pendingAgeMs: 2 * 60 * 1000 })
 
@@ -737,14 +735,24 @@ export function FileBrowser({
   )
 
   const sortedFileItems = useMemo(() => {
+    if (query)
+      return searchResults.flatMap((result) => (result.kind === 'file' ? [result.item] : []))
     const fileItemMap = new Map(fileItems.map((f) => [f.id, f]))
     return sortedItems
       .filter((item) => !item.isFolder)
       .map((item) => fileItemMap.get(item.id))
       .filter((item): item is FileItemRecord => item !== undefined)
-  }, [sortedItems, fileItems])
+  }, [sortedItems, fileItems, query, searchResults])
 
-  const allIds = useMemo(() => sortedItems.map((item) => item.id), [sortedItems])
+  const allIds = useMemo(
+    () =>
+      query
+        ? searchResults.map((result) =>
+            result.kind === 'file' ? result.item.id : result.folder.id
+          )
+        : sortedItems.map((item) => item.id),
+    [sortedItems, query, searchResults]
+  )
   const folderIds = useMemo(
     () => sortedItems.filter((item) => item.isFolder).map((item) => item.id),
     [sortedItems]
@@ -753,7 +761,7 @@ export function FileBrowser({
   const isMultiDrag = draggedIds.size > 1
 
   const {
-    selectedIds,
+    selectedIds: rawSelection,
     setSelectedIds,
     clearSelection,
     selectAll: selectAllItems,
@@ -763,6 +771,81 @@ export function FileBrowser({
     rubberBandRect,
     containerRef
   } = selection
+
+  const selectedIds = useMemo(
+    () => new Set(allIds.filter((id) => rawSelection.has(id))),
+    [allIds, rawSelection]
+  )
+  const groupTimezone = groupMode === 'date' ? timezone : undefined
+  const position = React.useRef(useExplorerView.getState().position)
+  const selectionRestored = React.useRef(false)
+  React.useLayoutEffect(() => {
+    const container = containerRef.current
+    return () => {
+      const view = useExplorerView.getState().view
+      if (!view || !container) return
+      const scroll = container.querySelector('[data-explorer-scroll]') ?? container
+      useExplorerView.setState({
+        position: {
+          folderId: view.folderId,
+          query: view.query,
+          scrollTop: scroll.scrollTop,
+          focusId: view.selectedIds[0],
+          limit: view.visibleIds.length
+        }
+      })
+    }
+  }, [containerRef])
+  useEffect(() => {
+    const saved = position.current
+    if (!saved || !allIds.length || (query && search.status !== 'ready')) return
+    if (saved.folderId !== currentFolderId || saved.query !== query) {
+      position.current = undefined
+      return
+    }
+    const container = containerRef.current
+    if (!container) return
+    const scroll = container.querySelector('[data-explorer-scroll]') ?? container
+    scroll.scrollTop = saved.scrollTop
+    const focusId = saved.focusId
+    if (!selectionRestored.current && focusId && allIds.includes(focusId)) {
+      selectionRestored.current = true
+      setSelectedIds((ids) => (ids.size ? ids : new Set([focusId])))
+    }
+    const token = requestAnimationFrame(() => {
+      position.current = undefined
+      if (!saved.focusId || !allIds.includes(saved.focusId)) return
+      const target = Array.from(container.querySelectorAll<HTMLElement>('[data-item-id]')).find(
+        (entry) => entry.dataset.itemId === saved.focusId
+      )
+      target?.focus({ preventScroll: true })
+    })
+    return () => cancelAnimationFrame(token)
+  }, [containerRef, allIds, currentFolderId, query, search.status, setSelectedIds])
+  const projection = useMemo(
+    () => visibleProjection(sortedFileItems, selectedIds, Boolean(query), groupTimezone),
+    [sortedFileItems, selectedIds, query, groupTimezone]
+  )
+  React.useLayoutEffect(() => {
+    useExplorerView.setState({
+      view: {
+        folderId: currentFolderId,
+        query,
+        visibleIds: allIds,
+        selectedIds: [...selectedIds],
+        ...projection
+      }
+    })
+  }, [currentFolderId, query, allIds, selectedIds, projection])
+  React.useLayoutEffect(
+    () => () => {
+      useExplorerView.setState({ view: null })
+    },
+    []
+  )
+  React.useLayoutEffect(() => {
+    if (selectedIds.size !== rawSelection.size) setSelectedIds(selectedIds)
+  }, [rawSelection, selectedIds, setSelectedIds])
 
   const selectAll = useCallback(() => selectAllItems(allIds), [selectAllItems, allIds])
   const handleItemClick = useCallback(
@@ -777,7 +860,16 @@ export function FileBrowser({
   } = useOsFileDrop(containerRef, {
     onDrop: async (dataTransfer, targetId) => {
       if (isCurrentFolderReadOnly) return
-      await uploadFromDataTransfer(dataTransfer.items, targetId ?? currentFolderId)
+      const state = useFileExplorerStore.getState()
+      const destination = targetId ?? currentFolderId
+      if (
+        state.currentFolderId !== currentFolderId ||
+        (targetId && !folderIds.includes(targetId)) ||
+        !isAccessibleFolder(destination, state.folders) ||
+        isFolderReadOnlyBySyncLink(destination, state.folders)
+      )
+        return
+      await uploadFromDataTransfer(dataTransfer.items, destination)
     }
   })
 
@@ -794,13 +886,11 @@ export function FileBrowser({
     pendingRenameItemIdRef.current = null
   }, [])
 
-  useEffect(() => {
+  React.useLayoutEffect(() => {
     clearSelection()
-  }, [currentFolderId, clearSelection])
-
-  useEffect(() => {
-    setSelectedSearchId(null)
-  }, [searchQuery])
+    setDraggedIds(new Set())
+    setActiveId(null)
+  }, [currentFolderId, query, clearSelection])
 
   useEffect(() => {
     if (!renameItemRequestId) return
@@ -824,7 +914,7 @@ export function FileBrowser({
   useEffect(() => {
     cancelPendingRename()
     setRenamingItemId(null)
-  }, [cancelPendingRename, currentFolderId, viewMode])
+  }, [cancelPendingRename, currentFolderId, viewMode, query])
 
   useEffect(() => {
     const pendingItemId = pendingRenameItemIdRef.current
@@ -843,8 +933,9 @@ export function FileBrowser({
       return
     }
     clearSelection()
+    if (query) setSearchQuery('')
     onEscape?.()
-  }, [clearSelection, onEscape, renamingItemId])
+  }, [clearSelection, onEscape, renamingItemId, query, setSearchQuery])
 
   const handleContainerContextMenu = useCallback(
     (event: React.MouseEvent): void => {
@@ -860,21 +951,38 @@ export function FileBrowser({
       event.preventDefault()
       event.stopPropagation()
       cancelPendingRename()
+      if (!allIds.includes(itemId)) return
       if (!selectedIds.has(itemId)) setSelectedIds(new Set([itemId]))
-      const item = sortedItems.find((entry) => entry.id === itemId)
-      if (item?.isFolder) {
-        onFolderContextMenu?.(itemId, event)
-      } else {
-        onItemContextMenu?.(itemId, event)
-      }
+      const state = useFileExplorerStore.getState()
+      if (state.folders[itemId]) {
+        if (state.isItemsLoaded(itemId)) onFolderContextMenu?.(itemId, event)
+        else {
+          const show = (): void => {
+            const view = useExplorerView.getState().view
+            if (
+              view?.folderId === currentFolderId &&
+              view.query === query &&
+              view.selectedIds.includes(itemId)
+            )
+              onFolderContextMenu?.(itemId, event)
+          }
+          void state.ensureItemsLoaded(itemId).then(show, () => {
+            toast.danger(t('fileExplorer.catalogError'))
+            show()
+          })
+        }
+      } else onItemContextMenu?.(itemId, event)
     },
     [
-      sortedItems,
+      allIds,
+      currentFolderId,
+      query,
       selectedIds,
       setSelectedIds,
       onFolderContextMenu,
       onItemContextMenu,
-      cancelPendingRename
+      cancelPendingRename,
+      t
     ]
   )
 
@@ -884,6 +992,10 @@ export function FileBrowser({
       event.stopPropagation()
       const item = sortedItems.find((entry) => entry.id === itemId)
       if (item?.isFolder) {
+        if (!isAccessibleFolder(itemId, useFileExplorerStore.getState().folders)) {
+          toast.warning(t('fileExplorer.unavailable'))
+          return
+        }
         void navigateToFolder(itemId)
         return
       }
@@ -894,7 +1006,12 @@ export function FileBrowser({
         return
       }
       if (file && isPresentable(file.mimeType)) {
-        const playlist = getExplorerProjectionPlaylist(sortedFileItems, file)
+        const { playlist } = visibleProjection(
+          sortedFileItems,
+          new Set([file.id]),
+          false,
+          groupTimezone
+        )
         void presentMediaItem({
           item: file,
           playlist,
@@ -917,6 +1034,7 @@ export function FileBrowser({
       sortedItems,
       fileItems,
       sortedFileItems,
+      groupTimezone,
       navigateToFolder,
       openPresentationDocument,
       navigate,
@@ -1077,38 +1195,13 @@ export function FileBrowser({
   )
 
   const handleDeleteSelected = useCallback(async (): Promise<void> => {
-    if (isCurrentFolderReadOnly) return
-    if (selectedIds.size === 0) return
+    if (!onDelete || isCurrentFolderReadOnly || selectedIds.size === 0) return
     try {
-      if (onDelete) {
-        if ((await onDelete(new Set(selectedIds))) === false) return
-        clearSelection()
-        return
-      }
-
-      const confirmed = await confirm({
-        title: t('folder.deleteSelectedTitle', {
-          count: selectedIds.size,
-          defaultValue: `Delete ${selectedIds.size} item(s)?`
-        }),
-        description: t('folder.deleteItemDescription', 'This action cannot be undone.'),
-        status: 'danger'
-      })
-
-      if (!confirmed) return
-
-      for (const id of selectedIds) {
-        if (folderIds.includes(id)) {
-          await deleteFolderFromStore(id)
-        } else {
-          await removeFileItemFromStore(id)
-        }
-      }
-      clearSelection()
+      if ((await onDelete(selectedIds)) !== false) clearSelection()
     } catch (error) {
       toast.danger(error instanceof Error ? error.message : String(error))
     }
-  }, [selectedIds, onDelete, confirm, t, folderIds, clearSelection, isCurrentFolderReadOnly])
+  }, [selectedIds, onDelete, clearSelection, isCurrentFolderReadOnly])
 
   const handleCopySelected = useCallback((): void => {
     if (selectedIds.size === 0) return
@@ -1122,9 +1215,9 @@ export function FileBrowser({
   }, [selectedIds, onCut, isCurrentFolderReadOnly])
 
   const handlePasteSelected = useCallback((): void => {
-    if (isCurrentFolderReadOnly) return
+    if (isCurrentFolderReadOnly || query) return
     onPaste?.()
-  }, [onPaste, isCurrentFolderReadOnly])
+  }, [onPaste, isCurrentFolderReadOnly, query])
 
   useKeyboardShortcuts(
     [
@@ -1146,16 +1239,8 @@ export function FileBrowser({
       {
         config: SHORTCUTS.MEDIA.START_FROM_CURRENT,
         handler: () => {
-          const requestedItem = sortedFileItems.find((item) => selectedIds.has(item.id))
-          const playlist = getExplorerProjectionPlaylist(sortedFileItems, requestedItem)
-          if (playlist.length === 0) {
-            toast.warning(t('fileExplorer.noProjectableFiles'))
-            return
-          }
-          const startIndex = requestedItem
-            ? playlist.findIndex((entry) => entry.id === requestedItem.id)
-            : 0
-          if (startIndex < 0) return
+          const { playlist, startIndex } = projection
+          if (!selectedIds.size || !playlist.length || startIndex < 0) return
           void startMediaProjection(
             playlist,
             startIndex,
@@ -1233,11 +1318,19 @@ export function FileBrowser({
 
       if (overData?.type === 'folder-dropzone') {
         const targetFolderId = overData.folderId
+        const ids = currentDraggedIds.size ? currentDraggedIds : new Set([String(active.id)])
+        if (
+          !folderIds.includes(targetFolderId) ||
+          ids.has(targetFolderId) ||
+          [...ids].some(
+            (id) => !allIds.includes(id) || (catalog[id] && isFolderReadOnlyBySyncLink(id, catalog))
+          ) ||
+          isFolderReadOnlyBySyncLink(targetFolderId, catalog)
+        )
+          return
+        if (onMove) return onMove(ids, targetFolderId)
         try {
-          for (const id of currentDraggedIds.size > 0
-            ? currentDraggedIds
-            : new Set([String(active.id)])) {
-            if (id === targetFolderId) continue
+          for (const id of ids) {
             await moveExplorerEntry(folderIds.includes(id) ? 'folder' : 'file', id, targetFolderId)
           }
         } catch (error) {
@@ -1263,6 +1356,8 @@ export function FileBrowser({
     },
     [
       draggedIds,
+      onMove,
+      allIds,
       groupMode,
       folderIds,
       sortedItems,
@@ -1337,19 +1432,15 @@ export function FileBrowser({
       if (isPresentationWorkspaceItem(result.item)) {
         openPresentationDocument(result.item)
         navigate(getPresentationWorkspacePath(result.item.id))
-        setSearchQuery('')
         return
       }
       if (isPresentable(result.item.mimeType)) {
         void presentMediaItem({
           item: result.item,
-          playlist: [result.item],
+          playlist: visibleProjection(sortedFileItems, new Set([result.item.id]), true).playlist,
           start: (items, startIndex, _, options) =>
             startMediaProjection(items, startIndex, { ensureProjectionOpen }, options),
-          navigate: (path) => {
-            navigate(path)
-            setSearchQuery('')
-          }
+          navigate
         }).catch(() => undefined)
         return
       }
@@ -1362,19 +1453,44 @@ export function FileBrowser({
     }
 
     return (
-      <div className="h-full overflow-auto">
-        {searchResults.length === 0 ? (
+      <div ref={containerRef} className="h-full overflow-auto" onClick={handleContainerClick}>
+        <div className="flex items-center gap-2 px-3 py-1">
+          <span className="min-w-0 truncate" role="status">
+            {t('fileExplorer.searchSummary', {
+              query,
+              count: searchResults.length,
+              total: search.total
+            })}
+          </span>
+          <Button size="sm" variant="ghost" onPress={() => setSearchQuery('')}>
+            {t('common.close')}
+          </Button>
+        </div>
+        {search.status === 'loading' ? (
+          <p role="status">{t('folder.persistence.loading')}</p>
+        ) : search.status === 'error' ? (
+          <div role="alert">
+            {t('fileExplorer.catalogError')}{' '}
+            <Button onPress={search.retry}>{t('folder.persistence.retry')}</Button>
+          </div>
+        ) : searchResults.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center text-center p-4">
             <p className="text-sm text-default-400">{t('fileExplorer.search.noResults')}</p>
           </div>
         ) : (
           <SearchResultsList
             results={searchResults}
-            selectedId={selectedSearchId}
-            onSelectId={setSelectedSearchId}
+            selectedIds={selectedIds}
+            onSelectId={handleItemClick}
+            onContextMenu={handleItemContextMenu}
             onFileClick={handleSearchFileClick}
             onFolderClick={handleSearchFolderClick}
           />
+        )}
+        {search.status === 'ready' && searchResults.length < search.total && (
+          <Button onPress={search.loadMore} variant="secondary">
+            {t('fileExplorer.moreResults')}
+          </Button>
         )}
       </div>
     )
@@ -1417,8 +1533,23 @@ export function FileBrowser({
             items={allIds}
             strategy={viewMode === 'list' ? verticalListSortingStrategy : rectSortingStrategy}
           >
-            {viewMode === 'list' ? (
+            {!sortedItems.length ? (
+              <div className="flex h-full flex-col items-center justify-center text-center p-4">
+                <h3 className="text-lg font-medium text-foreground">
+                  {emptyMessage ?? t('fileExplorer.empty.title')}
+                </h3>
+                {!isCurrentFolderReadOnly && onUploadFiles && (
+                  <p className="mt-1 text-sm text-foreground/75">
+                    <Button variant="ghost" size="sm" className="underline" onPress={onUploadFiles}>
+                      {t('fileExplorer.empty.choose')}
+                    </Button>
+                    {t('fileExplorer.empty.description')}
+                  </p>
+                )}
+              </div>
+            ) : viewMode === 'list' ? (
               <ListView
+                onItemFavoriteToggle={toggleFavorite}
                 items={sortedItemsWithSelection}
                 sortField={sortField}
                 sortDir={sortDir}

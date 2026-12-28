@@ -31,6 +31,29 @@ function options(): NonNullable<Parameters<typeof toast>[1]> {
 }
 
 describe('MediaImportStatus', () => {
+  it('closes completed imports on navigation without dropping failures while presenting', () => {
+    const view = render(<MediaImportStatus pathname="/files" />)
+    start()
+    act(() => useMediaImportStore.setState({ running: false, completed: 3, succeeded: 3 }))
+    view.rerender(<MediaImportStatus pathname="/presentations/deck" />)
+    expect(mocks.close).toHaveBeenCalledWith('toast-2')
+    expect(mocks.dismiss).toHaveBeenCalledOnce()
+    start()
+    act(() =>
+      useMediaImportStore.setState({
+        running: false,
+        completed: 3,
+        succeeded: 2,
+        failures: [{ name: 'bad.pdf', reason: 'invalid' }]
+      })
+    )
+    view.rerender(<MediaImportStatus pathname="/media" />)
+    expect(mocks.toast).toHaveBeenCalledTimes(2)
+    view.rerender(<MediaImportStatus pathname="/files" />)
+    expect(options().variant).toBe('danger')
+    expect(mocks.dismiss).toHaveBeenCalledOnce()
+  })
+
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.toast.mockImplementation(() => `toast-${mocks.toast.mock.calls.length}`)
@@ -54,7 +77,7 @@ describe('MediaImportStatus', () => {
     start()
     const root = render(
       <StrictMode>
-        <MediaImportStatus />
+        <MediaImportStatus pathname="/files" />
       </StrictMode>
     )
     expect(root.container).toBeEmptyDOMElement()
@@ -71,7 +94,7 @@ describe('MediaImportStatus', () => {
   })
 
   it('keeps failed completion available until dismissal or retry', () => {
-    render(<MediaImportStatus />)
+    render(<MediaImportStatus pathname="/files" />)
     start()
     act(() =>
       useMediaImportStore.setState({
@@ -93,7 +116,7 @@ describe('MediaImportStatus', () => {
   })
 
   it('auto-dismisses a successful result and releases retained import data', () => {
-    render(<MediaImportStatus />)
+    render(<MediaImportStatus pathname="/files" />)
     start()
     act(() => useMediaImportStore.setState({ running: false, completed: 3, succeeded: 3 }))
     expect(options().variant).toBe('success')
@@ -103,7 +126,7 @@ describe('MediaImportStatus', () => {
   })
 
   it('does not let an old completion close dismiss a new import or its failures', () => {
-    render(<MediaImportStatus />)
+    render(<MediaImportStatus pathname="/files" />)
     start()
     act(() => useMediaImportStore.setState({ running: false, completed: 3, succeeded: 3 }))
     const oldCompletion = options()
@@ -125,7 +148,7 @@ describe('MediaImportStatus', () => {
   })
 
   it('does not reopen a dismissed session but opens for a new import', () => {
-    render(<MediaImportStatus />)
+    render(<MediaImportStatus pathname="/files" />)
     start()
     act(() => options().onClose?.())
     act(() => useMediaImportStore.setState({ completed: 1 }))

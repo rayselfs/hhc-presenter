@@ -55,8 +55,7 @@ export default function ConfirmDialog(): React.JSX.Element {
         return
       }
       // A focused button must keep its own action, especially Cancel.
-      if (event.target instanceof Element && event.target.closest('[role="alertdialog"] button'))
-        return
+      if (event.target instanceof Element && event.target.closest('button, summary')) return
       event.preventDefault()
       settle(true)
     }
@@ -66,7 +65,14 @@ export default function ConfirmDialog(): React.JSX.Element {
 
   if (!pending) return <></>
 
-  const { status = 'warning', title, description, confirmLabel, cancelLabel } = pending.options
+  const {
+    status = 'warning',
+    title,
+    description,
+    details,
+    confirmLabel,
+    cancelLabel
+  } = pending.options
   const resolvedTitle = title !== undefined ? title : t(STATUS_TITLES[status])
   const alertStatus = STATUS_ALERT[status]
   const confirmVariant = STATUS_CONFIRM_VARIANT[status]
@@ -88,7 +94,17 @@ export default function ConfirmDialog(): React.JSX.Element {
           </AlertDialog.Header>
           <AlertDialog.Body>
             <ShortcutScope name="overlay">
-              <p className="text-sm">{description}</p>
+              <p className="whitespace-pre-line break-words text-sm">{description}</p>
+              {details && (
+                <details className="mt-2 text-sm">
+                  <summary className="cursor-pointer">{details.label}</summary>
+                  <ul className="max-h-48 overflow-auto break-words">
+                    {details.items.map((name, index) => (
+                      <li key={index}>{name}</li>
+                    ))}
+                  </ul>
+                </details>
+              )}
             </ShortcutScope>
           </AlertDialog.Body>
           <AlertDialog.Footer>

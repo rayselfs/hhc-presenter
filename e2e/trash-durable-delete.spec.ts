@@ -81,7 +81,7 @@ for (const entryPoint of ['keyboard', 'context menu'] as const) {
       }
       await page
         .getByRole('alertdialog')
-        .getByRole('button', { name: 'Confirm', exact: true })
+        .getByRole('button', { name: 'Move to trash', exact: true })
         .click()
     }
     await deleteSelected()

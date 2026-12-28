@@ -1,4 +1,5 @@
-import { resolve } from 'path'
+import { dirname, resolve } from 'path'
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'fs'
 import { defineConfig } from 'electron-vite'
 import react from '@vitejs/plugin-react'
@@ -105,6 +106,25 @@ function hostedWebBase(mode: string): Plugin {
   }
 }
 
+// Both bundles need the same large, already static ESM dictionary, even when offline.
+function sharedDictionary(): Plugin {
+  let name: string | undefined
+  return {
+    name: 'shared-opencc-dictionary',
+    apply: 'build',
+    enforce: 'pre',
+    resolveId(id, importer) {
+      if (id !== '../dict/STPhrases.js' || !importer?.includes('/opencc-js/dist/esm-lib/')) return
+      if (name) return { id: `./${name}`, external: true }
+      const source = readFileSync(resolve(dirname(importer), id))
+      const hash = createHash('sha256').update(source).digest('hex').slice(0, 16)
+      name = `opencc-phrases-${hash}.js`
+      this.emitFile({ type: 'asset', fileName: `assets/${name}`, source })
+      return { id: `./${name}`, external: true }
+    }
+  }
+}
+
 export default defineConfig(({ mode }) => {
   const buildConfig = createBuildConfig(mode)
 
@@ -134,12 +154,14 @@ export default defineConfig(({ mode }) => {
       },
       define: buildConfig.defines,
       worker: {
-        format: 'es'
+        format: 'es',
+        plugins: () => [sharedDictionary()]
       },
       optimizeDeps: {
         include: ['pdfjs-dist', 'pdfjs-dist/build/pdf.worker.mjs']
       },
       plugins: [
+        sharedDictionary(),
         hostedWebBase(mode),
         react(),
         tailwindcss(),

@@ -1,21 +1,24 @@
-import { lazy, Suspense } from 'react'
+import { Suspense } from 'react'
+import { lazyPage } from '@renderer/lib/lazy-page'
 import { createHashRouter, Navigate } from 'react-router-dom'
 import Layout from '@renderer/components/Control/Layout'
 import ControlAppShell from '@renderer/components/Control/ControlAppShell'
 import RouteError from '@renderer/components/RouteError'
 import { isOnboarded } from '@renderer/lib/onboarding'
+import MediaWorkspacePage from '@renderer/pages/MediaWorkspacePage'
 import WelcomePage from '@renderer/pages/WelcomePage'
 
-const CameraWorkspacePage = lazy(() => import('@renderer/pages/CameraWorkspacePage'))
-const BulletinsPage = lazy(() => import('@renderer/pages/BulletinsPage'))
-const MusicPage = lazy(() => import('@renderer/pages/MusicPage'))
-const TimerPage = lazy(() => import('@renderer/pages/TimerPage'))
-const BiblePage = lazy(() => import('@renderer/pages/BiblePage'))
-const FilesPage = lazy(() => import('@renderer/pages/FilesPage'))
-const MediaWorkspacePage = lazy(() => import('@renderer/pages/MediaWorkspacePage'))
-const PresentationWorkspacePage = lazy(() => import('@renderer/pages/PresentationWorkspacePage'))
-const FavoritesPage = lazy(() => import('@renderer/pages/FavoritesPage'))
-const TrashPage = lazy(() => import('@renderer/pages/TrashPage'))
+const CameraWorkspacePage = lazyPage(() => import('@renderer/pages/CameraWorkspacePage'))
+const BulletinsPage = lazyPage(() => import('@renderer/pages/BulletinsPage'))
+const MusicPage = lazyPage(() => import('@renderer/pages/MusicPage'))
+const TimerPage = lazyPage(() => import('@renderer/pages/TimerPage'))
+const BiblePage = lazyPage(() => import('@renderer/pages/BiblePage'))
+const FilesPage = lazyPage(() => import('@renderer/pages/FilesPage'))
+const PresentationWorkspacePage = lazyPage(
+  () => import('@renderer/pages/PresentationWorkspacePage')
+)
+const FavoritesPage = lazyPage(() => import('@renderer/pages/FavoritesPage'))
+const TrashPage = lazyPage(() => import('@renderer/pages/TrashPage'))
 
 // eslint-disable-next-line react-refresh/only-export-components
 function OnboardingGuard({ children }: { children: React.JSX.Element }): React.JSX.Element {
@@ -110,11 +113,7 @@ const controlRoutes = [
       },
       {
         path: 'media',
-        element: (
-          <Suspense fallback={null}>
-            <MediaWorkspacePage />
-          </Suspense>
-        ),
+        element: <MediaWorkspacePage />,
         ErrorBoundary: RouteError
       },
       {

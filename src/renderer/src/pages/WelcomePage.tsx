@@ -103,9 +103,12 @@ export default function WelcomePage(): React.JSX.Element {
           </Select>
         </div>
 
-        <Button variant="primary" className="w-full" onPress={handleConfirm}>
-          {t('welcome.confirm')}
-        </Button>
+        <div className="space-y-2">
+          <p className="text-center text-sm text-foreground/80">{t('welcome.projectionHint')}</p>
+          <Button variant="primary" className="w-full" onPress={handleConfirm}>
+            {t('welcome.confirm')}
+          </Button>
+        </div>
       </div>
     </div>
   )

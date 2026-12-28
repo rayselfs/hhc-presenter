@@ -58,7 +58,9 @@ test('a local copy keeps its bytes when the sync cache is replaced and removed',
     .click()
   await expect(page.getByText('Snapshot source', { exact: true })).toBeVisible()
   await page.keyboard.press('ControlOrMeta+v')
-  await expect(page.getByText('Snapshot.txt', { exact: true })).toBeVisible()
+  await expect(
+    page.locator('[data-item-id]').getByText('Snapshot.txt', { exact: true })
+  ).toBeVisible()
   const content = await page.evaluate(async () => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
       const request = indexedDB.open('hhc-file-explorer')

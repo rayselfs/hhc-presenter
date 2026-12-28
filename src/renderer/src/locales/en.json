@@ -1,5 +1,8 @@
 {
   "bulletinPresentation": {
+    "page": "Full page",
+    "width": "Fit width",
+    "reading": "Reading",
     "grid": "Page overview",
     "zoom": "Text size",
     "note": "Highlight mode",
@@ -13,6 +16,12 @@
     "description": "A projection system designed for church services."
   },
   "nav": {
+    "signIn": "Sign in to access this section.",
+    "checking": "Checking access…",
+    "offline": "Cannot verify access. Check your connection.",
+    "noCloudAccess": "Ask an administrator for cloud access.",
+    "noEditions": "No bulletin editions are available for this account.",
+    "weeklyUnavailable": "Cannot check bulletin access. Try again later.",
     "bulletins": "Bulletins",
     "cloudFiles": "Cloud documents",
     "sharedFiles": "Shared with me",
@@ -24,6 +33,9 @@
     "trash": "TRASH"
   },
   "bulletins": {
+    "preview": "Preview",
+    "present": "Present",
+    "interrupted": "Connection interrupted. Retrying access…",
     "updated": "This issue changed. Choose an issue from the refreshed list.",
     "search": "Search issue, title or date",
     "accessError": "Checking bulletin access failed.",
@@ -39,6 +51,7 @@
     "children": "Children"
   },
   "welcome": {
+    "projectionHint": "Starting a countdown will try to open the projection window.",
     "title": "Welcome to HHC Presenter",
     "subtitle": "Let's set up your preferences",
     "language": "Language",
@@ -46,6 +59,16 @@
     "confirm": "Get Started"
   },
   "timer": {
+    "bothLabel": "Countdown and clock",
+    "modeHint": "Use the left and right arrows to change mode",
+    "startProjection": "Start countdown and try to project",
+    "resumeProjection": "Resume countdown and try to project",
+    "startStopwatchProjection": "Start stopwatch and try to project",
+    "resumeStopwatchProjection": "Resume stopwatch and try to project",
+    "takeover": "Returning to Timer switches the projection.",
+    "presetRemoved": "Removed {{time}}",
+    "plusSeconds": "Add {{seconds}} seconds",
+    "subtractSeconds": "Subtract {{seconds}} seconds",
     "title": "TIMER",
     "mode": {
       "timer": "Timer",
@@ -110,6 +133,7 @@
       "selectBook": "Select a book to view verses"
     },
     "selector": {
+      "choosePassage": "Choose book and chapter",
       "title": "Select Passage",
       "selectVersion": "Select Bible version",
       "bookAbbr": "B",
@@ -164,7 +188,7 @@
     },
     "errors": {
       "loadFailed": "Failed to load",
-      "retry": "Retry",
+      "retry": "Reload Bible text",
       "apiUnreachable": "API unreachable"
     },
     "chapterUnit": {
@@ -440,6 +464,23 @@
     "audioFile": "{{ext}} Audio"
   },
   "fileExplorer": {
+    "catalogError": "Could not load the file list.",
+    "searchSummary": "“{{query}}” · {{count}} of {{total}}",
+    "moreResults": "Show more results",
+    "trashAction": "Move to trash",
+    "trashTitle": "Move {{count}} item(s) to trash?",
+    "trashDetails": "Review {{count}} item(s)",
+    "trashRetention": "You can restore these items from Trash for {{days}} days.",
+    "trashManual": "Items stay in Trash until you permanently delete them.",
+    "trashCloud": "This change syncs across devices. Cloud retention applies.",
+    "unavailable": "This item is no longer available. Check its location and permissions.",
+    "transferSummary": "{{folder}} · {{done}} of {{total}} completed · {{failed}} failed · {{skipped}} skipped",
+    "trashChanged": "The item or its location changed. Refresh and confirm again.",
+    "transferResume": "Resume unfinished items",
+    "transferRetry": "Retry failed items",
+    "scanIncomplete": "Scan incomplete. Previous entries were kept. Check folder access and try again.",
+    "refreshCounts": "{{changed}} changed · {{queued}} queued · {{downloaded}} downloaded · {{failed}} failed · {{disabled}} unavailable",
+    "refreshIdle": "No changes",
     "copyIntoSelf": "Cannot copy a folder into itself or a subfolder",
     "title": "FILES",
     "search": {
@@ -479,10 +520,11 @@
       "path": "Path"
     },
     "empty": {
+      "choose": "Choose files",
       "line": "No LINE group files available to sync yet",
       "lastCheck": "Last successful check · {{value}}",
       "title": "No files yet",
-      "description": "Upload files to get started"
+      "description": " or drag them here"
     },
     "sort": {
       "title": "Sort",
@@ -518,6 +560,11 @@
       "permanentDelete": "Delete Permanently"
     },
     "presenter": {
+      "endAndReturn": "End projection and return",
+      "backToFiles": "Back to files",
+      "backToEditor": "Back to editor",
+      "notSent": "Projection failed. Preview only.",
+      "nextFile": "Next file",
       "skippedItems": "{{count}} skipped",
       "readinessSummary": "{{ready}} ready, {{preparing}} preparing, {{unsupported}} unsupported, {{missing}} missing, {{failed}} failed",
       "readinessIssues": "Readiness issues",
@@ -532,13 +579,24 @@
       "addRepairedItem": "Add to playlist",
       "readinessReasonFallback": "Check the source or open Recovery Center.",
       "pendingItems": "{{count}} items need attention",
+      "volume": "Volume",
+      "mute": "Mute",
+      "unmute": "Unmute",
+      "seek": "Playback position",
+      "networkReadiness": "{{local}} local · {{remote}} need network and access checks",
+      "readinessReason": { "auth-required": "Check your account and access." },
       "projectionStatus": {
         "preparing": "Preparing projection",
-        "ready": "Projection confirmed",
+        "ready": "Now showing",
         "failed": "Projection failed — retry available"
       },
       "retryProjection": "Retry projection",
       "projectionFailure": {
+        "auth-required": "Check your account and access.",
+        "network-error": "Network interrupted. Reconnect and retry.",
+        "unsupported-format": "Unsupported format. Convert the file and retry.",
+        "buffer-timeout": "Buffering timed out. Check the connection and retry.",
+        "play-rejected": "Playback was blocked. Allow playback and retry.",
         "source-unavailable": "Source unavailable. Check the connection or restore the file, then retry.",
         "decode-failed": "Unable to load or decode this file. Retry, or import a valid copy.",
         "render-failed": "Unable to render this document. Retry, or export a new copy."
@@ -645,6 +703,7 @@
     }
   },
   "presentationWorkspace": {
+    "selectTextForFont": "Select text to format",
     "importOriginalKept": "Open the original PPTX to view it; the source file has not been changed.",
     "importErrors": {
       "invalid-package": "The PowerPoint package is invalid, encrypted, macro-enabled or exceeds the import limits.",
@@ -929,6 +988,19 @@
     "incompatibleShapePaste": "These shapes cannot be pasted into this presentation yet."
   },
   "projection": {
+    "end": "Stop projection",
+    "connecting": "Connecting…",
+    "pending": "Awaiting confirmation",
+    "unavailable": "Output unavailable",
+    "localTimer": "Local countdown is running",
+    "localStopwatch": "Local stopwatch is running",
+    "source": {
+      "timer": "Timer",
+      "bible": "Scripture",
+      "media": "Media",
+      "camera": "Capture",
+      "bulletin": "Bulletin"
+    },
     "startButton": "Start projection",
     "stopButton": "Stop projection",
     "closeTitle": "Stop Projection",
@@ -1209,6 +1281,15 @@
     }
   },
   "error": {
+    "startup": "Could not start Presenter.",
+    "module": "This page could not load. Check your connection and try again.",
+    "page": "This page could not be displayed.",
+    "notFound": "Page not found. Check the address.",
+    "offline": "You are offline. Reconnect and try again.",
+    "copy": "Copy diagnostics",
+    "copied": "Diagnostics copied.",
+    "copyManually": "Select and copy the diagnostic text above.",
+    "back": "Return to a safe page",
     "somethingWentWrong": "Something went wrong",
     "tryAgain": "Try again",
     "pageError": "Page Error"
@@ -1240,8 +1321,12 @@
     "reminderAutoDisabled": "Reminder disabled — duration is shorter than reminder time"
   },
   "shortcuts": {
+    "presentationFocus": "In input fields, Save and both Present shortcuts apply. While editing slide text, use Ctrl/⌘ + B, I or U for formatting. Shortcuts pause during IME composition and in dialogs.",
+    "editFocus": "In file and Bible folders, outside text fields and dialogs. Available actions depend on the selection and permissions.",
+    "musicFocus": "Once audio is enabled or switching outputs, emergency stop works across workspaces, including text fields and dialogs.",
     "title": "Keyboard Shortcuts",
     "sections": {
+      "presentation": "Slides",
       "projection": "Projection",
       "bible": "Bible",
       "timer": "Timer",
@@ -1287,6 +1372,7 @@
       "start_from_current": "Start from current item"
     },
     "edit": {
+      "escape": "Clear selection",
       "copy": "Copy",
       "cut": "Cut",
       "paste": "Paste",
@@ -1308,7 +1394,7 @@
   "favorites": {
     "empty": {
       "title": "No favorites yet",
-      "description": "Right-click a folder to add it to Favorites"
+      "description": "Select the star on a folder or right-click it and choose Add to Favorites."
     }
   },
   "trash": {
@@ -1317,6 +1403,10 @@
       "description": "Deleted files and folders will appear here"
     },
     "permanentDeleteTitle": "Delete Permanently?",
+    "descendants": "Selected local folders contain {{count}} entries ({{size}} MiB before deduplication).",
+    "changed": "Trash changed. Review the updated selection.",
+    "selectionScope": "Local items {{local}} · Cloud items on all devices {{cloud}}.",
+    "cloudIncomplete": "Cloud deletions ({{confirmed}} confirmed, {{unconfirmed}} unconfirmed). Local selection kept ({{local}}). Sync and review your selection before retrying.",
     "permanentDeleteDescription": "This action cannot be undone.",
     "emptyTrash": "Empty Trash",
     "restoreNameConflictTitle": "Rename before restoring",
@@ -1352,12 +1442,15 @@
     "videoCancelKeepsCache": "Cancels projection preparation. Background playback cache may still finish.",
     "videoPreviewUnavailable": "Video playback is shown on the projection display; this is a poster preview.",
     "videoLivePreview": "Live projection preview",
+    "videoEnded": "Playback ended",
     "videoLivePreviewWaiting": "Waiting for a live frame",
     "videoLivePreviewFailed": "Live preview is temporarily unavailable. Retrying…",
     "previewUnavailable": "Operator preview unavailable",
     "retryPreview": "Retry preview"
   },
   "camera": {
+    "connecting": "Connecting…",
+    "disconnected": "Source disconnected",
     "resetTitle": "Reset framing?",
     "resetBody": "Position and zoom will return to their defaults.",
     "title": "Video Capture",
@@ -1394,6 +1487,8 @@
     "shareSource": "Choose what to share…"
   },
   "personalShare": {
+    "pending": "You can share this folder once it has synced.",
+    "readOnly": "Give read-only access to “{{name}}” and its contents to",
     "title": "Share {{name}}",
     "share": "Share folder",
     "email": "HHC account email",
@@ -1407,6 +1502,10 @@
     "leaveConfirm": "Remove this folder from Shared with me? Downloaded local copies will also be removed."
   },
   "personalCloud": {
+    "loginRequired": "Sign in to access these files.",
+    "permissionRequired": "Access is restricted. Contact the owner.",
+    "loadFailed": "Unable to refresh the files. Check your connection.",
+    "noCache": "No offline files available.",
     "title": "Cloud folder",
     "idle": "Preparing cloud folder",
     "pending": "Saved locally, pending sync",
@@ -1504,7 +1603,7 @@
     "listenLabel": "Listen for Scripture",
     "settings": "Speech settings",
     "loadingBible": "Loading translation…",
-    "retryBible": "Retry",
+    "retrySpeech": "Reconnect speech",
     "waiting": "Listening for a reference…",
     "preview": "Select to preview",
     "missingDevice": "Selected microphone unavailable",
@@ -1544,6 +1643,11 @@
     "keyFailed": "Check the key format and secure storage availability."
   },
   "music": {
+    "idle": "Nothing playing",
+    "queued": "Queued",
+    "playingNow": "Playing",
+    "muted": "Muted",
+    "paused": "Paused",
     "inputDevice": "Audio input device",
     "systemInput": "System microphone",
     "inputLevel": "Input level (dBFS)",

@@ -34,6 +34,15 @@ const props = {
 }
 
 describe('PresentationHomeRibbon', () => {
+  it('explains disabled formatting in place until text is selected', () => {
+    const view = render(<PresentationHomeRibbon {...props} disabled />)
+    expect(screen.getByText('Select text to format')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Increase font size' })).toBeDisabled()
+    view.rerender(<PresentationHomeRibbon {...props} />)
+    expect(screen.queryByText('Select text to format')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Increase font size' })).toBeEnabled()
+  })
+
   it('keeps the PowerPoint-like font and paragraph controls in one ribbon', () => {
     render(<PresentationHomeRibbon {...props} />)
 

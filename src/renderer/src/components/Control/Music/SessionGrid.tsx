@@ -113,6 +113,7 @@ export default function SessionGrid({
         <button
           className="mp-trackstop"
           aria-label={tr('stop') + ' ' + stripName(i)}
+          title={tr('stop') + ' ' + stripName(i) + ' · Enter / Space'}
           key={i}
           onClick={() => engine.stopChannel(i)}
         >
@@ -124,7 +125,12 @@ export default function SessionGrid({
           )}
         </button>
       ))}
-      <button className="mp-trackstop" onClick={() => engine.stopChannel()}>
+      <button
+        className="mp-trackstop"
+        aria-label={tr('stop') + ' Pad'}
+        title={tr('stop') + ' Pad · Enter / Space'}
+        onClick={() => engine.stopChannel()}
+      >
         <Square size={9} fill="currentColor" />
         Pad
       </button>

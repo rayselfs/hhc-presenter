@@ -107,15 +107,26 @@ export function PresentationSessionRegistryProvider({
         const { document, revision } = await loadEditablePresentationSnapshot(item)
         if (!isPersonalRecordVisible(item)) throw new Error('Personal account changed')
         if (item.parentId === PRESENTATION_DRAFT_PARENT) draftIdsRef.current.add(item.id)
+        let sourceBlobId = getBlobId(item)
         const session = createPresentationEditorSession({
           initialDocument: document,
           initialRevision: revision,
-          persist: (request) =>
-            persistEditablePresentationRevision({
+          persist: async (request) => {
+            const result = await persistEditablePresentationRevision({
               ...request,
               itemId: item.id,
-              sourceBlobId: getBlobId(item)
-            }),
+              sourceBlobId
+            })
+            if (result.detached) {
+              sourceBlobId = getBlobId(result.detached)
+              sessionItemsRef.current.set(item.id, result.detached)
+              usePresentationWorkspaceStore.getState().updateEditorMetadata(item.id, {
+                url: result.detached.url,
+                size: result.detached.size
+              })
+            }
+            return result
+          },
           refreshThumbnail: refreshEditablePresentationThumbnail
         })
         sessionsRef.current.set(item.id, session)

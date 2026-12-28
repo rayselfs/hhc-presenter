@@ -1,4 +1,12 @@
-import type { BulletinBlock, BulletinPage } from './bulletin-reader'
+import {
+  isPaperBox,
+  isPaperSize,
+  isPaperType,
+  isFontRole,
+  type BulletinBlock,
+  type BulletinPage,
+  type BulletinFragment
+} from './bulletin-reader'
 
 export interface WeeklyEdition {
   series: 'general' | 'children'
@@ -13,6 +21,7 @@ export interface WeeklyIssue extends WeeklyEdition {
   title: string
 }
 export interface WeeklyDocument {
+  validUntil?: number
   pages: BulletinPage[]
   traceCode: string
 }
@@ -228,16 +237,17 @@ export function createWeeklyClient(
 // Non-interactive paper decorations are omitted from the operator's reading order.
 const fixedLabels: Record<string, [string, string]> = {
   masthead: ['哈利路亞家教會 週報', '哈利路亚家教会 周报'],
-  welcomeLabel: ['Welcome', 'Welcome'],
-  worshipLabel: ['Worship', 'Worship'],
-  workLabel: ['Work', 'Work'],
-  wordLabel: ['Word', 'Word'],
+  welcomeLabel: ['一、Welcome', '一、Welcome'],
+  worshipLabel: ['二、Worship', '二、Worship'],
+  workLabel: ['三、Work', '三、Work'],
+  wordLabel: ['四、Word', '四、Word'],
   verseLabel: ['本週金句', '本周金句'],
   hymnLabel: ['小組詩歌', '小组诗歌'],
   summaryLabel: ['信息摘要', '信息摘要'],
   announcementsLabel: ['家教會公佈欄', '家教会公布栏'],
   prayersLabel: ['得勝與代求', '得胜与代求'],
   titleLabel: ['本週靈糧主題', '本周灵粮主题'],
+  speakerSeparator: ['～', '～'],
   speakerLabel: ['講員', '讲员'],
   bodySpeakerLabel: ['講員', '讲员'],
   transcriberLabel: ['謄修', '誊修'],
@@ -253,14 +263,43 @@ const fixedLabels: Record<string, [string, string]> = {
     '坚持理想：宣教主导、灵恩神学、团队事奉、门徒训练'
   ]
 }
+function paperBox(value: unknown): BulletinBlock['box'] {
+  if (!isPaperBox(value)) return
+  const { x, y, width, height } = value
+  return { x, y, width, height }
+}
+
+function typography(input: unknown, slot: Record<string, unknown>): BulletinBlock['typography'] {
+  if (!input) return
+  const style = object(input)
+  const sourceLine = slot.sourceLine === true
+  const candidate = {
+    fontSize: style.fontSize,
+    lineHeight: sourceLine ? style.fontSize : style.lineHeight,
+    letterSpacing: style.letterSpacing ?? 0,
+    align: sourceLine ? 'left' : (style.align ?? 'left'),
+    indent: sourceLine ? 0 : (style.indent ?? 0),
+    firstLineIndent: sourceLine || slot.continuationOf ? 0 : (style.firstLineIndent ?? 0),
+    spaceBefore: sourceLine || slot.continuationOf ? 0 : (style.spaceBefore ?? 0),
+    spaceAfter: sourceLine ? 0 : (style.spaceAfter ?? 0),
+    sourceLine
+  }
+  return isPaperType(candidate) ? candidate : undefined
+}
+
 function fixedText(
   element: string,
   metadata: Record<string, unknown>,
   snapshot: Record<string, unknown>,
   locale: WeeklyEdition['locale']
 ): string {
-  if (element === 'title' || element === 'subtitle' || element === 'date')
-    return string(metadata[element])
+  if (element === 'date') {
+    const value = string(metadata.date)
+    const date = new Date(value + 'T00:00:00Z')
+    if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value) return value
+    return date.toUTCString().slice(8, 11) + '.' + date.getUTCDate() + '.' + date.getUTCFullYear()
+  }
+  if (element === 'title' || element === 'subtitle') return string(metadata[element])
   if (element === 'issueNumber') return '第' + integer(metadata.issueNumber, 1) + '期'
   const label = fixedLabels[element]?.[locale === 'zh-Hans' ? 1 : 0] ?? ''
   if (element.startsWith('vision') && typeof snapshot[element] === 'string' && label)
@@ -300,38 +339,82 @@ export function parseWeeklyDocument(
   )
   const metadata = object(doc.canonicalMetadata)
   const snapshot = content.templateSnapshot ? object(content.templateSnapshot) : {}
-  const sentences = new Map<string, { text: string[]; kind: BulletinBlock['kind'] }>()
+  const sentences = new Map<
+    string,
+    { length: number; spans: BulletinFragment[]; kind: BulletinBlock['kind']; style: unknown }
+  >()
   const pictures: Record<string, unknown>[] = []
-  function index(node: unknown, kind: BulletinBlock['kind']): void {
+  const topics = new Set(array(content.topicBlockIds ?? []))
+  const stanzas = new Set<string>()
+  function index(node: unknown, kind: BulletinBlock['kind'] | 'scripture'): void {
     if (Array.isArray(node)) {
       node.forEach((child) => index(child, kind))
       return
     }
     if (node === null || typeof node !== 'object') return
     const item = object(node)
+    if (kind === 'lyrics' && Array.isArray(item.sections)) {
+      for (const section of item.sections.slice(1)) {
+        const lines = array(object(section).lines)
+        if (lines.length) stanzas.add(string(object(lines[0]).id))
+      }
+    }
     if (Array.isArray(item.sentences)) {
+      const source = item.sentences[0]?.source
+      if (source?.framedTopic === true) topics.add(item.id)
       for (const raw of item.sentences) {
         const sentence = object(raw)
         const key = string(sentence.id)
         requireValue(!sentences.has(key))
+        let length = 0
+        const parts = array(sentence.spans).map(object)
+        const scripture =
+          item.scriptureQuote === true ||
+          kind === 'scripture' ||
+          (parts.some((s) => s.fontRole === 'scripture') &&
+            parts.every((s) =>
+              ['scripture', 'emphasis', 'reference', 'symbol'].includes(String(s.fontRole))
+            ))
+        const spans = parts.map((span) => {
+          const text = string(span.text)
+          const start = length
+          length += Array.from(text).length
+          const role =
+            span.fontRole === 'body' && (item.scriptureQuote === true || kind === 'scripture')
+              ? 'scripture'
+              : span.fontRole
+          return {
+            text,
+            start,
+            sentenceId: key,
+            ...((scripture && role === 'emphasis') || (kind === 'scripture' && role === 'reference')
+              ? { readingScripture: true }
+              : {}),
+            ...(isFontRole(role) && role !== 'body' ? { role } : {}),
+            ...(typeof span.fontSize === 'number' && span.fontSize >= 1 && span.fontSize <= 300
+              ? { fontSize: span.fontSize }
+              : {})
+          }
+        })
         sentences.set(key, {
-          text: Array.from(
-            array(sentence.spans)
-              .map((span) => string(object(span).text))
-              .join('')
-          ),
-          kind
+          length,
+          spans,
+          style: item.style,
+          kind: kind === 'scripture' ? 'paragraph' : kind
         })
       }
       return
     }
     for (const [key, child] of Object.entries(item)) {
       if (key === 'illustrations') pictures.push(...array(child).map(object))
-      else index(child, key === 'title' ? 'heading' : kind)
+      else index(child, key === 'title' ? 'heading' : key === 'weeklyVerses' ? 'scripture' : kind)
     }
   }
-  for (const comp of array(content.components).map(object))
+  const componentTypes = new Map<unknown, unknown>()
+  for (const comp of array(content.components).map(object)) {
+    if (typeof comp.id === 'string') componentTypes.set(comp.id, comp.type)
     index(comp, comp.type === 'hymnLyrics' ? 'lyrics' : 'paragraph')
+  }
   const layouts = array(manifest.pages).map(object)
   const pages = array(content.pages).map((page, index): BulletinPage => {
     const pageId = string(object(page).id)
@@ -347,8 +430,16 @@ export function parseWeeklyDocument(
     for (const raw of array(layout.fixedSlots ?? [])) {
       const element = string(object(raw).element)
       const text = fixedText(element, metadata, snapshot, issue.locale)
-      if (text) {
+      const decoration = ['topRule', 'footerRule'].includes(element)
+        ? 'rule'
+        : element.endsWith('Frame')
+          ? 'frame'
+          : undefined
+      if (text || decoration) {
         blocks.push({
+          decoration,
+          box: paperBox(object(raw).box),
+          typography: typography(object(raw).style, object(raw)),
           id: string(object(raw).id),
           kind: 'heading',
           fragments: [{ sentenceId: 'canonical-' + element, start: 0, text: String(text) }]
@@ -358,24 +449,75 @@ export function parseWeeklyDocument(
     const slots = array(layout.slots).map(object)
     for (const slot of slots) {
       let kind: BulletinBlock['kind']
-      const fragments = array(slot.fragments).map((raw) => {
+      let style: unknown
+      const fragments = array(slot.fragments).flatMap((raw) => {
         const fragment = object(raw)
         const sentenceId = string(fragment.sentenceId)
         const sentence = sentences.get(sentenceId)
         requireValue(sentence)
         const start = integer(fragment.start)
         const end = integer(fragment.end, 1)
-        requireValue(end > start && end <= sentence.text.length)
+        requireValue(end > start && end <= sentence.length)
         kind = sentence.kind
-        return { sentenceId, start, text: sentence.text.slice(start, end).join('') }
+        style = sentence.style
+        return sentence.spans.flatMap((span) => {
+          const from = Math.max(start, span.start)
+          if (span.start >= end) return []
+          const text = Array.from(span.text)
+            .slice(from - span.start, end - span.start)
+            .join('')
+          return text ? [{ ...span, start: from, text }] : []
+        })
       })
-      blocks.push({ id: string(slot.id), kind, fragments })
+      const component = componentTypes.get(slot.componentId)
+      let readingRole: BulletinBlock['readingRole']
+      if (component === 'announcements' || component === 'victoriesAndPrayers')
+        readingRole = 'plain'
+      else if (component === 'bodySection' && topics.has(slot.blockId)) readingRole = 'framed'
+      else if (typeof slot.blockId === 'string' && stanzas.delete(slot.blockId))
+        readingRole = 'stanza'
+      blocks.push({
+        id: string(slot.id),
+        ...(readingRole ? { readingRole } : {}),
+        ...(typeof slot.blockId === 'string' ? { sourceBlockId: slot.blockId } : {}),
+        kind,
+        fragments,
+        box: paperBox(slot.box),
+        typography: typography(style, slot),
+        ...(slot.sourceLine || slot.continuationOf
+          ? { readingTypography: typography(style, {}) }
+          : {})
+      })
     }
+    // Slot order follows each song down the column, including titles and song numbers.
+    // The final announcement can continue inside the printed prayer frame.
+    const songSlots = new Set(
+      slots.filter((s) => componentTypes.get(s.componentId) === 'hymnLyrics').map((s) => s.id)
+    )
+    const songs = blocks.filter((block) => songSlots.has(block.id))
     blocks.sort((a, b) => {
       const left = positions.get(a.id)!
       const right = positions.get(b.id)!
       return left.y - right.y || left.x - right.x
     })
+    let songIndex = 0
+    blocks.forEach((block, i) => {
+      if (songSlots.has(block.id)) blocks[i] = songs[songIndex++]
+    })
+    const prayer = slots.find(
+      (slot) => componentTypes.get(slot.componentId) === 'victoriesAndPrayers'
+    )
+    const heading = blocks.findIndex(
+      (block) => block.fragments[0]?.sentenceId === 'canonical-prayersLabel'
+    )
+    if (prayer && heading >= 0) {
+      const [title] = blocks.splice(heading, 1)
+      blocks.splice(
+        blocks.findIndex((block) => block.id === prayer.id),
+        0,
+        title
+      )
+    }
     for (const picture of pictures.filter((pic) => pic.pageId === pageId)) {
       const png = string(picture.png)
       requireValue(png.length <= 2796204 && /^iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(png))
@@ -383,6 +525,7 @@ export function parseWeeklyDocument(
       const blockIndex = blocks.findIndex((block) => block.id === afterSlot?.id)
       blocks.splice(blockIndex < 0 ? blocks.length : blockIndex + 1, 0, {
         id: string(picture.id),
+        box: paperBox(picture.box),
         fragments: [],
         image: { src: 'data:image/png;base64,' + png, alt: string(picture.alt) }
       })
@@ -390,12 +533,24 @@ export function parseWeeklyDocument(
     let label = '第 ' + index + (issue.locale === 'zh-Hans' ? ' 页' : ' 頁')
     if (index === 0) label = '封面'
     else if (index === layouts.length - 1) label = '封底'
-    return { id: pageId, label, blocks }
+    const paper = {
+      width: object(page).width,
+      height: object(page).height,
+      locale: issue.locale,
+      version: manifest.rendererVersion
+    }
+    if (
+      isPaperSize(paper) &&
+      blocks.length &&
+      blocks.every((block) => block.box && (block.typography || block.image || block.decoration))
+    )
+      return { id: pageId, label, blocks, paper }
+    return { id: pageId, label, blocks, locale: issue.locale }
   })
   requireValue(
     pages.length > 0 &&
       pages.length === layouts.length &&
       new Set(pages.map((page) => page.id)).size === pages.length
   )
-  return { traceCode, pages }
+  return { traceCode, pages, validUntil: until }
 }

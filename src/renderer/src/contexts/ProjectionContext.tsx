@@ -126,9 +126,11 @@ function getReadyVlcItemId(coordinator: ProjectionSessionCoordinator): string | 
     : null
 }
 
-function usesDocumentRenderStatus(mimeType: string | undefined): boolean {
+function usesRenderStatus(mimeType: string | undefined): boolean {
   return Boolean(
     mimeType?.startsWith('image/') ||
+    mimeType?.startsWith('video/') ||
+    mimeType?.startsWith('audio/') ||
     mimeType === 'application/pdf' ||
     isPresentationMimeType(mimeType)
   )
@@ -145,6 +147,8 @@ export function ProjectionProvider({ children }: { children: React.ReactNode }):
   const coordinatorRef = useRef<ProjectionSessionCoordinator | null>(null)
   const projectionWindowRef = useRef<Window | null>(null)
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const missedPongs = useRef(0)
+  const [unresponsive, setUnresponsive] = useState(false)
   const browserGenerationRef = useRef(0)
   const isProjectionOpenRef = useRef(false)
 
@@ -191,10 +195,15 @@ export function ProjectionProvider({ children }: { children: React.ReactNode }):
 
   const startPolling = useCallback((): void => {
     if (pollTimerRef.current) return
+    missedPongs.current = 0
+    setUnresponsive(false)
     pollTimerRef.current = setInterval(() => {
-      if (projectionWindowRef.current?.closed) endBrowserSession()
+      if (projectionWindowRef.current?.closed) return endBrowserSession()
+      if (getCoordinator().getRecoveryState().status !== 'ready') return
+      if (missedPongs.current++ >= 4) setUnresponsive(true)
+      getAdapter(adapterRef, browserSessionId).send('__system:ping', null)
     }, 1000)
-  }, [endBrowserSession])
+  }, [browserSessionId, endBrowserSession, getCoordinator])
 
   useEffect(() => {
     const adapter = getAdapter(adapterRef, browserSessionId)
@@ -207,7 +216,7 @@ export function ProjectionProvider({ children }: { children: React.ReactNode }):
       if (
         renderSnapshot?.owner === 'media' &&
         show &&
-        usesDocumentRenderStatus(show.mimeType) &&
+        usesRenderStatus(show.mimeType) &&
         show.contentRevision !== undefined
       ) {
         if (
@@ -266,7 +275,7 @@ export function ProjectionProvider({ children }: { children: React.ReactNode }):
         snapshot?.showDefault ||
         snapshot?.isBlackout ||
         snapshot?.owner !== 'media' ||
-        !usesDocumentRenderStatus(show?.mimeType) ||
+        !usesRenderStatus(show?.mimeType) ||
         show?.itemId !== data.itemId ||
         show.blobId !== data.blobId ||
         show.contentRevision !== data.contentRevision ||
@@ -280,6 +289,26 @@ export function ProjectionProvider({ children }: { children: React.ReactNode }):
       const state = useMediaProjectionStore.getState()
       if (state.currentItem()?.id !== data.itemId) return
       const current = state.typeStates.video
+      const renderStatus = state.projectionRenderStatus
+      if (
+        renderStatus?.itemId === data.itemId &&
+        renderStatus.contentRevision === data.contentRevision &&
+        data.phase !== 'preparing' &&
+        coordinator.getSnapshot()?.media.show?.playbackMode === 'vlc-embedded'
+      )
+        useMediaProjectionStore.setState({
+          projectionRenderStatus: { ...renderStatus, status: 'ready', reason: undefined }
+        })
+      if (
+        data.volume !== undefined &&
+        Number.isFinite(data.volume) &&
+        data.volume >= 0 &&
+        data.volume <= 1
+      )
+        useMediaProjectionStore.setState({
+          outputVolume: data.volume,
+          ...(data.volume > 0 ? { lastAudibleVolume: data.volume } : {})
+        })
       state.setTypeState('video', {
         phase: data.phase,
         preparationPhase: data.preparationPhase,
@@ -289,7 +318,7 @@ export function ProjectionProvider({ children }: { children: React.ReactNode }):
         currentTime: data.currentTime,
         duration: data.duration,
         seekable: data.seekable,
-        volume: data.volume
+        volume: data.volume ?? current?.volume
       })
     })
 
@@ -408,6 +437,11 @@ export function ProjectionProvider({ children }: { children: React.ReactNode }):
       const unsubscribeVlcFailure = window.api.projectionVlc.onFailure((failure) => {
         const vlcItemId = getReadyVlcItemId(coordinator)
         if (!vlcItemId || (failure.itemId && failure.itemId !== vlcItemId)) return
+        const status = useMediaProjectionStore.getState().projectionRenderStatus
+        if (status?.itemId === vlcItemId)
+          useMediaProjectionStore.setState({
+            projectionRenderStatus: { ...status, status: 'failed', reason: 'decode-failed' }
+          })
         setVlcFailure(failure)
       })
       const unsubscribeVlcStarted = window.api.projectionVlc.onStarted((generation, itemId) => {
@@ -443,7 +477,12 @@ export function ProjectionProvider({ children }: { children: React.ReactNode }):
       }
     }
 
-    const unsubscribePong = adapter.on('__system:pong', () => updateOpen(true))
+    const unsubscribePong = adapter.on('__system:pong', () => {
+      if (!projectionWindowRef.current) return
+      missedPongs.current = 0
+      setUnresponsive(false)
+      updateOpen(true)
+    })
     const unsubscribeClosed = adapter.on('__system:closed', endBrowserSession)
     const handleBeforeUnload = (): void => {
       adapter.send('__system:close', null)
@@ -713,7 +752,7 @@ export function ProjectionProvider({ children }: { children: React.ReactNode }):
         : recovery.status === 'opening' || recovery.status === 'recovering'
           ? 'opening'
           : recovery.status === 'ready' && isProjectionOpen
-            ? projectionSnapshot && !projectionSnapshot.isBlackout
+            ? !unresponsive && projectionSnapshot && !projectionSnapshot.isBlackout
               ? 'projecting'
               : 'connected'
             : 'closed'
@@ -725,7 +764,7 @@ export function ProjectionProvider({ children }: { children: React.ReactNode }):
       isBlackout: projectionSnapshot?.isBlackout ?? false,
       failure: recovery.failure
     }
-  }, [isProjectionOpen, projectionSnapshot, recovery])
+  }, [isProjectionOpen, projectionSnapshot, recovery, unresponsive])
 
   const contextValue = useMemo(
     () => ({

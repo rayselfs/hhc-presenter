@@ -53,12 +53,17 @@ describe('TimerDisplay', () => {
         onTimeConfirm={vi.fn()}
       />
     )
-    expect(screen.getByRole('button', { name: 'timer.inputDialog.title' })).toBeInTheDocument()
+    expect(screen.getByText('05:00').closest('button')).toHaveAccessibleName(
+      'timer.inputDialog.title'
+    )
+    expect(
+      screen.getByText('05:00').closest('button')?.parentElement?.closest('[role=button], button')
+    ).toBeNull()
   })
 
   it('does not render digit as clickable when canEditTime is false', () => {
     render(<TimerDisplay phase="idle" mainDisplay="05:00" progress={1} />)
-    expect(screen.queryByRole('button', { name: /set timer duration/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
   })
 
   it('renders with custom size', () => {

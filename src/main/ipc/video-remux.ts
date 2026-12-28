@@ -1,3 +1,4 @@
+import { hasMatroskaIndex } from '../lib/matroska-index'
 import { readNativeSourceDeadline } from '../lib/native-source-policy'
 import { app } from 'electron'
 import type { VideoCacheUsage } from '../../shared/ipc-channels'
@@ -31,6 +32,25 @@ interface SourceState {
 
 const REMUX_TIMEOUT_MS = 30 * 60 * 1000
 const TEMP_MAX_AGE_MS = 24 * 60 * 60 * 1000
+let resetting = false
+
+export async function resetVideoStorage(clear: () => Promise<void>): Promise<void> {
+  if (resetting) throw new Error('Reset already in progress')
+  resetting = true
+  try {
+    for (const state of states.values()) {
+      state.generation++
+      state.controller?.abort()
+    }
+    await Promise.all(Array.from(states.values(), (state) => state.tail))
+    if (playbackSources.size) throw new Error('Stop playback before clearing data')
+    await clear()
+    states.clear()
+  } finally {
+    resetting = false
+  }
+}
+
 const states = new Map<string, SourceState>()
 const playbackSources = new Map<string, number>()
 
@@ -181,8 +201,13 @@ async function ensureRemux(
   onPhase?: (phase: 'inspection' | 'remux') => void
 ): Promise<string> {
   onPhase?.('inspection')
+  const generation = state.generation
   const sourcePath = await getReadableNativeFilePath(sourceFileId)
+  const direct = await hasMatroskaIndex(sourcePath)
+  if (resetting || generation !== state.generation) throw new Error('source-replaced')
+  if (direct) return getReadableNativeFilePath(sourceFileId)
   const identity = await sourceIdentity(sourceFileId)
+  if (resetting || generation !== state.generation) throw new Error('source-replaced')
   await fs.mkdir(cacheDir(), { recursive: true })
   const reusable = await readReusableCache(sourceFileId, identity)
   if (reusable) return reusable
@@ -194,7 +219,7 @@ async function ensureRemux(
 
   const runtime = resolveFfmpegRuntime()
   if (runtime.status !== 'ready' || !runtime.path) throw new Error('runtime-missing')
-  const generation = state.generation
+  if (resetting) throw new Error('Storage reset in progress')
   const controller = new AbortController()
   state.controller = controller
   const { output, sidecar } = paths(sourceFileId)
@@ -291,6 +316,7 @@ export async function resolveVideoPlaybackPath(
 ): Promise<string> {
   if (!isValidNativeFileId(sourceFileId)) return Promise.reject(new Error('Invalid native file id'))
   await readNativeSourceDeadline(sourceFileId)
+  if (resetting) throw new Error('Storage reset in progress')
   if (variant === 'source') return getReadableNativeFilePath(sourceFileId)
   const state = stateFor(sourceFileId)
   if (state.ensure) {
@@ -313,6 +339,7 @@ export async function resolveVideoPlaybackPath(
 export function mutateVideoSource<T>(sourceFileId: string, mutation: () => Promise<T>): Promise<T> {
   if (!isValidNativeFileId(sourceFileId)) return Promise.reject(new Error('Invalid native file id'))
   const state = stateFor(sourceFileId)
+  if (resetting) return Promise.reject(new Error('Storage reset in progress'))
   state.generation += 1
   state.controller?.abort()
   state.ensure = null

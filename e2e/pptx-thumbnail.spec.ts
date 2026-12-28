@@ -1,3 +1,4 @@
+import { closePackaged } from './helpers/packaged-app'
 import { _electron as electron, expect, test, type Page } from '@playwright/test'
 import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -10,7 +11,10 @@ test('imports a real PPTX as one editable deck with a cover thumbnail', async ({
   await page.goto('/#/files')
 
   const fixture = resolve('src/renderer/src/lib/__fixtures__/pptx/text-placeholder-layout.pptx')
-  await page.locator('input[type="file"]:not([webkitdirectory])').first().setInputFiles(fixture)
+  await page
+    .locator('input[type="file"][multiple]:not([webkitdirectory])')
+    .first()
+    .setInputFiles(fixture)
 
   await expect(page.getByText('text-placeholder-layout.lpdeck', { exact: true })).toBeVisible()
   await expect(page.getByText('text-placeholder-layout.pptx', { exact: true })).toHaveCount(0)
@@ -36,7 +40,7 @@ async function themeStyleSmoke(
 ): Promise<void> {
   await page.goto(page.url().replace(/#.*$/, '#/files'))
   await page
-    .locator('input[type="file"]:not([webkitdirectory])')
+    .locator('input[type="file"][multiple]:not([webkitdirectory])')
     .first()
     .setInputFiles(resolve('src/renderer/src/lib/__fixtures__/pptx/' + fixture.name + '.pptx'))
   await page.getByText(fixture.name + '.lpdeck', { exact: true }).click({ button: 'right' })
@@ -103,13 +107,7 @@ test('Electron theme solid styles survive import, reopen and projection', async 
       await themeStyleSmoke(page, () => app.waitForEvent('window'), fixture)
     expect(errors).toEqual([])
   } finally {
-    const exited = new Promise<void>((resolve) => app.process().once('exit', () => resolve()))
-    await app
-      .evaluate(({ app }) => app.exit(0))
-      .catch((error: unknown) => {
-        if (!(error instanceof Error) || !/closed/i.test(error.message)) throw error
-      })
-    await exited
+    await closePackaged(app)
     await rm(userDataPath, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 })

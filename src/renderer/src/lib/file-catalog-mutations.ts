@@ -1,3 +1,4 @@
+import { assertTrashTarget, type TrashTarget } from './explorer-trash-target'
 import { publishCatalogDeletion } from './file-catalog-events'
 import {
   FOLDER_DURATION_MS,
@@ -172,6 +173,9 @@ export async function restoreLocalCatalogEntry(
       ...record,
       ...(name ? { name: name.trim() } : {}),
       ...(!('type' in record) ? { isFavorited: false } : {}),
+      ...(record.expiresAt != null && record.expiresAt <= Date.now()
+        ? { expiresAt: parentId === 'file-root' ? Date.now() + FOLDER_DURATION_MS['1day'] : null }
+        : {}),
       parentId,
       deletedAt: undefined,
       originalParentId: undefined
@@ -359,7 +363,8 @@ export async function createLocalCatalogFolder(
 
 export async function softDeleteLocalCatalogEntry(
   kind: 'folder' | 'file',
-  id: string
+  id: string,
+  expected?: TrashTarget
 ): Promise<{ folders: FolderRecord[]; items: FileItemRecord[] }> {
   const db = await openFileExplorerDB()
   const tx = db.transaction(['folder-items', 'folder-records', 'catalog-deletions'], 'readwrite')
@@ -378,6 +383,7 @@ export async function softDeleteLocalCatalogEntry(
       throw new Error('Trash source is unavailable')
     const folders = await tx.objectStore('folder-records').getAll()
     const byId = Object.fromEntries(folders.map((folder) => [folder.id, folder]))
+    if (expected) await assertTrashTarget(expected, record, (id) => byId[id])
     if (isFolderReadOnlyBySyncLink(kind === 'folder' ? id : record.parentId, byId))
       throw new Error('Trash source is read-only')
     let ancestor: string | null = id
@@ -495,6 +501,16 @@ export async function moveLocalCatalogEntry(
       return record as FolderRecord | FileItemRecord
     }
     const siblings = kind === 'folder' ? folders : await tx.objectStore('folder-items').getAll()
+    if (
+      'name' in record &&
+      hasNameConflict(
+        record.name,
+        siblings
+          .filter((entry) => entry.parentId === parentId && !entry.deletedAt && isVisible(entry))
+          .flatMap((entry) => ('name' in entry ? [entry.name] : []))
+      )
+    )
+      throw new Error('Move name already exists')
     const sortIndex = siblings.filter(
       (entry) => entry.parentId === parentId && !entry.deletedAt && isVisible(entry)
     ).length

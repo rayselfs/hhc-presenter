@@ -166,6 +166,7 @@ function setRemoteDesktopEngineItem(): FileItemRecord {
 
 beforeEach(() => {
   resetMediaProjectionPreflightForTests()
+  useMediaProjectionStore.setState({ sourceTransition: null, projectionRenderStatus: null })
   vi.clearAllMocks()
   registryMocks.get.mockReset()
   registryMocks.finalizeAndFlush.mockReset()
@@ -459,6 +460,95 @@ describe('media projection sync', () => {
     vi.useRealTimers()
   })
 
+  it('keeps A controllable through B failure, reuses a successful retry and discards stale B after C', async () => {
+    const auth = {
+      getSession: () => ({ userId: 'user-1', displayName: 'Ada', roles: [] }),
+      getAccessToken: vi.fn(),
+      refreshAfterUnauthorized: vi.fn(),
+      endSession: vi.fn()
+    }
+    const files = ['a', 'b', 'c'].map((id) => makeFile(id, id + '.mp4', 'video/mp4'))
+    const remote = {
+      providerConnectionId: 'hhc-line:user-1',
+      remoteItemId: 'asset-b',
+      rootRemoteFolderId: 'root'
+    }
+    useMediaProjectionStore.setState({
+      playlist: files,
+      typeStates: { video: { currentTime: 600, isPlaying: true, volume: 0.2 } },
+      outputVolume: 0.2,
+      snapshot: {
+        id: 'test',
+        createdAt: 1,
+        entries: files.map((item, index) => ({
+          index,
+          itemId: item.id,
+          blobId: item.id,
+          name: item.name,
+          mimeType: item.mimeType,
+          sourceUrl: item.url,
+          remoteItem: item.id === 'b' ? remote : undefined
+        }))
+      }
+    })
+    renderSync({ auth })
+    remoteMocks.prepare.mockRejectedValueOnce(new HhcAssetApiError('retryable', 503))
+    await act(async () => {
+      await useMediaProjectionStore.getState().next()
+    })
+    expect(useMediaProjectionStore.getState().currentItem()?.id).toBe('a')
+    expect(useMediaProjectionStore.getState().typeStates.video?.currentTime).toBe(600)
+    expect(useMediaProjectionStore.getState().sourceTransition).toMatchObject({
+      itemId: 'b',
+      status: 'failed'
+    })
+    expect(mockProject).not.toHaveBeenCalled()
+    const pending = deferred<unknown>()
+    remoteMocks.prepare.mockReturnValueOnce(pending.promise)
+    const second = useMediaProjectionStore.getState().jumpTo(1)
+    await waitFor(() => expect(remoteMocks.prepare).toHaveBeenCalledTimes(2))
+    expect(useMediaProjectionStore.getState().currentItem()?.id).toBe('a')
+    expect(useMediaProjectionStore.getState().sourceTransition).toMatchObject({
+      itemId: 'b',
+      status: 'preparing'
+    })
+    await act(async () => {
+      await useMediaProjectionStore.getState().jumpTo(2)
+    })
+    const source = {
+      ...remote,
+      source: {
+        kind: 'ticket',
+        url: 'https://example.org/content',
+        etag: '1',
+        expiresAt: Date.now() + 60000
+      }
+    }
+    await act(async () => {
+      pending.resolve(source)
+      await second
+    })
+    expect(useMediaProjectionStore.getState().currentItem()?.id).toBe('c')
+    expect(useMediaProjectionStore.getState().sourceTransition).toBeNull()
+    expect(mockProject).toHaveBeenCalledWith(
+      'file:show',
+      expect.objectContaining({ itemId: 'c', initialVolume: 0.2 })
+    )
+    expect(mockProject).not.toHaveBeenCalledWith(
+      'file:show',
+      expect.objectContaining({ itemId: 'b' })
+    )
+    remoteMocks.prepare.mockResolvedValueOnce(source)
+    await act(async () => {
+      await useMediaProjectionStore.getState().prev()
+    })
+    expect(remoteMocks.prepare).toHaveBeenCalledTimes(3)
+    expect(mockProject).toHaveBeenCalledWith(
+      'file:show',
+      expect.objectContaining({ itemId: 'b', streamUrl: source.source.url })
+    )
+  })
+
   it('keeps the current source on retryable renewal failure and emits access-revoked only for 403', async () => {
     vi.useFakeTimers()
     const onAccessRevoked = vi.fn()
@@ -536,10 +626,14 @@ describe('media projection sync', () => {
         remoteItemId: 'asset-1'
       })
     )
-    act(() => {
-      void useMediaProjectionStore.getState().jumpTo(1)
+    await act(async () => {
+      await useMediaProjectionStore.getState().jumpTo(1)
     })
-    await act(async () => Promise.resolve())
+    expect(useMediaProjectionStore.getState().currentItem()?.id).toBe('a')
+    expect(useMediaProjectionStore.getState().sourceTransition).toMatchObject({
+      itemId: 'b',
+      status: 'failed'
+    })
     expect(onAccessRevoked).not.toHaveBeenCalled()
 
     remoteMocks.prepare.mockRejectedValueOnce(
@@ -548,10 +642,9 @@ describe('media projection sync', () => {
         remoteItemId: 'asset-1'
       })
     )
-    act(() => {
-      void useMediaProjectionStore.getState().jumpTo(0)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000)
     })
-    await act(async () => Promise.resolve())
     expect(onAccessRevoked).toHaveBeenCalledWith({
       providerConnectionId: 'hhc-line:user-1',
       remoteItemId: 'asset-1'
@@ -703,7 +796,7 @@ describe('media projection sync', () => {
     expect(onAccessRevoked).not.toHaveBeenCalled()
   })
 
-  it.each(['stop', 'account-switch', 'item-change', 'unmount'] as const)(
+  it.each(['stop', 'skip', 'account-switch', 'item-change', 'unmount'] as const)(
     'releases a native lease that resolves after %s without projecting it',
     async (transition) => {
       const pending = deferred<{
@@ -739,7 +832,9 @@ describe('media projection sync', () => {
 
       const rendered = renderHook(() => useMediaProjectionSync({ auth }))
       await waitFor(() => expect(remoteMocks.prepare).toHaveBeenCalledOnce())
-      if (transition === 'stop') {
+      if (transition === 'skip') {
+        act(() => useMediaProjectionStore.getState().endLiveSession())
+      } else if (transition === 'stop') {
         act(() => useMediaProjectionStore.setState({ isPresenting: false }))
       } else if (transition === 'account-switch') {
         sessionRef.current = { userId: 'user-2', displayName: 'Grace', roles: [] }
@@ -791,7 +886,11 @@ describe('media projection sync', () => {
         expect(releaseContentLease).toHaveBeenCalledOnce()
       })
       expect(mockStartProjection).not.toHaveBeenCalled()
-      expect(useMediaProjectionStore.getState().snapshot?.entries[0].sourceUrl).toBe('blob:remote')
+      if (transition === 'skip') expect(useMediaProjectionStore.getState().isPresenting).toBe(false)
+      else
+        expect(useMediaProjectionStore.getState().snapshot?.entries[0].sourceUrl).toBe(
+          'blob:remote'
+        )
       expect(clearContentLeases).not.toHaveBeenCalled()
     }
   )
@@ -846,6 +945,28 @@ describe('media projection sync', () => {
 
     await waitFor(() => expect(releaseContentLease).toHaveBeenCalledTimes(2))
   })
+
+  it.each(['personalOwnerId', 'sharedRecipientId'] as const)(
+    'drops cached playlist entries tagged with %s on account switch',
+    async (field) => {
+      let userId = 'user-1'
+      const auth = {
+        getSession: () => ({ userId, displayName: 'Reader', roles: [] }),
+        getAccessToken: vi.fn(),
+        refreshAfterUnauthorized: vi.fn(),
+        endSession: vi.fn()
+      }
+      useMediaProjectionStore.setState({
+        playlist: [makeFile('a', 'a.png'), { ...makeFile('b', 'b.png'), [field]: userId }]
+      })
+      const { rerender } = renderHook(() => useMediaProjectionSync({ auth }))
+      await act(async () => Promise.resolve())
+      userId = 'user-2'
+      rerender()
+      expect(useMediaProjectionStore.getState().playlist).toEqual([])
+      expect(mockStopProjection).toHaveBeenCalled()
+    }
+  )
 
   it('releases an Electron lease and stops presentation when the HHC session ends', async () => {
     const releaseContentLease = vi.fn(async () => undefined)

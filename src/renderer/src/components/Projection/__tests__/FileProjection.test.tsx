@@ -163,6 +163,98 @@ describe('FileProjection copied media identity', () => {
     }
   })
 
+  it.each([
+    ['audio/mpeg', 'audio'],
+    ['video/mp4', 'video']
+  ])(
+    'reports %s transport errors privately and confirms mute on the current element',
+    async (mimeType, tag) => {
+      const props = {
+        initialItemId: 'song',
+        initialBlobId: 'blob',
+        initialContentRevision: 42,
+        initialMimeType: mimeType,
+        initialStreamUrl: 'blob:song',
+        initialVolume: 0.2
+      }
+      const { container, rerender } = render(<FileProjection {...props} />)
+      const media = await waitFor(() => {
+        const element = container.querySelector<HTMLMediaElement>(tag)
+        expect(element).not.toBeNull()
+        return element!
+      })
+      Object.defineProperty(media, 'readyState', { configurable: true, value: 1 })
+      fireEvent.loadedMetadata(media)
+      expect(mockProjectionSend).toHaveBeenCalledWith(
+        'file:playback-state',
+        expect.objectContaining({ phase: 'preparing' })
+      )
+      expect(mockProjectionSend).not.toHaveBeenCalledWith(
+        'file:render-status',
+        expect.objectContaining({ status: 'ready' })
+      )
+      expect(media.volume).toBe(0.2)
+      rerender(
+        <FileProjection
+          {...props}
+          controlEvent={{ id: 1, data: { itemId: 'song', action: 'volume', value: 0 } }}
+        />
+      )
+      fireEvent.volumeChange(media)
+      expect(media.muted).toBe(true)
+      expect(mockProjectionSend).toHaveBeenCalledWith(
+        'file:playback-state',
+        expect.objectContaining({ volume: 0 })
+      )
+      vi.mocked(media.play).mockRejectedValueOnce(new DOMException('blocked', 'NotAllowedError'))
+      rerender(
+        <FileProjection
+          {...props}
+          controlEvent={{ id: 2, data: { itemId: 'song', action: 'play' } }}
+        />
+      )
+      await waitFor(() =>
+        expect(mockProjectionSend).toHaveBeenCalledWith(
+          'file:render-status',
+          expect.objectContaining({
+            status: 'failed',
+            reason: 'play-rejected',
+            contentRevision: 42
+          })
+        )
+      )
+      Object.defineProperty(media, 'readyState', { value: 3 })
+      fireEvent.loadedData(media)
+      fireEvent.canPlay(media)
+      expect(mockProjectionSend).not.toHaveBeenCalledWith(
+        'file:render-status',
+        expect.objectContaining({ status: 'ready' })
+      )
+      fireEvent.playing(media)
+      expect(mockProjectionSend).toHaveBeenCalledWith(
+        'file:render-status',
+        expect.objectContaining({ status: 'ready' })
+      )
+      for (const [code, reason] of [
+        [2, 'network-error'],
+        [3, 'decode-failed']
+      ] as const) {
+        Object.defineProperty(media, 'error', { configurable: true, value: { code } })
+        fireEvent.error(media)
+        expect(mockProjectionSend).toHaveBeenCalledWith(
+          'file:render-status',
+          expect.objectContaining({ status: 'failed', reason })
+        )
+      }
+      expect(container.textContent).toBe('')
+      if (tag === 'audio')
+        expect(mockProjectionSend).not.toHaveBeenCalledWith(
+          'file:playback-error',
+          expect.anything()
+        )
+    }
+  )
+
   it('reports decode errors once for the current load, excluding network and stale elements', async () => {
     mockGetFileSource.mockResolvedValue({ url: 'blob:video', revoke: vi.fn() })
     const props = {
@@ -688,6 +780,35 @@ describe('FileProjection copied media identity', () => {
     expect(video.currentTime).toBe(0)
   })
 
+  it('waits for the first decoded frame at the requested position before confirming projection', async () => {
+    const { container } = render(
+      <FileProjection
+        initialItemId="clip"
+        initialBlobId="source"
+        initialContentRevision={9}
+        initialMimeType="video/mp4"
+        initialStreamUrl="blob:clip"
+      />
+    )
+    await waitFor(() => expect(container.querySelector('video')).not.toBeNull())
+    const media = container.querySelector('video')!
+    Object.defineProperty(media, 'readyState', { configurable: true, value: 1 })
+    fireEvent.loadedMetadata(media)
+    Object.defineProperty(media, 'seeking', { configurable: true, value: true })
+    Object.defineProperty(media, 'readyState', { value: 2 })
+    fireEvent.loadedData(media)
+    expect(mockProjectionSend).not.toHaveBeenCalledWith(
+      'file:render-status',
+      expect.objectContaining({ status: 'ready' })
+    )
+    Object.defineProperty(media, 'seeking', { value: false })
+    fireEvent.seeked(media)
+    expect(mockProjectionSend).toHaveBeenCalledWith(
+      'file:render-status',
+      expect.objectContaining({ status: 'ready', contentRevision: 9 })
+    )
+  })
+
   it('reports video playback state from the projection video element', async () => {
     const { container } = render(
       <FileProjection
@@ -706,6 +827,7 @@ describe('FileProjection copied media identity', () => {
       return element!
     })
     Object.defineProperty(video, 'duration', { configurable: true, value: 100 })
+    Object.defineProperty(video, 'readyState', { value: 2 })
     video.currentTime = 12
 
     fireEvent.timeUpdate(video)

@@ -1,5 +1,6 @@
 import { invalidateSyncRefresh, withSyncConnectionMutation } from './sync-refresh-lifetime'
 import type { FolderRecord } from '@shared/types/folder'
+import { listResourceCleanupRecords, retryResourceCleanup } from './resource-cleanup-journal'
 import { isElectron } from './env'
 import {
   cleanupFileResources,
@@ -71,6 +72,16 @@ async function listTombstonesForScope(
       tombstone.providerConnectionId === providerConnectionId &&
       (!remoteItemIds || remoteItemIds.has(tombstone.remoteItemId))
   )
+}
+
+async function releaseUnlinkedBlobs(entries: SyncEntryRecord[]): Promise<void> {
+  const ids = new Set(entries.flatMap((entry) => (entry.blobId ? [entry.blobId] : [])))
+  if (!ids.size) return
+  // The first cleanup pass preserved these blobs until their sync references were removed.
+  const pending = (await listResourceCleanupRecords()).filter(
+    (record) => record.deleteBlobRecord && ids.has(record.blobId)
+  )
+  await Promise.allSettled(pending.map((record) => retryResourceCleanup(record.id)))
 }
 
 async function cleanupSyncFileResources(
@@ -156,6 +167,7 @@ async function runSyncConnectionUnlink(
     await deleteSyncCursorsByProviderConnection(providerConnectionId)
     await deleteSyncEntriesByProviderConnection(providerConnectionId)
     await deleteProviderConnection(providerConnectionId)
+    await releaseUnlinkedBlobs(entries)
     await deleteSyncTombstones(tombstones.map((record) => record.id))
 
     return {
@@ -235,6 +247,7 @@ async function runSyncRootUnlink(rootFolder: FolderRecord): Promise<UnlinkSyncCo
     )
     await deleteSyncCursor(syncLink.providerConnectionId, syncLink.remoteFolderId)
     await deleteSyncEntries(targetEntries.map((entry) => entry.id))
+    await releaseUnlinkedBlobs(targetEntries)
     await deleteSyncTombstones(tombstones.map((record) => record.id))
 
     return {
@@ -295,7 +308,26 @@ export async function convertSyncConnectionToNormalFolder(
 }
 
 export async function recoverPendingSyncResourceCleanups(): Promise<SyncResourceRecoveryResult> {
-  const tombstones = await listSyncTombstones()
+  const pending = await listSyncTombstones()
+  const tombstones: SyncTombstoneRecord[] = []
+  for (const record of pending) {
+    if (record.reason === 'remote-delete') {
+      const current = await getSyncEntryByRemoteItem(
+        record.providerConnectionId,
+        record.remoteItemId
+      )
+      if (
+        current &&
+        current.status !== 'deleted-pending-release' &&
+        ((record.itemId && record.itemId === current.itemId) ||
+          (record.folderId && record.folderId === current.folderId))
+      ) {
+        await deleteSyncTombstones([record.id])
+        continue
+      }
+    }
+    tombstones.push(record)
+  }
   if (tombstones.length === 0) {
     return {
       folderIds: [],
@@ -347,19 +379,20 @@ export async function removeRevokedSyncItem(
   connectionId: string,
   remoteItemId: string
 ): Promise<void> {
-  const entry = await getSyncEntryByRemoteItem(connectionId, remoteItemId)
-  if (!entry?.itemId) return
-  const tombstone = await putSyncTombstone({
-    providerConnectionId: connectionId,
-    remoteItemId,
-    itemId: entry.itemId,
-    blobId: entry.blobId,
-    reason: 'remote-delete'
+  await withSyncConnectionMutation(connectionId, async () => {
+    const entry = await getSyncEntryByRemoteItem(connectionId, remoteItemId)
+    if (!entry?.itemId) return
+    const tombstone = await putSyncTombstone({
+      providerConnectionId: connectionId,
+      remoteItemId,
+      itemId: entry.itemId,
+      blobId: entry.blobId,
+      reason: 'remote-delete'
+    })
+    // A download may report its own revocation; abort without waiting on that same task.
+    cancelSyncDownloads({ providerConnectionId: connectionId, remoteItemId })
+    const result = await cleanupSyncFileResources({ folderIds: [], itemIds: [entry.itemId] })
+    removeCleanedEntriesFromStore(result)
+    await deleteSyncTombstones([tombstone.id])
   })
-  // A download may report its own revocation; abort without waiting on that same task.
-  cancelSyncDownloads({ providerConnectionId: connectionId, remoteItemId })
-  const result = await cleanupSyncFileResources({ folderIds: [], itemIds: [entry.itemId] })
-  removeCleanedEntriesFromStore(result)
-  await deleteSyncEntries([entry.id])
-  await deleteSyncTombstones([tombstone.id])
 }

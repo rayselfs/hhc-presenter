@@ -48,6 +48,40 @@ export function canAccessPresentation(
   userId: string | undefined,
   catalog: { folders: Record<string, FolderRecord>; items: Record<string, AnyItemRecord> }
 ): boolean {
+  if (item.sharedRecipientId) {
+    const current = catalog.items[item.id]
+    if (
+      userId !== item.sharedRecipientId ||
+      current?.type !== 'file' ||
+      current.deletedAt ||
+      current.sharedRecipientId !== userId ||
+      current.url !== item.url ||
+      current.parentId !== item.parentId
+    )
+      return false
+    const visited = new Set<string>()
+    let folder: FolderRecord | undefined = catalog.folders[item.parentId]
+    while (
+      folder &&
+      !visited.has(folder.id) &&
+      !folder.deletedAt &&
+      folder.sharedRecipientId === userId
+    ) {
+      const link = folder.syncLink
+      if (
+        link &&
+        (link.providerType !== 'hhc-share' ||
+          link.providerConnectionId !== 'hhc-share:' + userId ||
+          (link.status !== undefined && link.status !== 'active') ||
+          (link.sourceControl && link.sourceControl.state !== 'active'))
+      )
+        return false
+      if (folder.parentId === 'hhc-share-root:' + userId) return link?.status === 'active'
+      visited.add(folder.id)
+      folder = folder.parentId ? catalog.folders[folder.parentId] : undefined
+    }
+    return false
+  }
   if (!isLinePresentation(item)) return true
   const root = catalog.folders[item.parentId]
   const current = catalog.items[item.id]
@@ -70,10 +104,13 @@ export function canAccessPresentation(
 }
 
 export function isPresentationWorkspaceItem(item: FileItemRecord): boolean {
-  // LINE decks are read-only. Play them like other media instead of opening the editor.
+  // Shared and LINE decks are read-only. Play them like other media instead of opening the editor.
   return (
     isPresentationItem(item) &&
-    !(isEditablePresentationMimeType(item.mimeType) && isLinePresentation(item))
+    !(
+      isEditablePresentationMimeType(item.mimeType) &&
+      (item.sharedRecipientId || isLinePresentation(item))
+    )
   )
 }
 

@@ -138,6 +138,19 @@ export default function MusicPage(): React.JSX.Element | null {
       else if (target.follow) delete target.follow[row]
     })
   if (!engine) return null
+  const muted = (channel: number, gain = 1): boolean =>
+    !config.master ||
+    !gain ||
+    !engine.isAudible(channel) ||
+    !(channel === 8 ? config.backing : config.channels[channel])
+  const backingPlaying = !!live.song && !live.paused
+  const activity = live.active.length
+    ? 'playingPads'
+    : backingPlaying
+      ? 'playingNow'
+      : live.scheduled
+        ? 'queued'
+        : 'idle'
   const ready = live.ready.includes('song:' + song.backing)
   const playing =
     !!live.song && live.owner === song.id && live.song === song.backing && !live.paused
@@ -635,7 +648,7 @@ export default function MusicPage(): React.JSX.Element | null {
         </aside>
         <div className="mp-workspace">
           <div className="mp-sub">
-            <b>{songName(songIndex)}</b>
+            <b title={songName(songIndex)}>{songName(songIndex)}</b>
             <select
               value={pageIndex}
               aria-label={tr('page')}
@@ -691,7 +704,7 @@ export default function MusicPage(): React.JSX.Element | null {
             ) : (
               <button
                 data-testid="music-enable"
-                className="mp-primary"
+                className="mp-primary mp-enable"
                 onClick={() => void engine.enable(useAudioPreferences.getState().output)}
               >
                 <Power size={14} />
@@ -818,8 +831,12 @@ export default function MusicPage(): React.JSX.Element | null {
             </>
           ) : (
             <>
-              <small>{tr('playing')}</small>
-              <b>{current || tr('none')}</b>
+              <small>
+                {tr('playing')}
+                {live.song && live.paused && ' · ' + tr('paused')}
+                {backingPlaying && muted(8) && ' · ' + tr('muted')}
+              </small>
+              <b>{current || (live.song ? tr('backing') : tr('none'))}</b>
               <small>{live.active.length} / 8 Pad</small>
             </>
           )}
@@ -937,15 +954,22 @@ export default function MusicPage(): React.JSX.Element | null {
             </>
           ) : (
             <>
-              <small>{tr('playingPads')}</small>
+              <small role="status">{tr(activity)}</small>
               <div className="mp-voices">
                 {live.active.map((v) => (
                   <button key={v.id} onClick={() => engine.stop(v.id)}>
                     <Square size={8} fill="currentColor" />
+                    {muted(v.channel ?? 0, v.gain) && <span>{tr('muted')}</span>}
                     {voiceLocation(v.id)} <b>{v.label}</b>
                   </button>
                 ))}
-                {!live.active.length && <span>{tr('none')}</span>}
+                {!live.active.length && backingPlaying && <b>{current || tr('backing')}</b>}
+                {live.scheduled && (
+                  <b>
+                    {activity !== 'queued' && tr('queued') + ' · '}
+                    {live.nextScene || live.queued.map((v) => v.label).join(', ') || tr('stop')}
+                  </b>
+                )}
               </div>
             </>
           )}

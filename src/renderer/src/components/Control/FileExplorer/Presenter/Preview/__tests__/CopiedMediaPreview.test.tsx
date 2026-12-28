@@ -517,6 +517,26 @@ describe('copied media preview identity', () => {
     expect(mockSendCommand).toHaveBeenCalledWith({ action: 'play', itemId: 'copy-id' })
   })
 
+  it('sends one native replay intent without a competing seek after VLC reaches the end', () => {
+    setVlcPlaybackMode()
+    storeState.typeStates.video = {
+      phase: 'ended',
+      hasStarted: true,
+      isPlaying: false,
+      isEnded: true,
+      currentTime: 100,
+      duration: 100,
+      seekable: true
+    }
+    render(<VideoPreview item={makeCopy('video/x-matroska', 'movie.mkv')} />)
+    expect(screen.getByText('presenter.videoEnded')).toBeVisible()
+    expect(screen.queryByRole('img', { hidden: true })).toBeNull()
+    act(() => {
+      window.dispatchEvent(new CustomEvent('media:togglePlay'))
+    })
+    expect(mockSendCommand.mock.calls).toEqual([[{ action: 'play', itemId: 'copy-id' }]])
+  })
+
   it('keeps VLC pause and seek projection-authoritative', async () => {
     setVlcPlaybackMode()
     storeState.typeStates.video = {
@@ -750,4 +770,61 @@ describe('copied media preview identity', () => {
     })
     expect(screen.getByAltText('copy.png')).toHaveAttribute('src', 'blob:retry-source')
   })
+})
+
+it('restores the last audible setting after zero and accepts a corrected projection volume', async () => {
+  const item = makeCopy('video/mp4', 'copy.mp4')
+  const { container, rerender } = render(<VideoPreview item={item} />)
+  await getLoadedVideo(container)
+  const range = screen.getByLabelText('fileExplorer.presenter.volume')
+  fireEvent.change(range, { target: { value: '0.2' } })
+  fireEvent.change(range, { target: { value: '0' } })
+  fireEvent.click(screen.getByLabelText('fileExplorer.presenter.unmute'))
+  expect(range).toHaveValue('0.2')
+  expect(mockSendCommand.mock.calls.map(([cmd]) => cmd.value)).toEqual([0.2, 0, 0.2])
+  storeState.typeStates.video = { volume: 0.2, duration: 100 }
+  rerender(<VideoPreview item={item} />)
+  storeState.typeStates.video = { volume: 0.35, duration: 100 }
+  rerender(<VideoPreview item={item} />)
+  expect(range).toHaveValue('0.35')
+})
+
+it('uses the live position on a renewed ticket even while preview metadata is stale', async () => {
+  const item = makeCopy('video/mp4', 'copy.mp4')
+  setRemoteSource('https://example.org/one')
+  storeState.typeStates.video = { duration: 900, currentTime: 600, seekable: true }
+  const { container, rerender } = render(<VideoPreview item={item} />)
+  await getLoadedVideo(container)
+  setRemoteSource('https://example.org/two')
+  rerender(<VideoPreview item={item} />)
+  const video = container.querySelector('video')!
+  expect(video.src).toBe('https://example.org/two')
+  video.currentTime = 0
+  fireEvent.loadedMetadata(video)
+  expect(video.currentTime).toBe(600)
+  seekRelative(5)
+  expect(mockSendCommand).toHaveBeenLastCalledWith({
+    action: 'seek',
+    itemId: 'copy-id',
+    value: 605
+  })
+})
+
+it('accumulates pending VLC seeks, clamps the end and discards unconfirmed requests', () => {
+  vi.useFakeTimers()
+  try {
+    setVlcPlaybackMode()
+    storeState.typeStates.video = { duration: 100, currentTime: 30, seekable: true }
+    const { container, unmount } = render(<VideoPreview item={makeCopy('video/mp4', 'copy.mp4')} />)
+    seekRelative(5)
+    seekRelative(5)
+    seekRelative(70)
+    expect(mockSendCommand.mock.calls.map(([cmd]) => cmd.value)).toEqual([35, 40, 100])
+    expect(container.querySelector('.video-seek-range')).toHaveValue('100')
+    act(() => vi.advanceTimersByTime(3100))
+    expect(container.querySelector('.video-seek-range')).toHaveValue('30')
+    unmount()
+  } finally {
+    vi.useRealTimers()
+  }
 })

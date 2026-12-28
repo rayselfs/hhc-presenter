@@ -58,14 +58,23 @@ export function reduceProjectionRenderState(
   if (action.type === 'replay') {
     const { generation, snapshot, pendingFileControls } = action.payload
     const confirmedMediaState = snapshot.media.state
+    // A rebuild can land between the user's EOF seek/play and the decoder's confirmation.
+    const resumeFromEnd = confirmedMediaState?.isEnded && pendingFileControls?.transport === 'play'
+    const pendingPosition = pendingFileControls?.seekSeconds ?? (resumeFromEnd ? 0 : undefined)
     const mediaReplayState =
       confirmedMediaState &&
       !confirmedMediaState.playlistEnded &&
       pendingFileControls?.itemId === confirmedMediaState.itemId
         ? {
             ...confirmedMediaState,
-            ...(pendingFileControls.seekSeconds !== undefined
-              ? { positionSeconds: pendingFileControls.seekSeconds }
+            ...(pendingPosition !== undefined
+              ? {
+                  positionSeconds: pendingPosition,
+                  isEnded:
+                    confirmedMediaState.isEnded &&
+                    confirmedMediaState.durationSeconds > 0 &&
+                    pendingPosition >= confirmedMediaState.durationSeconds
+                }
               : {}),
             ...(pendingFileControls.volume !== undefined
               ? { volume: pendingFileControls.volume }

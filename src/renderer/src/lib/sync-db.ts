@@ -334,12 +334,23 @@ export async function putSyncEntry(
     id?: string
     createdAt?: number
     updatedAt?: number
-  }
+  },
+  expected?: SyncEntryRecord
 ): Promise<SyncEntryRecord> {
   const db = await getSyncDB()
   const tx = db.transaction('sync-entries', 'readwrite')
   const remoteLookupKey = createRemoteKey(record.providerConnectionId, record.remoteItemId)
   const existing = await tx.store.index('by-remote-item').get(remoteLookupKey)
+  if (
+    expected &&
+    (existing?.id !== expected.id ||
+      existing.updatedAt !== expected.updatedAt ||
+      existing.status !== expected.status ||
+      existing.blobId !== expected.blobId)
+  ) {
+    await tx.done
+    throw new Error('Sync entry changed during cleanup')
+  }
   const now = Date.now()
   const value = {
     ...record,
@@ -479,6 +490,20 @@ export async function putSyncEntryPreference(
   return value
 }
 
+export async function listSyncOfflinePolicyOverrides(
+  providerConnectionId: string
+): Promise<Map<string, SyncOfflinePolicy>> {
+  const preferences = await (
+    await getSyncDB()
+  ).getAllFromIndex('sync-entry-preferences', 'by-provider-connection', providerConnectionId)
+  const policies = new Map<string, SyncOfflinePolicy>()
+  for (const preference of preferences) {
+    if (preference.offlinePolicyOverride)
+      policies.set(preference.remoteItemId, preference.offlinePolicyOverride)
+  }
+  return policies
+}
+
 export async function getSyncEntryPreference(
   providerConnectionId: string,
   remoteItemId: string
@@ -531,7 +556,28 @@ export async function putSyncTombstone(
     remoteLookupKey: createRemoteKey(record.providerConnectionId, record.remoteItemId),
     createdAt: record.createdAt ?? Date.now()
   } as SyncTombstoneRecord & { remoteLookupKey: string }
-  await (await getSyncDB()).put('sync-tombstones', value)
+  const db = await getSyncDB()
+  if (value.reason !== 'remote-delete') {
+    await db.put('sync-tombstones', value)
+    return value
+  }
+  // Recovery treats an active entry as a later reauthorization. Persist both changes together.
+  const tx = db.transaction(['sync-tombstones', 'sync-entries'], 'readwrite')
+  const entries = tx.objectStore('sync-entries')
+  const current = await entries.index('by-remote-item').get(value.remoteLookupKey)
+  const revoked =
+    current && current.itemId === value.itemId && current.folderId === value.folderId
+      ? { ...current, status: 'deleted-pending-release' as const, updatedAt: value.createdAt }
+      : undefined
+  await Promise.all([
+    tx.objectStore('sync-tombstones').put(value),
+    revoked && entries.put(revoked),
+    tx.done
+  ])
+  if (revoked) {
+    dispatchSyncEntryChanged(revoked)
+    dispatchRecoverySourceChanged()
+  }
   return value
 }
 
@@ -542,8 +588,27 @@ export async function listSyncTombstones(): Promise<SyncTombstoneRecord[]> {
 export async function deleteSyncTombstones(ids: string[]): Promise<void> {
   if (ids.length === 0) return
   const db = await getSyncDB()
-  const tx = db.transaction('sync-tombstones', 'readwrite')
-  await Promise.all(ids.map((id) => tx.store.delete(id)))
+  const tx = db.transaction(['sync-tombstones', 'sync-entries'], 'readwrite')
+  const tombstones = tx.objectStore('sync-tombstones')
+  const entries = tx.objectStore('sync-entries')
+  await Promise.all(
+    ids.map(async (id) => {
+      const record = await tombstones.get(id)
+      if (record?.reason === 'remote-delete') {
+        const current = await entries
+          .index('by-remote-item')
+          .get(createRemoteKey(record.providerConnectionId, record.remoteItemId))
+        if (
+          current?.status === 'deleted-pending-release' &&
+          record.itemId === current.itemId &&
+          record.folderId === current.folderId
+        ) {
+          await entries.delete(current.id)
+        }
+      }
+      await tombstones.delete(id)
+    })
+  )
   await tx.done
 }
 

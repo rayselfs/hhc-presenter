@@ -267,7 +267,8 @@ export default function PdfPreview({ item }: PdfPreviewProps): React.JSX.Element
         () => !cancelled
       )
         .then((sizes) => {
-          if (cancelled || !sizes) return
+          // A scroll made while PDF.js measures earlier pages supersedes the saved position.
+          if (cancelled || !sizes || scrollContainerRef.current?.scrollTop !== 0) return
           sizes.forEach((size, index) => {
             const canvas = scrollCanvasRefs.current[index]
             if (canvas) sizeScrollPage(canvas, size)
@@ -289,16 +290,41 @@ export default function PdfPreview({ item }: PdfPreviewProps): React.JSX.Element
     }
   }, [item.id, pdfDoc, pdfViewMode, pageCount])
 
+  const toggleViewMode = useCallback(() => {
+    const viewMode = pdfViewMode === 'slide' ? 'scroll' : 'slide'
+    const saved = useMediaProjectionStore.getState().typeStates.pdf
+    if (viewMode === 'scroll') {
+      const scrollPage =
+        saved?.itemId === item.id &&
+        Math.floor(saved.scrollPage ?? 0) === currentPageRef.current - 1
+          ? (saved.scrollPage ?? 0)
+          : currentPageRef.current - 1
+      setPdfState({ viewMode, scrollPage })
+      sendCommand({ action: 'pdfScroll', itemId: item.id, value: scrollPage })
+    } else {
+      const page = Math.floor(saved?.scrollPage ?? 0) + 1
+      selectPage(page)
+      setPdfState({ viewMode })
+    }
+    sendCommand({
+      action: 'pdfViewMode',
+      itemId: item.id,
+      value: viewMode === 'slide' ? 'single' : 'continuous'
+    })
+  }, [item.id, pdfViewMode, selectPage, sendCommand, setPdfState])
+
   useEffect(() => {
     const handleNext = (): void => selectPage(currentPageRef.current + 1)
     const handlePrev = (): void => selectPage(currentPageRef.current - 1)
+    window.addEventListener('media:pdfToggleViewMode', toggleViewMode)
     window.addEventListener('media:pdfNextPage', handleNext)
     window.addEventListener('media:pdfPrevPage', handlePrev)
     return () => {
+      window.removeEventListener('media:pdfToggleViewMode', toggleViewMode)
       window.removeEventListener('media:pdfNextPage', handleNext)
       window.removeEventListener('media:pdfPrevPage', handlePrev)
     }
-  }, [selectPage])
+  }, [selectPage, toggleViewMode])
 
   const handleScroll = useCallback(() => {
     if (rafRef.current !== null) return
@@ -378,10 +404,7 @@ export default function PdfPreview({ item }: PdfPreviewProps): React.JSX.Element
           <button
             aria-label={t('presenter.pdfSinglePage', 'Single page')}
             className="inline-flex items-center rounded-full p-2 pdf-sidebar-bg text-white/80 hover:text-white hover:bg-white/10 transition-colors"
-            onClick={() => {
-              setPdfState({ viewMode: 'slide' })
-              sendCommand({ action: 'pdfViewMode', itemId: item.id, value: 'single' })
-            }}
+            onClick={toggleViewMode}
           >
             <Maximize2 size={20} aria-hidden="true" />
           </button>
@@ -474,10 +497,7 @@ export default function PdfPreview({ item }: PdfPreviewProps): React.JSX.Element
             <button
               className="text-white/80 hover:text-white hover:bg-white/10 rounded-full p-1.5 transition-colors"
               aria-label={t('presenter.pdfContinuous', 'Continuous scrolling')}
-              onClick={() => {
-                setPdfState({ viewMode: 'scroll' })
-                sendCommand({ action: 'pdfViewMode', itemId: item.id, value: 'continuous' })
-              }}
+              onClick={toggleViewMode}
             >
               <AlignJustify size={20} aria-hidden="true" />
             </button>
@@ -531,10 +551,7 @@ export default function PdfPreview({ item }: PdfPreviewProps): React.JSX.Element
             <button
               className="text-white/80 hover:text-white hover:bg-white/10 rounded-full p-1.5 transition-colors"
               aria-label={t('presenter.pdfContinuous', 'Continuous scrolling')}
-              onClick={() => {
-                setPdfState({ viewMode: 'scroll' })
-                sendCommand({ action: 'pdfViewMode', itemId: item.id, value: 'continuous' })
-              }}
+              onClick={toggleViewMode}
             >
               <AlignJustify size={20} aria-hidden="true" />
             </button>

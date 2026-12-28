@@ -701,7 +701,8 @@ describe('editable presentation documents', () => {
     const afterDelete = await loadEditablePresentation({ ...source, name: 'Sunday' })
 
     expect(afterDelete.slides[slideId].elements[image.id]).toBeUndefined()
-    expect(afterDelete.assets[asset.id]).toEqual(asset)
+    expect(afterDelete.assets[asset.id]).toBeUndefined()
+    expect(reloaded.assets[asset.id]).toEqual(asset)
   })
 
   it('loads the source document ahead of a stale derived mirror', async () => {

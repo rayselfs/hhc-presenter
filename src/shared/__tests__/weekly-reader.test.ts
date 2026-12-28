@@ -1,3 +1,4 @@
+import { isBulletinView } from '../bulletin-projection'
 import webFixture from './fixtures/weekly-reader-hhc-web.json'
 import { createHash, webcrypto } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -90,6 +91,102 @@ function fixture(rendererVersion = 'v11'): {
 }
 describe('weekly reader contract', () => {
   afterEach(() => vi.unstubAllGlobals())
+  it('reads lyrics down each column and keeps a final announcement before prayers', () => {
+    const data = fixture('v13')
+    const slots = ['a', 'b', 'c', 'd', 'notice', 'prayer'].map((id, i) => ({
+      id,
+      componentId: i < 4 ? 'songs' : id,
+      blockId: id,
+      box: { x: i < 2 ? 0 : 0.6, y: i < 4 ? (i % 2) / 4 : i / 6 },
+      fragments: [{ sentenceId: id, start: 0, end: 1 }]
+    }))
+    data.document.content = {
+      schemaVersion: '1',
+      pages: [{ id: 'p' }],
+      layoutManifest: {
+        rendererVersion: 'v13',
+        pages: [
+          {
+            pageId: 'p',
+            slots,
+            fixedSlots: [{ id: 'heading', element: 'prayersLabel', box: { x: 0, y: 0.5 } }]
+          }
+        ]
+      },
+      components: [
+        {
+          id: 'songs',
+          type: 'hymnLyrics',
+          lines: slots.map(({ id }) => ({
+            id,
+            sentences: [{ id, spans: [{ text: id }] }]
+          }))
+        },
+        { id: 'prayer', type: 'victoriesAndPrayers' }
+      ]
+    }
+    expect(parseWeeklyDocument(data, issue, 'subject').pages[0].blocks.map((b) => b.id)).toEqual([
+      'a',
+      'b',
+      'c',
+      'd',
+      'notice',
+      'heading',
+      'prayer'
+    ])
+  })
+
+  it('preserves reading indents and scripture emphasis independently of paper lines', () => {
+    const data = fixture('v13')
+    const style = { fontSize: 16, lineHeight: 24, firstLineIndent: -1, indent: 2 }
+    const spans = [
+      { text: 'A', fontRole: 'emphasis' },
+      { text: 'B', fontRole: 'reference' }
+    ]
+    const slot = {
+      id: 'line',
+      sourceLine: true,
+      box: { x: 0, y: 0 },
+      fragments: [{ sentenceId: 's', start: 0, end: 2 }]
+    }
+    data.document.content = {
+      schemaVersion: '1',
+      pages: [{ id: 'p' }],
+      layoutManifest: { rendererVersion: 'v13', pages: [{ pageId: 'p', slots: [slot] }] },
+      components: [{ type: 'verses', weeklyVerses: [{ style, sentences: [{ id: 's', spans }] }] }]
+    }
+    const page = parseWeeklyDocument(data, issue, 'subject').pages[0]
+    const block = page.blocks[0]
+    expect(block.typography).toMatchObject({ indent: 0, firstLineIndent: 0 })
+    expect(block.readingTypography).toMatchObject(style)
+    expect(block.fragments).toMatchObject([
+      { role: 'emphasis', readingScripture: true },
+      { role: 'reference', readingScripture: true }
+    ])
+    const view = { page, traceCode: 'test', fontScale: 1, position: null, highlights: [] }
+    expect(isBulletinView(view)).toBe(true)
+    expect(
+      isBulletinView({ ...view, page: { ...page, blocks: [{ ...block, readingTypography: {} }] } })
+    ).toBe(false)
+    expect(
+      isBulletinView({
+        ...view,
+        page: {
+          ...page,
+          blocks: [{ ...block, fragments: [{ ...block.fragments[0], readingScripture: 'true' }] }]
+        }
+      })
+    ).toBe(false)
+  })
+
+  it('keeps the edition locale when paper styles are missing', () => {
+    const data = fixture()
+    data.document.contentLocale = data.access.contentLocale = 'zh-Hans'
+    const doc = parseWeeklyDocument(data, { ...issue, locale: 'zh-Hans' }, 'subject')
+    expect(doc.pages[1].paper).toBeUndefined()
+    expect(doc.pages[1].locale).toBe('zh-Hans')
+  })
+
   // hhc-web 07b9cb3c, src/features/weekly-reader/test-fixture.ts, readerFixture().
   it('reads the four published pages from the website golden fixture', () => {
     const document = webFixture.document
@@ -213,4 +310,68 @@ describe('weekly reader contract', () => {
     invalid.access.receiptId = ''
     expect(() => parseWeeklyDocument(invalid, issue, 'subject')).toThrow()
   })
+})
+
+it('carries topic, announcement and stanza roles across the projection boundary', () => {
+  const data = fixture('v13')
+  const block = (
+    id: string
+  ): { id: string; sentences: { id: string; spans: { text: string }[] }[] } => ({
+    id,
+    sentences: [{ id, spans: [{ text: 'AB' }] }]
+  })
+  const slots = ['topic', 'source', 'notice', 'first', 'second', 'second'].map((id, index) => ({
+    id: 'line-' + index,
+    componentId: index < 2 ? 'body' : index === 2 ? 'back' : 'songs',
+    blockId: id,
+    box: { x: 0, y: index / 10 },
+    fragments: [{ sentenceId: id, start: index === 5 ? 1 : 0, end: index === 5 ? 2 : 1 }]
+  }))
+  data.document.content = {
+    schemaVersion: '1',
+    pages: [{ id: 'p' }],
+    layoutManifest: { rendererVersion: 'v13', pages: [{ pageId: 'p', slots }] },
+    topicBlockIds: ['topic'],
+    components: [
+      {
+        type: 'bodySection',
+        id: 'body',
+        blocks: [
+          block('topic'),
+          {
+            id: 'source',
+            sentences: [
+              {
+                ...block('source').sentences[0],
+                source: { framedTopic: true }
+              }
+            ]
+          }
+        ]
+      },
+      { type: 'announcements', id: 'back', blocks: [block('notice')] },
+      {
+        type: 'hymnLyrics',
+        id: 'songs',
+        sections: [{ lines: [block('first')] }, { lines: [block('second')] }]
+      }
+    ]
+  }
+  const page = parseWeeklyDocument(data, issue, 'subject').pages[0]
+  expect(page.blocks.map((b) => b.readingRole)).toEqual([
+    'framed',
+    'framed',
+    'plain',
+    undefined,
+    'stanza',
+    undefined
+  ])
+  const view = { page, traceCode: 'test', fontScale: 1, position: null, highlights: [] }
+  expect(isBulletinView(view)).toBe(true)
+  expect(
+    isBulletinView({
+      ...view,
+      page: { ...page, blocks: [{ ...page.blocks[0], readingRole: 'unknown' }] }
+    })
+  ).toBe(false)
 })

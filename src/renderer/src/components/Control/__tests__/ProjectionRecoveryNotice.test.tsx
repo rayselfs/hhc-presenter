@@ -53,6 +53,27 @@ describe('ProjectionRecoveryNotice', () => {
     expect(container).toBeEmptyDOMElement()
   })
 
+  it('shows a confirmed source across pages and never treats a pending connection as projected', () => {
+    Object.assign(projectionMock, {
+      sessionSummary: { owner: 'bible', status: 'opening' },
+      getProjectionSnapshot: () => ({
+        owner: 'bible',
+        bible: { chapter: {} },
+        media: { show: null }
+      })
+    })
+    projectionMock.recovery = { status: 'opening', generation: 1, failure: null }
+    const { rerender } = render(<ProjectionRecoveryNotice inline />)
+    expect(screen.getByRole('status')).toHaveAccessibleName('Connecting…')
+    projectionMock.recovery = { status: 'ready', generation: 1, failure: null }
+    Object.assign(projectionMock, { sessionSummary: { owner: 'bible', status: 'projecting' } })
+    rerender(<ProjectionRecoveryNotice inline />)
+    expect(screen.getByRole('status')).toHaveAccessibleName('Scripture')
+    Object.assign(projectionMock, { sessionSummary: { owner: null, status: 'closed' } })
+    rerender(<ProjectionRecoveryNotice inline />)
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
   it('announces automatic recovery without offering a retry', () => {
     projectionMock.recovery = {
       status: 'recovering',

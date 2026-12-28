@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { Switch } from '@heroui/react/switch'
+import PresetChips from '@renderer/components/Control/Timer/PresetChips'
 import { Input } from '@heroui/react/input'
 import { ColorPicker } from '@heroui/react/color-picker'
 import { ColorSwatch } from '@heroui/react/color-swatch'
@@ -173,6 +174,10 @@ export default function TimerSettingsPanel({
 
   return (
     <div className="flex flex-col gap-2">
+      <div className="lg:hidden">
+        <p className="mb-2 text-sm">{t('timer.timerPresets')}</p>
+        <PresetChips />
+      </div>
       <div ref={focusSinkRef} tabIndex={-1} className="sr-only" />
       <div className="flex items-center gap-2 min-h-10">
         <Switch

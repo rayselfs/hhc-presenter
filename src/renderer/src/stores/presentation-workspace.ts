@@ -17,6 +17,7 @@ export interface PresentationWorkspaceDocument {
   openedAt: number
   isUnsaved?: boolean
   personalOwnerId?: string
+  sharedRecipientId?: string
   slideCount?: number
   saveStatus?: PresentationSaveStatus
   mirrorWarnings?: PresentationMirrorWarning[]
@@ -24,9 +25,11 @@ export interface PresentationWorkspaceDocument {
   canRedo?: boolean
 }
 
-type PresentationEditorMetadata = Pick<
-  PresentationWorkspaceDocument,
-  'saveStatus' | 'mirrorWarnings' | 'canUndo' | 'canRedo' | 'isUnsaved'
+type PresentationEditorMetadata = Partial<
+  Pick<
+    PresentationWorkspaceDocument,
+    'url' | 'size' | 'saveStatus' | 'mirrorWarnings' | 'canUndo' | 'canRedo' | 'isUnsaved'
+  >
 >
 
 interface PresentationWorkspaceState {
@@ -55,7 +58,8 @@ function toWorkspaceDocument(item: FileItemRecord): PresentationWorkspaceDocumen
     url: item.url,
     size: item.size,
     openedAt: Date.now(),
-    personalOwnerId: item.personalOwnerId
+    personalOwnerId: item.personalOwnerId,
+    sharedRecipientId: item.sharedRecipientId
   }
 }
 

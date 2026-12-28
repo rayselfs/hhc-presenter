@@ -1,5 +1,7 @@
 import { EVENTS } from '@renderer/config/events'
 import { useState, useEffect } from 'react'
+import { useProjection } from '@renderer/contexts/ProjectionContext'
+import { useHhcAuth } from '@renderer/contexts/HhcAuthContext'
 import { useWeeklyAccess } from '@renderer/stores/weekly-access'
 import { usePersonalSyncStore } from '@renderer/stores/personal-sync'
 import { useTranslation } from 'react-i18next'
@@ -65,9 +67,26 @@ export default function Sidebar(): React.JSX.Element {
   const { t } = useTranslation()
   const cloudOwnerId = usePersonalSyncStore((state) => state.activeOwnerId)
   const weekly = useWeeklyAccess()
+  const { isProjectionOpen, activeOwner } = useProjection()
+  const { status, session } = useHhcAuth()
+  const restricted = (to: string): string => {
+    if (status === 'anonymous') return t('nav.signIn')
+    if (status === 'loading') return t('nav.checking')
+    if (status === 'unavailable' || session?.permissionAvailability?.status === 'unavailable')
+      return t('nav.offline')
+    if (to !== '/bulletins') return t('nav.noCloudAccess')
+    if (weekly.status === 'idle') return t('nav.checking')
+    return t(weekly.status === 'ready' ? 'nav.noEditions' : 'nav.weeklyUnavailable')
+  }
   const mediaItems = MEDIA_SUB_ITEMS.map((item) =>
     item.to === '/cloud-files' || item.to === '/shared-files'
-      ? { ...item, disabled: !cloudOwnerId }
+      ? {
+          ...item,
+          disabled:
+            !cloudOwnerId ||
+            status === 'anonymous' ||
+            (status === 'authenticated' && session?.userId !== cloudOwnerId)
+        }
       : item.to === '/bulletins'
         ? { ...item, disabled: !weekly.editions.length }
         : item
@@ -107,17 +126,32 @@ export default function Sidebar(): React.JSX.Element {
         {topItems.map((item) => {
           const active = isActive(item.to)
           const Icon = item.icon
+          const hint =
+            item.to === '/timer' && !active && isProjectionOpen && activeOwner !== 'timer'
+              ? t('timer.takeover')
+              : undefined
           return (
             <li key={item.to}>
               <Link
                 to={item.to}
                 draggable={false}
                 aria-label={item.label}
+                aria-current={active ? 'page' : undefined}
+                title={hint}
+                aria-description={hint}
                 onClick={(event) => handleLinkClick(event, item.to)}
-                className={`flex cursor-default items-center gap-3 rounded-full px-3 py-2 max-lg:justify-center max-lg:px-2 ${active ? 'bg-accent text-accent-foreground' : 'text-muted hover:opacity-70'}`}
+                className={`group relative flex cursor-default items-center gap-3 rounded-full px-3 py-2 max-lg:justify-center max-lg:px-2 ${active ? 'bg-control-accent text-white' : 'text-muted hover:opacity-70'}`}
               >
                 <Icon className="size-5 shrink-0" />
                 <span className="max-lg:hidden">{item.label}</span>
+                {hint && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute left-full z-50 ml-2 hidden w-max max-w-56 rounded-lg bg-surface p-2 text-xs text-foreground shadow-md group-focus-visible:block"
+                  >
+                    {hint}
+                  </span>
+                )}
               </Link>
             </li>
           )
@@ -128,7 +162,9 @@ export default function Sidebar(): React.JSX.Element {
             <Dropdown.Root>
               <Dropdown.Trigger>
                 <div
-                  className={`flex w-full cursor-default items-center justify-center rounded-full px-2 py-2 ${activeSubItem ? 'bg-accent text-accent-foreground' : 'text-muted hover:opacity-70'}`}
+                  aria-label={t('nav.media')}
+                  aria-current={activeSubItem ? 'page' : undefined}
+                  className={`flex w-full cursor-default items-center justify-center rounded-full px-2 py-2 ${activeSubItem ? 'bg-control-accent text-white' : 'text-muted hover:opacity-70'}`}
                 >
                   <MediaGroupIcon className="size-5 shrink-0" />
                 </div>
@@ -143,7 +179,14 @@ export default function Sidebar(): React.JSX.Element {
                       className="data-[hovered=true]:bg-accent data-[hovered=true]:text-accent-foreground"
                     >
                       <Icon size={16} />
-                      {t(labelKey)}
+                      <span>
+                        {t(labelKey)}
+                        {disabled && (
+                          <small className="block max-w-52 whitespace-normal">
+                            {restricted(to)}
+                          </small>
+                        )}
+                      </span>
                     </Dropdown.Item>
                   ))}
                 </Dropdown.Menu>
@@ -173,20 +216,31 @@ export default function Sidebar(): React.JSX.Element {
                       <li key={to}>
                         <button
                           type="button"
-                          disabled
-                          className="flex w-full cursor-default items-center gap-3 rounded-full py-1.5 pl-7 pr-3 text-sm text-muted opacity-40"
+                          aria-disabled="true"
+                          aria-label={t(labelKey)}
+                          onClick={(event) => event.currentTarget.focus()}
+                          aria-describedby={`restricted-${labelKey}`}
+                          className="group relative flex w-full cursor-default items-center gap-3 rounded-full py-1.5 pl-7 pr-3 text-sm text-muted"
                         >
                           <Icon className="size-4 shrink-0" />
                           <span>{t(labelKey)}</span>
+                          <span
+                            role="tooltip"
+                            id={`restricted-${labelKey}`}
+                            className="absolute left-full z-50 ml-2 hidden w-max max-w-56 rounded-lg border border-border bg-surface px-3 py-2 text-left text-sm text-foreground shadow-lg group-hover:block group-focus:block"
+                          >
+                            {restricted(to)}
+                          </span>
                         </button>
                       </li>
                     ) : (
                       <li key={to}>
                         <Link
                           to={to}
+                          aria-current={isActive(to) ? 'page' : undefined}
                           draggable={false}
                           onClick={(event) => handleLinkClick(event, to)}
-                          className={`flex cursor-default items-center gap-3 rounded-full py-1.5 pl-7 pr-3 text-sm ${isActive(to) ? 'bg-accent text-accent-foreground' : 'text-muted hover:opacity-70'}`}
+                          className={`group relative flex cursor-default items-center gap-3 rounded-full py-1.5 pl-7 pr-3 text-sm ${isActive(to) ? 'bg-control-accent text-white' : 'text-muted hover:opacity-70'}`}
                         >
                           <Icon className="size-4 shrink-0" />
                           <span>{t(labelKey)}</span>

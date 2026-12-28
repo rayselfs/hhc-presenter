@@ -8,8 +8,6 @@ import type {
   ProjectionWindowState
 } from '@shared/projection-messages'
 
-let _cachedDisplay: Electron.Display | null | undefined = undefined
-
 function isInternalNavigation(currentValue: string, nextValue: string): boolean {
   try {
     const current = new URL(currentValue)
@@ -43,7 +41,9 @@ export class WindowManager {
     status: 'closed',
     reason: 'user-close'
   }
-  private projectionDisplayId = ''
+  private preferredDisplayId = ''
+  private projectionDisplayLayout = ''
+  private displayChangeTimer?: ReturnType<typeof setTimeout>
   private lastAutomaticRecoveryAt: number | null = null
   private closingProjectionWindows = new WeakSet<BrowserWindow>()
   private initializedProjectionWindows = new WeakSet<BrowserWindow>()
@@ -58,16 +58,24 @@ export class WindowManager {
     return WindowManager.instance
   }
 
-  private getExternalDisplay(): Electron.Display | undefined {
-    if (_cachedDisplay !== undefined) {
-      return _cachedDisplay === null ? undefined : _cachedDisplay
-    }
+  private displayLayout(target: Electron.Display): string {
+    return JSON.stringify([
+      target.id,
+      screen.getPrimaryDisplay().id,
+      target.bounds,
+      target.scaleFactor,
+      target.rotation
+    ])
+  }
 
-    const primaryId = screen.getPrimaryDisplay().id
-    const externalDisplay = screen.getAllDisplays().find((d) => d.id !== primaryId)
-    _cachedDisplay = externalDisplay ?? null
-
-    return externalDisplay
+  private readonly refreshProjectionDisplay = (): void => {
+    clearTimeout(this.displayChangeTimer)
+    this.displayChangeTimer = setTimeout(() => {
+      if (!this.projectionWindow || this.projectionWindow.isDestroyed()) return
+      const target = this.getProjectionDisplay(this.preferredDisplayId)
+      if (this.displayLayout(target) !== this.projectionDisplayLayout)
+        this.moveProjectionWindow(this.preferredDisplayId)
+    }, 250)
   }
 
   private getProjectionDisplay(displayId = ''): Electron.Display {
@@ -81,17 +89,14 @@ export class WindowManager {
       if (selected) return selected
     }
 
-    return this.getExternalDisplay() || primaryDisplay
+    return displays.find((display) => display.id !== primaryDisplay.id) ?? primaryDisplay
   }
 
   createMainWindow(): void {
     this.mainRendererGone = false
-    screen.on('display-added', () => {
-      _cachedDisplay = undefined
-    })
-    screen.on('display-removed', () => {
-      _cachedDisplay = undefined
-    })
+    screen.on('display-added', this.refreshProjectionDisplay)
+    screen.on('display-removed', this.refreshProjectionDisplay)
+    screen.on('display-metrics-changed', this.refreshProjectionDisplay)
 
     this.mainWindow = new BrowserWindow({
       width: 1200,
@@ -204,7 +209,8 @@ export class WindowManager {
     const hasSecondScreen = targetDisplay.id !== primaryDisplay.id
     const useMacSimpleFullscreen = process.platform === 'darwin' && hasSecondScreen
     const useWindowsNativeFullscreen = process.platform === 'win32' && hasSecondScreen
-    this.projectionDisplayId = String(targetDisplay.id)
+    this.projectionDisplayLayout = this.displayLayout(targetDisplay)
+    this.preferredDisplayId = displayId
     const windowGeneration = this.nextProjectionGeneration(
       reason === 'renderer-crash' ? 'recovering' : 'opening',
       reason
@@ -272,7 +278,7 @@ export class WindowManager {
       }
 
       this.lastAutomaticRecoveryAt = now
-      this.createProjectionWindow(this.projectionDisplayId, 'renderer-crash')
+      this.createProjectionWindow(this.preferredDisplayId, 'renderer-crash')
     })
 
     projectionWindow.once('ready-to-show', () => {
@@ -364,7 +370,7 @@ export class WindowManager {
       }
     }
     this.lastAutomaticRecoveryAt = null
-    const generation = this.createProjectionWindow(this.projectionDisplayId, 'created')
+    const generation = this.createProjectionWindow(this.preferredDisplayId, 'created')
     return { retried: true, generation }
   }
 
@@ -489,7 +495,12 @@ export class WindowManager {
       status: 'closed',
       reason: 'user-close'
     }
-    this.projectionDisplayId = ''
+    clearTimeout(this.displayChangeTimer)
+    screen.removeListener?.('display-added', this.refreshProjectionDisplay)
+    screen.removeListener?.('display-removed', this.refreshProjectionDisplay)
+    screen.removeListener?.('display-metrics-changed', this.refreshProjectionDisplay)
+    this.preferredDisplayId = ''
+    this.projectionDisplayLayout = ''
     this.lastAutomaticRecoveryAt = null
     this.closingProjectionWindows = new WeakSet<BrowserWindow>()
   }

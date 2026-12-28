@@ -133,6 +133,23 @@ describe('native file import', () => {
     await expect(getHandler('native-fs:clear-video-cache')(makeEvent())).resolves.toBeUndefined()
   })
 
+  it('copies large managed sources exclusively by ID with main-window authorization', async () => {
+    const target = '223e4567-e89b-12d3-a456-426614174000'
+    const copy = getHandler('native-fs:copy-file')
+    vi.mocked(BrowserWindow.fromWebContents).mockReturnValue(mockProjectionWindow as never)
+    await expect(copy(makeEvent(), validId, target)).rejects.toThrow('Unauthorized')
+    vi.mocked(BrowserWindow.fromWebContents).mockReturnValue(mockMainWindow as never)
+    await expect(copy(makeEvent(), validId, 'invalid')).rejects.toThrow('Invalid')
+    const size = 201 * 1024 * 1024
+    mockStat.mockResolvedValue({ size, isFile: () => true })
+    await expect(copy(makeEvent(), validId, target)).resolves.toEqual({ size })
+    expect(mockCopyFile).toHaveBeenCalledWith(
+      nativeFilePath,
+      getNativeFilePath(target),
+      expect.any(Number)
+    )
+  })
+
   it('stages generated document bytes before publishing the native file', async () => {
     const bytes = new Uint8Array(new TextEncoder().encode('{"schemaVersion":1}'))
     mockStat.mockResolvedValueOnce({ isFile: () => true, size: bytes.byteLength })

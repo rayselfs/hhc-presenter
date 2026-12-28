@@ -1,3 +1,4 @@
+import type { TrashTarget } from './explorer-trash-target'
 import type { FileItemRecord, FolderRecord } from '@shared/types/folder'
 import type { PersonalSpace } from '@shared/personal-cloud'
 import type { HhcAuthAdapter } from '@shared/hhc-auth'
@@ -180,7 +181,7 @@ export async function mutatePersonalNode(
   mutation:
     | { type: 'rename'; name: string }
     | { type: 'move'; parentId: string }
-    | { type: 'delete' }
+    | { type: 'delete'; expected?: TrashTarget }
     | { type: 'restore'; name?: string },
   signal?: AbortSignal
 ): Promise<void> {
@@ -237,35 +238,102 @@ export async function mutatePersonalNode(
       localRevision: node.localRevision + 1,
       operationId: crypto.randomUUID(),
       catalog,
-      mutation: operation
+      mutation: operation,
+      trashTarget: mutation.type === 'delete' ? mutation.expected : undefined
     },
     signal
   )
   await publish(ownerId)
 }
 
+export class PersonalPurgeIncompleteError extends Error {
+  constructor(
+    readonly confirmedCount: number,
+    readonly unconfirmedIds: string[],
+    cause?: unknown
+  ) {
+    super(cause instanceof Error ? cause.message : 'Personal trash purge was incomplete', { cause })
+  }
+}
+
 export async function purgePersonalTrash(
-  input: { key: string; itemIds: string[] } | { key: string; all: true },
+  selection: ReadonlyArray<{ id: string; deletedAt?: number }>,
   auth: Pick<HhcAuthAdapter, 'getSession' | 'getAccessToken' | 'refreshAfterUnauthorized'>
 ): Promise<void> {
+  if (!selection.length) return
   const ownerId = activeOwner()
   const api = createPersonalCloudProvider(auth, ownerId)
-  let itemIds: string[] | undefined
-  if ('itemIds' in input) {
-    const db = await openFileExplorerDB()
-    const nodes = await Promise.all(input.itemIds.map((id) => db.get('personal-sync-nodes', id)))
-    if (nodes.some((node) => !node || node.ownerId !== ownerId)) {
-      throw new Error('Personal trash selection is unavailable')
+  const db = await openFileExplorerDB()
+  const sorted = [...selection].sort((a, b) => a.id.localeCompare(b.id))
+  const keyFor = ({ id, deletedAt }: (typeof sorted)[number]): string => id + '@' + deletedAt
+  const state = await db.get('personal-sync-state', ownerId)
+  const prior = new Set(state?.confirmedPurgeKeys)
+  const pending = sorted.filter((item) => !prior.has(keyFor(item)))
+  const confirmed = new Set(sorted.map(keyFor).filter((key) => prior.has(key)))
+  const incomplete = (cause?: unknown): PersonalPurgeIncompleteError =>
+    new PersonalPurgeIncompleteError(
+      confirmed.size,
+      sorted.filter((item) => !confirmed.has(keyFor(item))).map((item) => item.id),
+      cause
+    )
+  let requested = false
+  try {
+    for (let i = 0; i < pending.length; i += 1000) {
+      const batch = pending.slice(i, i + 1000)
+      const tx = db.transaction(['personal-sync-nodes', 'folder-records', 'folder-items'])
+      const itemIds = await Promise.all(
+        batch.map(async ({ id, deletedAt }) => {
+          const node = await tx.objectStore('personal-sync-nodes').get(id)
+          const record =
+            node?.kind === 'folder'
+              ? await tx.objectStore('folder-records').get(id)
+              : await tx.objectStore('folder-items').get(id)
+          if (
+            !node ||
+            node.ownerId !== ownerId ||
+            !record ||
+            record.personalOwnerId !== ownerId ||
+            !deletedAt ||
+            record.deletedAt !== deletedAt
+          )
+            throw new Error('Personal trash selection is unavailable')
+          return node.remoteId
+        })
+      )
+      if (new Set(itemIds).size !== itemIds.length)
+        throw new Error('Personal trash selection is unavailable')
+      const key = batch.map(keyFor).join(',')
+      const operationId = await preparePersonalPurge(ownerId, key)
+      if ((await auth.getSession())?.userId !== ownerId || activeOwner() !== ownerId)
+        throw new Error('Personal trash selection is unavailable')
+      requested = true
+      const response = await api.purgeTrash({ operationId, itemIds })
+      const purged = new Set(response.purgedItemIds)
+      batch.forEach((item, index) => {
+        if (purged.has(itemIds[index])) confirmed.add(keyFor(item))
+      })
+      // A definitive response closes this operation. A lost response keeps its ID for replay.
+      await completePersonalPurge(
+        ownerId,
+        key,
+        operationId,
+        confirmed.size && confirmed.size < sorted.length ? [...confirmed] : undefined
+      )
+      if (itemIds.some((id) => !purged.has(id))) break
     }
-    itemIds = nodes.map((node) => node!.remoteId)
+  } catch (error) {
+    if (!requested && !confirmed.size) throw error
+    if (usePersonalSyncStore.getState().activeOwnerId !== ownerId)
+      throw new Error('Personal trash selection is unavailable')
+    throw incomplete(error)
+  } finally {
+    if (requested) window.dispatchEvent(new CustomEvent('hhc:personal-sync', { detail: ownerId }))
   }
-  const operationId = await preparePersonalPurge(ownerId, input.key)
-  await api.purgeTrash({ operationId, ...(itemIds ? { itemIds } : { all: true }) })
-  window.dispatchEvent(new CustomEvent('hhc:personal-sync', { detail: ownerId }))
-  await completePersonalPurge(ownerId, input.key, operationId)
   const usage = await api.getUsage().catch(() => undefined)
-  if (!usage || usePersonalSyncStore.getState().activeOwnerId !== ownerId) return
-  usePersonalSyncStore.setState({ usage })
+  if ((await auth.getSession())?.userId !== ownerId || activeOwner() !== ownerId)
+    throw new Error('Personal trash selection is unavailable')
+  if (usage) usePersonalSyncStore.setState({ usage })
+  if (confirmed.size !== sorted.length) throw incomplete()
 }
 
 export async function setPersonalFileNotes(id: string, notes: string | undefined): Promise<void> {

@@ -10,6 +10,7 @@ const {
   mockClearHhcLocalData,
   mockClearOneDriveCredentials,
   mockRelaunch,
+  mockQuit,
   mockExit
 } = vi.hoisted(() => ({
   ipcHandlers: new Map<string, (...args: unknown[]) => unknown>(),
@@ -20,19 +21,27 @@ const {
   mockClearHhcLocalData: vi.fn(),
   mockClearOneDriveCredentials: vi.fn(),
   mockRelaunch: vi.fn(),
+  mockQuit: vi.fn(),
   mockExit: vi.fn()
 }))
 
 const mockMainWindow = { id: 1 }
 const mockProjectionWindow = { id: 2 }
 const mockWindowManager = {
+  closeProjection: vi.fn(),
   getMainWindow: vi.fn(() => mockMainWindow),
   getProjectionWindow: vi.fn(() => mockProjectionWindow),
   confirmMainWindowClose: vi.fn(() => true)
 }
 
+vi.mock('../../ipc/projection-vlc', () => ({ stopVlc: vi.fn(async () => undefined) }))
 vi.mock('electron', () => ({
-  app: { relaunch: mockRelaunch, exit: mockExit, getPath: vi.fn(() => '/tmp/hhc-user-data') },
+  app: {
+    relaunch: mockRelaunch,
+    quit: mockQuit,
+    exit: mockExit,
+    getPath: vi.fn(() => '/tmp/hhc-user-data')
+  },
   BrowserWindow: { fromWebContents: vi.fn() },
   dialog: { showOpenDialog: vi.fn() },
   ipcMain: {
@@ -95,6 +104,13 @@ beforeEach(() => {
 })
 
 describe('model IPC security', () => {
+  it('runs the normal shutdown handlers on relaunch', () => {
+    vi.mocked(BrowserWindow.fromWebContents).mockReturnValue(mockMainWindow as never)
+    ipcHandlers.get('app:relaunch')!(makeEvent())
+    expect(mockRelaunch).toHaveBeenCalledBefore(mockQuit)
+    expect(mockExit).not.toHaveBeenCalled()
+  })
+
   it('waits for HHC credential deletion before clearing app user data', async () => {
     vi.mocked(BrowserWindow.fromWebContents).mockReturnValue(mockMainWindow as never)
     let finishHhcClear!: () => void
@@ -111,6 +127,11 @@ describe('model IPC security', () => {
 
     finishHhcClear()
     await clearing
+    expect(mockWindowManager.closeProjection).toHaveBeenCalled()
+    expect(mockRmSync).toHaveBeenCalledWith(path.join('/tmp/hhc-user-data', 'video-remux-cache'), {
+      force: true,
+      recursive: true
+    })
 
     expect(mockRmSync).toHaveBeenCalledWith(path.join('/tmp/hhc-user-data', 'native-files'), {
       force: true,
@@ -135,8 +156,7 @@ describe('model IPC security', () => {
       })
     )
     const clearing = ipcHandlers.get('app:clear-user-data')!(makeEvent()) as Promise<void>
-    await Promise.resolve()
-    expect(mockClearOneDriveCredentials).toHaveBeenCalledOnce()
+    await vi.waitFor(() => expect(mockClearOneDriveCredentials).toHaveBeenCalledOnce())
     expect(mockClearData).not.toHaveBeenCalled()
     expect(mockRelaunch).not.toHaveBeenCalled()
     finish()

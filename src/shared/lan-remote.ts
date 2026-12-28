@@ -1,3 +1,4 @@
+import type { ProjectionOwner } from './projection-messages'
 import { parseTimerCommand } from './timer-command'
 import type { TimerCommand } from './types/timer'
 
@@ -22,6 +23,7 @@ export interface LanRemoteSnapshot {
   }
   projection: {
     isOpen: boolean
+    source?: ProjectionOwner
   }
   timer: {
     status: string
@@ -114,7 +116,15 @@ export function sanitizeLanRemoteSnapshot(snapshot: unknown): LanRemoteSnapshot 
       isPlaying: booleanOrFalse(presentation.isPlaying)
     },
     projection: {
-      isOpen: booleanOrFalse(projection.isOpen)
+      isOpen: booleanOrFalse(projection.isOpen),
+      ...(projection.isOpen === true &&
+      (projection.source === 'media' ||
+        projection.source === 'timer' ||
+        projection.source === 'bible' ||
+        projection.source === 'camera' ||
+        projection.source === 'bulletin')
+        ? { source: projection.source }
+        : {})
     },
     timer: {
       status: stringOrEmpty(timer.status),

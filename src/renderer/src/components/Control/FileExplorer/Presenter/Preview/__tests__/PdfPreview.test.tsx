@@ -169,6 +169,37 @@ describe('PdfPreview scroll mode lazy rendering', () => {
     vi.unstubAllGlobals()
   })
 
+  it('preserves page five and thumbnail preference when the keyboard switches to scrolling', async () => {
+    const original = mockStoreState.typeStates.pdf
+    const item = makeItem()
+    const pdf = {
+      itemId: item.id,
+      viewMode: 'slide' as const,
+      currentPage: 5,
+      scrollPage: 4.25,
+      thumbsCollapsed: true
+    }
+    mockStoreState.typeStates.pdf = pdf
+    try {
+      render(<PdfPreview item={item} />)
+      await waitFor(() => expect(getPageMock).toHaveBeenCalledWith(5))
+      act(() => {
+        window.dispatchEvent(new CustomEvent('media:pdfToggleViewMode'))
+      })
+      expect(mockStoreState.setTypeState).toHaveBeenLastCalledWith('pdf', {
+        ...pdf,
+        viewMode: 'scroll'
+      })
+      expect(mockSendCommand).toHaveBeenCalledWith({
+        itemId: item.id,
+        action: 'pdfScroll',
+        value: 4.25
+      })
+    } finally {
+      mockStoreState.typeStates.pdf = original
+    }
+  })
+
   it('renders only page 1 on initial mount for a 20-page PDF in scroll mode', async () => {
     const item = makeItem()
     render(<PdfPreview item={item} />)

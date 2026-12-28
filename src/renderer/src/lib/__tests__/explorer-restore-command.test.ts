@@ -25,7 +25,7 @@ const file: FileItemRecord = {
   url: 'blob:source',
   createdAt: 1,
   sortIndex: 2,
-  expiresAt: 99,
+  expiresAt: Date.now() + 86400000,
   notes: 'Preserved'
 }
 

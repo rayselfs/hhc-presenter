@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FileItemRecord } from '@shared/types/folder'
 import type { PresentationReadinessReport } from '@renderer/lib/presentation-readiness'
+import { registerMediaSourcePreflight } from '@renderer/lib/media-projection-preflight'
 import { useMediaProjectionStore } from '@renderer/stores/media-projection'
 
 const { analyzePresentationReadiness, ensureSyncItemAvailableForPresentation } = vi.hoisted(() => ({
@@ -74,6 +75,31 @@ describe('startPresentationWithReadiness priority', () => {
     useMediaProjectionStore.getState().exit()
     vi.clearAllMocks()
   })
+
+  it.each(['image/png', 'application/pdf'])(
+    'checks %s before committing the first media session',
+    async (mimeType) => {
+      const target = { ...makeFile('broken', 'broken'), mimeType }
+      analyzePresentationReadiness.mockResolvedValueOnce(
+        report([{ itemId: target.id, status: 'ready' }])
+      )
+      const probe = vi.fn(async () => false)
+      const unregister = registerMediaSourcePreflight(probe)
+      try {
+        const result = await useMediaProjectionStore
+          .getState()
+          .startPresentationWithReadiness([target], 0)
+        expect(probe).toHaveBeenCalledOnce()
+        expect(result.summary.ready).toBe(0)
+        expect(useMediaProjectionStore.getState()).toMatchObject({
+          isPresenting: false,
+          playlist: []
+        })
+      } finally {
+        unregister()
+      }
+    }
+  )
 
   it('downloads the requested sync item instead of falling back to the last ready item', async () => {
     const ready = makeFile('ready', 'ready.png')

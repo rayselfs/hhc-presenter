@@ -1,6 +1,17 @@
-import type { BulletinHighlight, BulletinPage, BulletinPosition } from './bulletin-reader'
+import {
+  isPaperBox,
+  isPaperSize,
+  isPaperType,
+  isFontRole,
+  type BulletinLayout,
+  type BulletinHighlight,
+  type BulletinPage,
+  type BulletinPosition
+} from './bulletin-reader'
 
 export interface BulletinProjectionView {
+  layout?: BulletinLayout
+  validUntil?: number
   page: BulletinPage
   traceCode: string
   fontScale: number
@@ -24,7 +35,15 @@ function offset(value: unknown): value is number {
 function validPosition(value: unknown): value is BulletinPosition {
   if (!record(value)) return false
   if ('scrollRatio' in value)
-    return typeof value.scrollRatio === 'number' && value.scrollRatio >= 0 && value.scrollRatio <= 1
+    return (
+      typeof value.scrollRatio === 'number' &&
+      value.scrollRatio >= 0 &&
+      value.scrollRatio <= 1 &&
+      (value.horizontalRatio === undefined ||
+        (typeof value.horizontalRatio === 'number' &&
+          value.horizontalRatio >= 0 &&
+          value.horizontalRatio <= 1))
+    )
   return (
     typeof value.sentenceId === 'string' &&
     offset(value.offset) &&
@@ -41,6 +60,17 @@ export function isBulletinView(value: unknown): value is BulletinProjectionView 
   if (!record(value) || !record(value.page)) return false
   const page = value.page
   return (
+    (value.validUntil === undefined ||
+      (typeof value.validUntil === 'number' &&
+        Number.isFinite(value.validUntil) &&
+        value.validUntil > Date.now())) &&
+    (value.layout === undefined ||
+      (typeof value.layout === 'string' && ['page', 'width', 'reading'].includes(value.layout))) &&
+    (page.locale === undefined ||
+      page.locale === 'zh-Hant' ||
+      page.locale === 'zh-Hans' ||
+      page.locale === 'en') &&
+    (page.paper === undefined || isPaperSize(page.paper)) &&
     typeof page.id === 'string' &&
     typeof page.label === 'string' &&
     Array.isArray(page.blocks) &&
@@ -48,6 +78,17 @@ export function isBulletinView(value: unknown): value is BulletinProjectionView 
       (block: unknown) =>
         record(block) &&
         typeof block.id === 'string' &&
+        (block.sourceBlockId === undefined || typeof block.sourceBlockId === 'string') &&
+        (block.readingRole === undefined ||
+          block.readingRole === 'framed' ||
+          block.readingRole === 'plain' ||
+          block.readingRole === 'stanza') &&
+        (block.box === undefined || isPaperBox(block.box)) &&
+        (block.typography === undefined || isPaperType(block.typography)) &&
+        (block.readingTypography === undefined || isPaperType(block.readingTypography)) &&
+        (block.decoration === undefined ||
+          block.decoration === 'rule' ||
+          block.decoration === 'frame') &&
         (block.kind === undefined ||
           ['heading', 'paragraph', 'lyrics'].includes(String(block.kind))) &&
         (block.image === undefined ||
@@ -61,6 +102,13 @@ export function isBulletinView(value: unknown): value is BulletinProjectionView 
             record(fragment) &&
             typeof fragment.sentenceId === 'string' &&
             offset(fragment.start) &&
+            (fragment.readingScripture === undefined ||
+              typeof fragment.readingScripture === 'boolean') &&
+            (fragment.role === undefined || isFontRole(fragment.role)) &&
+            (fragment.fontSize === undefined ||
+              (typeof fragment.fontSize === 'number' &&
+                fragment.fontSize >= 1 &&
+                fragment.fontSize <= 300)) &&
             typeof fragment.text === 'string'
         )
     ) &&
@@ -68,6 +116,7 @@ export function isBulletinView(value: unknown): value is BulletinProjectionView 
     typeof value.fontScale === 'number' &&
     Number.isFinite(value.fontScale) &&
     value.fontScale > 0 &&
+    value.fontScale <= 4 &&
     Array.isArray(value.highlights) &&
     value.highlights.every(
       (range: unknown) =>
