@@ -27,3 +27,20 @@ it('waits for the same CSS load when multiple surfaces request a font concurrent
   await Promise.all([first, second])
   expect(firstReady && secondReady).toBe(true)
 })
+
+it('does not block projection when a local-only font alias is unavailable', async () => {
+  const fonts = Object.getOwnPropertyDescriptor(document, 'fonts')
+  const load = vi.fn().mockRejectedValue(new DOMException('Font unavailable', 'NetworkError'))
+  Object.defineProperty(document, 'fonts', { configurable: true, value: { load } })
+  try {
+    const { loadPresentationFont } = await import('../font-loader')
+    await expect(loadPresentationFont('標楷體')).resolves.toBeUndefined()
+    await expect(loadPresentationFont('Arial')).resolves.toBeUndefined()
+    await expect(loadPresentationFont('Unknown font')).rejects.toMatchObject({
+      name: 'NetworkError'
+    })
+  } finally {
+    if (fonts) Object.defineProperty(document, 'fonts', fonts)
+    else Reflect.deleteProperty(document, 'fonts')
+  }
+})

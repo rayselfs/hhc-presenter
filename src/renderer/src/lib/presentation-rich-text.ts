@@ -102,6 +102,17 @@ export function resolveParagraphListNumbers(
   })
 }
 
+export function resolveParagraphSpacing(
+  paragraph: EditableTextParagraph,
+  fallbackFontSize: number
+): { marginTop: number; marginBottom: number } {
+  const fontSize =
+    paragraph.runs[0]?.fontSize ?? paragraph.typingStyle?.fontSize ?? fallbackFontSize
+  const pixels = (spacing: EditableTextParagraph['spaceBefore']): number =>
+    spacing ? (spacing.kind === 'exact' ? (spacing.points * 4) / 3 : spacing.value * fontSize) : 0
+  return { marginTop: pixels(paragraph.spaceBefore), marginBottom: pixels(paragraph.spaceAfter) }
+}
+
 function paragraphBounds(
   paragraphs: readonly EditableTextParagraph[],
   index: number

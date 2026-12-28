@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import JSZip from 'jszip'
 import { expect, test } from '@playwright/test'
 import { completeOnboarding, seedRawPptx } from './helpers'
+import { pageDeck } from './helpers/presentation-fixtures'
 
 test('unsupported PPTX stays original after upload and Edit a copy rejection', async ({ page }) => {
   const zip = await JSZip.loadAsync(
@@ -57,4 +58,44 @@ test('unsupported PPTX stays original after upload and Edit a copy rejection', a
     return { items, blobs, drafts, bytes: [...new Uint8Array(await source.blob.arrayBuffer())] }
   }, id)
   expect(records).toEqual({ items: [id], blobs: [id], drafts: 0, bytes: [...buffer] })
+})
+
+test('operator can keep the original PPTX after a located import rejection and project it', async ({
+  page,
+  context
+}) => {
+  const zip = await JSZip.loadAsync(await pageDeck(2))
+  const path = 'ppt/slides/slide1.xml'
+  zip.file(
+    path,
+    (await zip.file(path)!.async('string')).replace(
+      '</p:sld>',
+      '<p:transition><p:fade/></p:transition></p:sld>'
+    )
+  )
+  const buffer = await zip.generateAsync({ type: 'nodebuffer' })
+  await page.goto('/')
+  await completeOnboarding(page)
+  await page.goto('/#/files')
+  await page.locator('input[type="file"]:not([webkitdirectory])').first().setInputFiles({
+    name: 'Original slides.pptx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    buffer
+  })
+  const keep = page.getByRole('button', { name: 'Retry and keep incompatible PPTX originals' })
+  await expect(keep).toBeVisible()
+  await keep.click()
+  const item = page.getByRole('button', { name: 'Original slides.pptx', exact: true })
+  await expect(item).toBeVisible()
+  await expect(page.getByText('Original slides.lpdeck', { exact: true })).toHaveCount(0)
+  await item.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: /Open Presentation|開啟簡報|打开演示文稿/ }).click()
+  await expect(page.locator('[data-pptx-slide-surface] > *').first()).toBeVisible()
+  const popup = context.waitForEvent('page')
+  await page.getByRole('button', { name: /Start projection|開始投影/ }).click()
+  const projection = await popup
+  await expect(projection.getByText('Presenter page 1', { exact: true }).first()).toBeVisible()
+  await page.keyboard.press('ArrowRight')
+  await expect(projection.getByText('Presenter page 2', { exact: true }).first()).toBeVisible()
+  await page.keyboard.press('Escape')
 })

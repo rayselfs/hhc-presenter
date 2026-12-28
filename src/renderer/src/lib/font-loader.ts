@@ -1,3 +1,5 @@
+import { isKaiPresentationFont } from './presentation-fonts'
+
 const languageFonts = new Map<string, Promise<void>>()
 
 export function loadLanguageFont(language: string): Promise<void> {
@@ -24,5 +26,10 @@ export function loadLanguageFont(language: string): Promise<void> {
 export async function loadPresentationFont(family: string): Promise<void> {
   if (family === 'Noto Sans TC Variable') await loadLanguageFont('zh-TW')
   if (family === 'Noto Sans SC Variable') await loadLanguageFont('zh-CN')
-  await document.fonts?.load(`16px ${JSON.stringify(family)}`)
+  try {
+    await document.fonts?.load(`16px ${JSON.stringify(family)}`)
+  } catch (error) {
+    // Local-only aliases may be unavailable on this device. Keep projecting using the fallback.
+    if (!isKaiPresentationFont(family) && family.toLowerCase() !== 'arial') throw error
+  }
 }

@@ -500,6 +500,50 @@ describe('EditableSlideSurface text contract', () => {
     )
   })
 
+  it('renders equivalent song font families without changing the stored font names during editing', () => {
+    const flushAnimationFrame = mockAnimationFrame()
+    const handleUpdate = vi.fn()
+    const document = createBlankEditablePresentationDocument('Fonts')
+    const slideId = document.slideOrder[0]
+    const text = createTextElement({
+      text: '投影測試 Preview',
+      autoSize: 'fixed',
+      runs: [
+        { ...createTextElement({ fontFamily: '標楷體', bold: true }), text: '投影測試' },
+        { ...createTextElement({ fontFamily: 'Arial', bold: true }), text: ' Preview' }
+      ]
+    })
+    render(
+      <EditableSurfaceHarness
+        document={addElementToSlide(document, slideId, text)}
+        slideId={slideId}
+        onUpdateElement={handleUpdate}
+      />
+    )
+    expect(screen.getByText('投影測試').style.fontFamily).toContain('BiauKaiTC')
+    expect(screen.getByText('Preview').style.fontFamily).toContain('Liberation Sans')
+
+    fireEvent.pointerDown(screen.getByRole('textbox'), { clientX: 40, clientY: 20, pointerId: 1 })
+    screen.getByText('投影測試').textContent = '更新投影'
+    fireEvent.input(screen.getByRole('textbox'))
+    act(() => flushAnimationFrame())
+
+    expect(handleUpdate).toHaveBeenCalledWith(
+      slideId,
+      text.id,
+      expect.objectContaining({
+        paragraphs: [
+          expect.objectContaining({
+            runs: [
+              expect.objectContaining({ text: '更新投影', fontFamily: '標楷體', bold: true }),
+              expect.objectContaining({ text: ' Preview', fontFamily: 'Arial', bold: true })
+            ]
+          })
+        ]
+      })
+    )
+  })
+
   it('coalesces a burst of rich-text input into one frame update', () => {
     const flushAnimationFrame = mockAnimationFrame()
     const handleUpdate = vi.fn()

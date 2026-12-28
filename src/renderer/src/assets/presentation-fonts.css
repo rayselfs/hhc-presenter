@@ -1,0 +1,56 @@
+/* Local aliases also cover inline fonts emitted directly by the PPTX renderer. */
+@font-face {
+  font-family: '標楷體';
+  src: local('標楷體'), local('DFKai-SB'), local('BiauKaiTC-Regular'), local('BiauKaiTC');
+}
+
+@font-face {
+  font-family: 'DFKai-SB';
+  src: local('DFKai-SB'), local('標楷體'), local('BiauKaiTC-Regular'), local('BiauKaiTC');
+}
+
+@font-face {
+  font-family: 'BiauKaiTC';
+  src: local('BiauKaiTC-Regular'), local('BiauKaiTC'), local('DFKai-SB'), local('標楷體');
+}
+
+@font-face {
+  font-family: '標楷體-繁';
+  src:
+    local('標楷體-繁'), local('BiauKaiTC-Regular'), local('BiauKaiTC'), local('DFKai-SB'),
+    local('標楷體');
+}
+
+@font-face {
+  font-family: 'Arial';
+  font-style: normal;
+  font-weight: 400;
+  src: local('Arial'), local('ArialMT'), local('Liberation Sans'), local('LiberationSans');
+}
+
+@font-face {
+  font-family: 'Arial';
+  font-style: normal;
+  font-weight: 700;
+  src:
+    local('Arial Bold'), local('Arial-BoldMT'), local('Liberation Sans Bold'),
+    local('LiberationSans-Bold');
+}
+
+@font-face {
+  font-family: 'Arial';
+  font-style: italic;
+  font-weight: 400;
+  src:
+    local('Arial Italic'), local('Arial-ItalicMT'), local('Liberation Sans Italic'),
+    local('LiberationSans-Italic');
+}
+
+@font-face {
+  font-family: 'Arial';
+  font-style: italic;
+  font-weight: 700;
+  src:
+    local('Arial Bold Italic'), local('Arial-BoldItalicMT'), local('Liberation Sans Bold Italic'),
+    local('LiberationSans-BoldItalic');
+}

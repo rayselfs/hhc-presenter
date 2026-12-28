@@ -147,7 +147,11 @@ const crcTable = Uint32Array.from({ length: 256 }, (_, value) => {
   return crc >>> 0
 })
 
-function readMember(entry: JSZip.JSZipObject, member: ZipMember): Promise<Uint8Array> {
+function readMember(
+  entry: JSZip.JSZipObject,
+  member: ZipMember,
+  retain: boolean
+): Promise<Uint8Array> {
   // JSZip exposes this browser streaming API but omits it from JSZipObject's declarations.
   const stream = (
     entry as JSZip.JSZipObject & {
@@ -169,7 +173,7 @@ function readMember(entry: JSZip.JSZipObject, member: ZipMember): Promise<Uint8A
         return
       }
       for (const byte of chunk) crc = crcTable[(crc ^ byte) & 0xff] ^ (crc >>> 8)
-      chunks.push(chunk)
+      if (retain) chunks.push(chunk)
     })
     stream.on('error', reject)
     stream.on('end', () => {
@@ -178,7 +182,7 @@ function readMember(entry: JSZip.JSZipObject, member: ZipMember): Promise<Uint8A
         reject(new Error('Invalid PPTX source CRC or expanded size'))
         return
       }
-      const result = new Uint8Array(size)
+      const result = new Uint8Array(retain ? size : 0)
       let offset = 0
       for (const chunk of chunks) {
         result.set(chunk, offset)
@@ -224,90 +228,74 @@ async function inspectPackage(buffer: ArrayBuffer): Promise<Map<string, Map<stri
   const members = readDirectory(buffer)
   const names = new Set(members.map((member) => member.name))
   const zip = await JSZip.loadAsync(buffer, { createFolders: false })
-  const xmlParts = new Map<string, Document>()
-  // Sequential reads keep peak decompression below the existing concurrency limit of eight.
+  const defaults = new Map<string, string>()
+  const overrides = new Map<string, string>()
+  const presentations = new Set<string>()
+  let typesFound = false
+  let presentationPart: string | undefined
+  const nodes = new Map<string, Map<string, string>>()
+  // Validate each part once; keep only small identifiers rather than retaining every XML DOM
+  // and every decompressed media buffer for the full archive.
   for (const member of members) {
-    if (member.name.endsWith('/')) {
+    const { name } = member
+    if (name.endsWith('/')) {
       check(member.size === 0)
       continue
     }
-    const entry = zip.file(member.name)
-    check(entry && entry.unsafeOriginalName === member.name)
-    const bytes = await readMember(entry, member)
-    if (/\.(?:xml|rels)$/i.test(member.name)) xmlParts.set(member.name, parseXml(bytes))
-  }
-  const types = xmlParts.get('[Content_Types].xml')
-  check(
-    types?.documentElement.namespaceURI === CONTENT_TYPE_NS &&
-      types.documentElement.localName === 'Types'
-  )
-  const defaults = new Map<string, string>()
-  const overrides = new Map<string, string>()
-  for (const element of types.documentElement.children) {
-    check(element.namespaceURI === CONTENT_TYPE_NS)
-    const type = element.getAttribute('ContentType') ?? ''
-    check(type && !/macroenabled|vba/i.test(type))
-    if (element.localName === 'Default') {
-      const extension = element.getAttribute('Extension') ?? ''
-      check(extension && !defaults.has(extension))
-      defaults.set(extension, type)
-    } else {
-      check(element.localName === 'Override')
-      const name = element.getAttribute('PartName') ?? ''
-      check(name.startsWith('/') && names.has(name.slice(1)) && !overrides.has(name.slice(1)))
-      overrides.set(name.slice(1), type)
-    }
-  }
-  for (const name of names) {
-    if (name === '[Content_Types].xml' || name.endsWith('/')) continue
-    check(overrides.has(name) || defaults.has(name.split('.').at(-1) ?? ''))
-  }
-  let presentationPart: string | undefined
-  for (const [name, xml] of xmlParts) {
-    if (!name.endsWith('.rels')) continue
-    check(
-      xml.documentElement.namespaceURI === RELATIONSHIP_NS &&
-        xml.documentElement.localName === 'Relationships'
-    )
-    const owner =
-      name === '_rels/.rels' ? '' : name.replace(/(^|\/)_rels\//, '$1').replace(/\.rels$/, '')
-    check(name === '_rels/.rels' || (owner !== name && names.has(owner)))
-    const ids = new Set<string>()
-    for (const rel of xml.documentElement.children) {
-      check(rel.namespaceURI === RELATIONSHIP_NS && rel.localName === 'Relationship')
-      const id = rel.getAttribute('Id') ?? ''
-      const type = rel.getAttribute('Type') ?? ''
-      const target = rel.getAttribute('Target') ?? ''
-      check(id && !ids.has(id) && type && target)
-      ids.add(id)
-      const mode = rel.getAttribute('TargetMode')
-      if (mode === 'External') continue
-      check(mode === null || mode === 'Internal')
-      const resolved = resolvePptxInternalTarget(owner, target)
-      check(names.has(resolved))
-      if (name === '_rels/.rels' && type === OFFICE_RELATIONSHIP) {
-        check(presentationPart === undefined)
-        presentationPart = resolved
+    const entry = zip.file(name)
+    check(entry && entry.unsafeOriginalName === name)
+    const isXml = /\.(?:xml|rels)$/i.test(name)
+    const bytes = await readMember(entry, member, isXml)
+    if (!isXml) continue
+    const xml = parseXml(bytes)
+    const root = xml.documentElement
+    if (name === '[Content_Types].xml') {
+      check(root.namespaceURI === CONTENT_TYPE_NS && root.localName === 'Types')
+      typesFound = true
+      for (const element of root.children) {
+        check(element.namespaceURI === CONTENT_TYPE_NS)
+        const type = element.getAttribute('ContentType') ?? ''
+        check(type && !/macroenabled|vba/i.test(type))
+        if (element.localName === 'Default') {
+          const extension = element.getAttribute('Extension') ?? ''
+          check(extension && !defaults.has(extension))
+          defaults.set(extension, type)
+        } else {
+          check(element.localName === 'Override')
+          const part = element.getAttribute('PartName') ?? ''
+          check(part.startsWith('/') && names.has(part.slice(1)) && !overrides.has(part.slice(1)))
+          overrides.set(part.slice(1), type)
+        }
       }
     }
-  }
-  check(presentationPart)
-  const presentation = xmlParts.get(presentationPart)
-  check(
-    presentation?.documentElement.namespaceURI === PRESENTATION_NS &&
-      presentation.documentElement.localName === 'presentation'
-  )
-  check(
-    overrides.get(presentationPart) ===
-      'application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml'
-  )
-  const nodes = new Map<string, Map<string, string>>()
-  for (const [name, xml] of xmlParts) {
+    if (name.endsWith('.rels')) {
+      check(root.namespaceURI === RELATIONSHIP_NS && root.localName === 'Relationships')
+      const owner =
+        name === '_rels/.rels' ? '' : name.replace(/(^|\/)_rels\//, '$1').replace(/\.rels$/, '')
+      check(name === '_rels/.rels' || (owner !== name && names.has(owner)))
+      const ids = new Set<string>()
+      for (const rel of root.children) {
+        check(rel.namespaceURI === RELATIONSHIP_NS && rel.localName === 'Relationship')
+        const id = rel.getAttribute('Id') ?? ''
+        const type = rel.getAttribute('Type') ?? ''
+        const target = rel.getAttribute('Target') ?? ''
+        check(id && !ids.has(id) && type && target)
+        ids.add(id)
+        const mode = rel.getAttribute('TargetMode')
+        if (mode === 'External') continue
+        check(mode === null || mode === 'Internal')
+        const resolved = resolvePptxInternalTarget(owner, target)
+        check(names.has(resolved))
+        if (name === '_rels/.rels' && type === OFFICE_RELATIONSHIP) {
+          check(presentationPart === undefined)
+          presentationPart = resolved
+        }
+      }
+    }
+    if (root.namespaceURI === PRESENTATION_NS && root.localName === 'presentation')
+      presentations.add(name)
     if (!/^ppt\/slides\/[^/]+\.xml$/.test(name)) continue
-    check(
-      xml.documentElement.namespaceURI === PRESENTATION_NS &&
-        xml.documentElement.localName === 'sld'
-    )
+    check(root.namespaceURI === PRESENTATION_NS && root.localName === 'sld')
     const ids = new Set<string>()
     for (const element of xml.getElementsByTagNameNS(PRESENTATION_NS, 'cNvPr')) {
       const id = element.getAttribute('id') ?? ''
@@ -324,6 +312,16 @@ async function inspectPackage(buffer: ArrayBuffer): Promise<Map<string, Map<stri
     }
     nodes.set(name, slideNodes)
   }
+  check(typesFound)
+  for (const name of names) {
+    if (name === '[Content_Types].xml' || name.endsWith('/')) continue
+    check(overrides.has(name) || defaults.has(name.split('.').at(-1) ?? ''))
+  }
+  check(presentationPart && presentations.has(presentationPart))
+  check(
+    overrides.get(presentationPart) ===
+      'application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml'
+  )
   return nodes
 }
 

@@ -690,6 +690,9 @@
     },
     "uploadFailed": "Failed to import \"{{name}}\": {{reason}}",
     "importProgress": {
+      "keepOriginal": "Retry and keep incompatible PPTX originals",
+      "keepOriginalHelp": "Files that cannot be edited will be kept as original PPTX files. Preview/projection may not reproduce PowerPoint effects or embedded media.",
+      "originalsKept": "{{count}} original PPTX files retained",
       "retry": "Retry failed files",
       "title": "Import files",
       "busy": "This batch is already being imported. Wait before submitting the same files again.",

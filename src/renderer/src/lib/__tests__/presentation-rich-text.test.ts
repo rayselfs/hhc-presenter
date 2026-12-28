@@ -9,10 +9,22 @@ import {
   getPlainText,
   normalizeTextParagraphs,
   resolveTypingStyle,
-  resolveParagraphListNumbers
+  resolveParagraphListNumbers,
+  resolveParagraphSpacing
 } from '../presentation-rich-text'
 
 describe('presentation rich text', () => {
+  it('measures paragraph spacing in points and relative to the first run font', () => {
+    const paragraph = normalizeTextParagraphs(
+      createTextElement({ text: 'Sample', fontSize: 100 })
+    )[0]
+    paragraph.spaceBefore = { kind: 'exact', points: 24 }
+    paragraph.spaceAfter = { kind: 'multiple', value: 0.5 }
+    expect(resolveParagraphSpacing(paragraph, 72)).toEqual({ marginTop: 32, marginBottom: 50 })
+    expect(resolveParagraphSpacing({ ...paragraph, spaceAfter: undefined }, 72).marginBottom).toBe(
+      0
+    )
+  })
   it('keeps legacy numbering while honoring explicit independent sequences and levels', () => {
     const paragraphs = normalizeTextParagraphs(
       createTextElement({ text: 'plain\none\ntwo\nrestart\nnested' })

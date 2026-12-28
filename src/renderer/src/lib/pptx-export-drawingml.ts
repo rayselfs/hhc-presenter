@@ -218,6 +218,14 @@ export function writeSlideDrawingMl(
       if (paragraph.lineSpacing.kind === 'exact')
         add(spacing, 'a:spcPts', { val: integer(paragraph.lineSpacing.points, 100) })
       else add(spacing, 'a:spcPct', { val: integer(paragraph.lineSpacing.value, 100000) })
+      for (const [kind, gap] of [
+        ['spcBef', paragraph.spaceBefore],
+        ['spcAft', paragraph.spaceAfter]
+      ] as const) {
+        const node = add(properties, `a:${kind}`)
+        if (gap?.kind === 'multiple') add(node, 'a:spcPct', { val: integer(gap.value, 100000) })
+        else add(node, 'a:spcPts', { val: integer(gap?.points ?? 0, 100) })
+      }
       if (!paragraph.list) add(properties, 'a:buNone')
       else if (paragraph.list.kind === 'bullet') {
         if (paragraph.list.font)

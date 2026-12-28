@@ -37,6 +37,11 @@ export class PptxCompatibilityError extends Error {
   }
 }
 
+export function canKeepOriginalPptx(error: unknown): boolean {
+  if (!(error instanceof PptxCompatibilityError)) return false
+  return !['invalid-package', 'no-slides', 'invalid-content'].includes(error.diagnostic.code)
+}
+
 export function locatePptxCompatibilityError(
   error: unknown,
   location: Omit<PptxCompatibilityDiagnostic, 'code'>,

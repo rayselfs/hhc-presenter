@@ -1,6 +1,7 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
 @import './heroui.css';
+@import './presentation-fonts.css';
 
 /* Inter Variable — latin UI font for English */
 @font-face {

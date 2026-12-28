@@ -57,6 +57,15 @@ async function fixture(kind: string): Promise<ArrayBuffer> {
     )
   if (kind === 'shape') xml = xml.replace('<p:spPr>', '<p:spPr><a:prstGeom prst="triangle"/>')
   if (kind === 'text') xml = xml.replace(/<a:bodyPr[^>]*\/>/, '<a:bodyPr vert="vert"/>')
+  if (kind === 'empty placeholder' || kind === 'frameless empty placeholder') {
+    xml = xml.replace(
+      /<p:txBody>[\s\S]*?<\/p:txBody>/,
+      '<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="zh-TW"/></a:p></p:txBody>'
+    )
+    xml = xml.replace(/<p:spPr>[\s\S]*?<\/p:spPr>/, '<p:spPr/>')
+  }
+  if (kind === 'frameless empty placeholder')
+    xml = xml.replace(/<p:ph[^>]*\/>/, '<p:ph type="obj" idx="99"/>')
   if (kind === 'background')
     xml = xml.replace('<p:cSld>', '<p:cSld><p:bg><p:bgPr><a:pattFill prst="pct5"/></p:bgPr></p:bg>')
   if (kind === 'inherited background') {
@@ -131,6 +140,7 @@ async function fixture(kind: string): Promise<ArrayBuffer> {
   if (
     [
       'paragraph before space',
+      'invalid paragraph space',
       'picture bullet',
       'roman numbering',
       'represented defaults'
@@ -149,10 +159,12 @@ async function fixture(kind: string): Promise<ArrayBuffer> {
       kind === 'represented defaults'
         ? '<a:buAutoNum type="arabicPeriod"/><a:spcBef><a:spcPts val="0"/></a:spcBef><a:spcAft><a:spcPct val="0"/></a:spcAft>'
         : kind === 'paragraph before space'
-          ? '<a:buNone/><a:spcBef><a:spcPts val="2400"/></a:spcBef>'
-          : kind === 'picture bullet'
-            ? '<a:buBlip><a:blip r:embed="rIdImage"/></a:buBlip>'
-            : '<a:buAutoNum type="romanUcPeriod"/>'
+          ? '<a:spcBef><a:spcPts val="2400"/></a:spcBef><a:spcAft><a:spcPct val="50000"/></a:spcAft><a:buNone/>'
+          : kind === 'invalid paragraph space'
+            ? '<a:spcBef><a:spcPts val="-1000"/></a:spcBef><a:buNone/>'
+            : kind === 'picture bullet'
+              ? '<a:buBlip><a:blip r:embed="rIdImage"/></a:buBlip>'
+              : '<a:buAutoNum type="romanUcPeriod"/>'
     const properties = new DOMParser().parseFromString(
       `<a:pPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" marL="381000" indent="-190500">${content}</a:pPr>`,
       'application/xml'
@@ -330,7 +342,7 @@ describe.each(['upload', 'local', 'provider'])('%s editable conversion boundary'
     ['picture effect graph', 'image'],
     ['flipped picture', 'image'],
     ['shape shadow', 'shape'],
-    ['paragraph before space', 'text'],
+    ['invalid paragraph space', 'text'],
     ['picture bullet', 'text'],
     ['roman numbering', 'text']
   ])('rejects unrepresented %s with location and unchanged storage', async (kind, code) => {
@@ -352,6 +364,75 @@ describe.each(['upload', 'local', 'provider'])('%s editable conversion boundary'
   it('accepts explicit unflipped pictures, zero paragraph spacing and decimal numbering', async () => {
     const convert = await prepareConversion(await fixture('represented defaults'), mode)
     await expect(convert()).resolves.toBeDefined()
+  })
+
+  it('preserves an empty inherited text placeholder without rejecting the deck', async () => {
+    const convert = await prepareConversion(await fixture('empty placeholder'), mode)
+    const item = await convert()
+    const document =
+      mode === 'provider'
+        ? (await getPresentationDraft(item.id))!.document
+        : await loadEditablePresentation(item)
+    expect(document.slideOrder).toHaveLength(22)
+    expect(Object.values(document.slides[document.slideOrder[0]].elements)).toEqual([
+      expect.objectContaining({
+        type: 'text',
+        text: '',
+        width: expect.any(Number),
+        height: expect.any(Number)
+      })
+    ])
+  })
+
+  it('skips only the inert placeholder that has no text or geometric frame', async () => {
+    const convert = await prepareConversion(await fixture('frameless empty placeholder'), mode)
+    const item = await convert()
+    const document =
+      mode === 'provider'
+        ? (await getPresentationDraft(item.id))!.document
+        : await loadEditablePresentation(item)
+    expect(document.slideOrder).toHaveLength(22)
+    expect(document.slides[document.slideOrder[0]].elementOrder).toEqual([])
+  })
+
+  it('preserves point and percentage paragraph spacing through editable import and export', async () => {
+    const convert = await prepareConversion(await fixture('paragraph before space'), mode)
+    const item = await convert()
+    const document =
+      mode === 'provider'
+        ? (await getPresentationDraft(item.id))!.document
+        : await loadEditablePresentation(item)
+    const span = Object.values(document.slides[document.slideOrder[0]].elements).find(
+      (entry) => entry.type === 'text'
+    )
+    expect(span).toMatchObject({
+      paragraphs: expect.arrayContaining([
+        expect.objectContaining({
+          spaceBefore: { kind: 'exact', points: 24 },
+          spaceAfter: { kind: 'multiple', value: 0.5 }
+        })
+      ])
+    })
+    const bytes = await (await exportPresentationPptx(document)).arrayBuffer()
+    const reopened = await loadEditablePresentation(
+      await importEditablePptx(
+        new File([bytes], 'Spacing round trip.pptx', { type: PPTX_MIME_TYPE }),
+        'file-root'
+      )
+    )
+    expect(Object.values(reopened.slides[reopened.slideOrder[0]].elements)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'text',
+          paragraphs: expect.arrayContaining([
+            expect.objectContaining({
+              spaceBefore: { kind: 'exact', points: 24 },
+              spaceAfter: { kind: 'multiple', value: 0.5 }
+            })
+          ])
+        })
+      ])
+    )
   })
 
   it('locates an inherited background failure in its actual master part', async () => {

@@ -2,6 +2,7 @@ import { usePersonalSyncStore } from '@renderer/stores/personal-sync'
 import { prepareFilePreview } from './file-previews'
 import { PPTX_MIME_TYPE } from './presentation-media'
 import { formatPptxCompatibilityError } from './pptx-compatibility-message'
+import { assertEditablePptxPackage, canKeepOriginalPptx } from './pptx-compatibility'
 import { useMediaImportStore } from '@renderer/stores/media-import'
 import { openFileExplorerDB } from './file-explorer-db'
 import { assertPersonalUploadPolicy, PersonalUploadPolicyError } from './personal-upload-policy'
@@ -60,6 +61,11 @@ export interface UploadCandidate {
 
 interface UploadDestination extends UploadCandidate {
   parentId: string
+  keepOriginal?: boolean
+}
+
+interface FailedUploadDestination extends UploadDestination {
+  canKeepOriginal?: true
 }
 
 function createSemaphore(limit: number): { acquire(): Promise<() => void> } {
@@ -87,6 +93,8 @@ function createSemaphore(limit: number): { acquire(): Promise<() => void> } {
 
 const UPLOAD_CONCURRENCY = 3
 const uploadSemaphore = createSemaphore(UPLOAD_CONCURRENCY)
+// One expanded presentation at a time, including across concurrent folder imports.
+const pptxSemaphore = createSemaphore(1)
 
 function createRendererBudget(maxWorkMs = 8): { yieldIfNeeded(): Promise<void> } {
   let startedAt = performance.now()
@@ -219,7 +227,7 @@ async function prepareUploadCandidates(
   return candidates
 }
 
-let failedImports: UploadDestination[] = []
+let failedImports: FailedUploadDestination[] = []
 let activeImportBatches = new Set<string>()
 
 // Keep pending callbacks and retryable File handles within the same account session.
@@ -240,8 +248,13 @@ export function dismissImportResults(): void {
   useMediaImportStore.getState().dismiss()
 }
 
-export async function retryFailedImports(): Promise<number> {
-  return uploadPreparedFiles([...failedImports])
+export async function retryFailedImports(keepOriginalPptx = false): Promise<number> {
+  if (useMediaImportStore.getState().running) return 0
+  const destinations = failedImports.map((destination) => ({
+    ...destination,
+    keepOriginal: destination.keepOriginal || (keepOriginalPptx && destination.canKeepOriginal)
+  }))
+  return uploadPreparedFiles(destinations)
 }
 
 async function uploadPreparedFiles(destinations: UploadDestination[]): Promise<number> {
@@ -282,6 +295,7 @@ async function uploadPreparedFiles(destinations: UploadDestination[]): Promise<n
       total: destinations.length,
       completed: 0,
       succeeded: 0,
+      originalsKept: 0,
       currentNames: [],
       destinationNames,
       failures: []
@@ -296,9 +310,12 @@ async function uploadPreparedFiles(destinations: UploadDestination[]): Promise<n
   let nextIndex = 0
   const uploadNext = async (): Promise<void> => {
     while (nextIndex < destinations.length && !useMediaImportStore.getState().cancelRequested) {
-      const { file, classification, parentId } = destinations[nextIndex++]
+      const { file, classification, parentId, keepOriginal } = destinations[nextIndex++]
       const release = await uploadSemaphore.acquire()
+      const releasePptx =
+        classification.mimeType === PPTX_MIME_TYPE ? await pptxSemaphore.acquire() : undefined
       if (session !== activeImportBatches || useMediaImportStore.getState().cancelRequested) {
+        releasePptx?.()
         release()
         break
       }
@@ -307,20 +324,39 @@ async function uploadPreparedFiles(destinations: UploadDestination[]): Promise<n
       }))
       let id: string | undefined
       try {
-        if (classification.mimeType === PPTX_MIME_TYPE) {
+        if (classification.mimeType === PPTX_MIME_TYPE && keepOriginal) {
+          // Recheck before committing bytes, even when the editable conversion has failed.
+          await assertEditablePptxPackage(await file.arrayBuffer())
+          if (session !== activeImportBatches) return
+          id = await addFileItemToStore(file, parentId, classification.mimeType)
+        } else if (classification.mimeType === PPTX_MIME_TYPE) {
           const { importEditablePptx } = await import('./pptx-import')
           if (session !== activeImportBatches) return
           id = (await importEditablePptx(file, parentId)).id
         } else id = await addFileItemToStore(file, parentId, classification.mimeType)
         if (session !== activeImportBatches) return
         uploadedCount++
-        useMediaImportStore.setState((state) => ({ succeeded: state.succeeded + 1 }))
+        useMediaImportStore.setState((state) => ({
+          succeeded: state.succeeded + 1,
+          originalsKept: state.originalsKept + (keepOriginal ? 1 : 0)
+        }))
       } catch (error) {
         if (session !== activeImportBatches) return
-        failedImports.push({ file, classification, parentId })
+        const canKeepOriginal =
+          classification.mimeType === PPTX_MIME_TYPE && !keepOriginal && canKeepOriginalPptx(error)
+        failedImports.push({
+          file,
+          classification,
+          parentId,
+          keepOriginal,
+          ...(canKeepOriginal ? { canKeepOriginal: true } : {})
+        })
         const reason = formatPptxCompatibilityError(error)
         useMediaImportStore.setState((state) => ({
-          failures: [...state.failures, { name: file.name, reason }]
+          failures: [
+            ...state.failures,
+            { name: file.name, reason, ...(canKeepOriginal ? { canKeepOriginal: true } : {}) }
+          ]
         }))
       } finally {
         if (session === activeImportBatches)
@@ -329,10 +365,11 @@ async function uploadPreparedFiles(destinations: UploadDestination[]): Promise<n
             names.splice(names.indexOf(file.name), 1)
             return { completed: state.completed + 1, currentNames: names }
           })
+        releasePptx?.()
         release()
       }
       await yieldToMain()
-      if (id && classification.mimeType !== PPTX_MIME_TYPE) {
+      if (id && (classification.mimeType !== PPTX_MIME_TYPE || keepOriginal)) {
         try {
           const item = await (await openFileExplorerDB()).get('folder-items', id)
           if (item?.type === 'file')

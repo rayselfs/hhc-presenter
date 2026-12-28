@@ -690,6 +690,9 @@
     },
     "uploadFailed": "导入“{{name}}”失败：{{reason}}",
     "importProgress": {
+      "keepOriginal": "重试并保留不兼容的原始 PPTX",
+      "keepOriginalHelp": "无法转换为可编辑演示文稿的文件将以原始 PPTX 保留。原文件的特殊效果或嵌入影音可能无法完整预览及投放。",
+      "originalsKept": "已保留 {{count}} 个原始 PPTX",
       "retry": "重试失败文件",
       "title": "导入文件",
       "busy": "这批文件正在导入，请勿重复提交。",

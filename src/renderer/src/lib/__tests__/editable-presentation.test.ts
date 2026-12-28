@@ -538,7 +538,9 @@ describe('editable presentation documents', () => {
 
     expect(svg).toContain('<foreignObject')
     expect(svg).toContain('font-size:72px')
-    expect(svg).toContain('font-family:Arial')
+    expect(svg).toContain(
+      'font-family:&quot;Arial&quot;, &quot;Liberation Sans&quot;, &quot;Helvetica&quot;, sans-serif'
+    )
     expect(svg).toContain('font-weight:700')
     expect(svg).toContain('Large &amp;')
     expect(svg).toContain('background-color:#FFFF00')

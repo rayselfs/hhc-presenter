@@ -66,6 +66,7 @@ describe('MediaImportStatus', () => {
       total: 0,
       completed: 0,
       succeeded: 0,
+      originalsKept: 0,
       failures: [],
       currentNames: [],
       destinationNames: [],
@@ -113,6 +114,28 @@ describe('MediaImportStatus', () => {
     expect(screen.getByText('bad.pptx: Invalid archive')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'fileExplorer.importProgress.retry' }))
     expect(mocks.retry).toHaveBeenCalledOnce()
+  })
+
+  it('offers explicit retention only for compatible packages that cannot be edited', () => {
+    render(<MediaImportStatus pathname="/files" />)
+    start()
+    act(() =>
+      useMediaImportStore.setState({
+        running: false,
+        completed: 3,
+        succeeded: 1,
+        failures: [
+          { name: 'valid.pptx', reason: 'unsupported shape', canKeepOriginal: true },
+          { name: 'broken.pptx', reason: 'invalid archive' }
+        ]
+      })
+    )
+    render(<>{options().description}</>)
+    expect(screen.getByText('fileExplorer.importProgress.keepOriginalHelp')).toBeVisible()
+    fireEvent.click(
+      screen.getByRole('button', { name: 'fileExplorer.importProgress.keepOriginal' })
+    )
+    expect(mocks.retry).toHaveBeenCalledExactlyOnceWith(true)
   })
 
   it('auto-dismisses a successful result and releases retained import data', () => {
