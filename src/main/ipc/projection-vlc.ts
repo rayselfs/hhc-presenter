@@ -988,8 +988,8 @@ function controlVlc(wm: WindowManager, command: ProjectionVlcControlRequest): vo
       session.pending.transport = 'pause'
       if (session.phase === 'ready')
         runOwnedNativeAction(wm, session, (player) => player.setPaused(true))
-      else if (session.mediaReady && session.phase !== 'waiting-seek')
-        applyFinalTransport(wm, session)
+      // A repeated pause must not interrupt decoder priming or a pending seek.
+      else if (session.phase === 'waiting-transport') applyFinalTransport(wm, session)
       break
     case 'seek':
       session.pending.seekSeconds = command.value

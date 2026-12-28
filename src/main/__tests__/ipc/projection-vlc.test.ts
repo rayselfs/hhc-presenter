@@ -1682,7 +1682,7 @@ describe('projection-vlc listener cleanup', () => {
     )
   })
 
-  it.each(['output', 'timeout', 'play', 'stop', 'audio'] as const)(
+  it.each(['output', 'timeout', 'play', 'pause', 'stop', 'audio'] as const)(
     'primes paused video without losing user intent or ownership (%s)',
     async (scenario) => {
       vi.useFakeTimers()
@@ -1721,6 +1721,11 @@ describe('projection-vlc listener cleanup', () => {
           getHandler('projection-vlc:control')(makeEvent(), { action: 'play', itemId })
         if (scenario === 'stop')
           await getHandler('projection-vlc:stop')(makeEvent(), { force: true })
+        if (scenario === 'pause') {
+          getHandler('projection-vlc:control')(makeEvent(), { action: 'pause', itemId })
+          expect(player.setPaused).not.toHaveBeenCalled()
+          player.hasVout.mockReturnValue(true)
+        }
         if (scenario === 'output') player.hasVout.mockReturnValue(true)
         await vi.advanceTimersByTimeAsync(scenario === 'output' ? 10 : 220)
         if (scenario === 'play' || scenario === 'stop') {
