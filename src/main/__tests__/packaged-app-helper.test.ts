@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
@@ -10,7 +11,10 @@ const mocks = vi.hoisted(() => ({
 }))
 vi.mock('@playwright/test', () => ({
   _electron: { launch: mocks.launch },
-  expect: () => ({ toHaveTitle: mocks.title })
+  expect: (value: unknown) => ({
+    toHaveTitle: mocks.title,
+    toEqual: (expected: unknown) => expect(value).toEqual(expected)
+  })
 }))
 vi.mock('../../../e2e/helpers', () => ({ completeOnboarding: mocks.onboarding }))
 
@@ -21,11 +25,19 @@ beforeEach(() => {
   mocks.firstWindow.mockResolvedValue({})
   mocks.title.mockResolvedValue(undefined)
   mocks.onboarding.mockResolvedValue(undefined)
-  mocks.close.mockResolvedValue(undefined)
+  const child = Object.assign(new EventEmitter(), {
+    exitCode: null as number | null,
+    signalCode: null,
+    kill: mocks.kill
+  })
+  mocks.close.mockImplementation(async () => {
+    child.exitCode = 0
+    child.emit('exit')
+  })
   mocks.launch.mockResolvedValue({
     firstWindow: mocks.firstWindow,
     close: mocks.close,
-    process: () => ({ stdout: null, stderr: null, kill: mocks.kill })
+    process: () => child
   })
 })
 afterEach(() => vi.useRealTimers())
@@ -49,24 +61,21 @@ describe('packaged app initialization cleanup', () => {
     expect(mocks.kill).not.toHaveBeenCalled()
   })
 
-  it('kills an unresponsive process on the shutdown deadline', async () => {
+  it('waits for slow native shutdown without forcing the process to exit', async () => {
     vi.useFakeTimers()
     mocks.title.mockRejectedValue(new Error('Wrong app title'))
-    mocks.close.mockImplementation(
-      () =>
-        new Promise<void>((resolve) => {
-          mocks.kill.mockImplementation(() => {
-            resolve()
-            return true
-          })
-        })
-    )
+    const close = mocks.close.getMockImplementation()!
+    mocks.close.mockImplementationOnce(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 11_000))
+      await close()
+    })
     const failure = expect(launchPackaged('/test/app', '/test/profile')).rejects.toThrow(
       'Wrong app title'
     )
-    await vi.advanceTimersByTimeAsync(10_000)
+    await vi.advanceTimersByTimeAsync(11_000)
     await failure
-    expect(mocks.kill).toHaveBeenCalledWith('SIGKILL')
+    expect(mocks.close).toHaveBeenCalledOnce()
+    expect(mocks.kill).not.toHaveBeenCalled()
     expect(vi.getTimerCount()).toBe(0)
   })
 })
