@@ -85,7 +85,7 @@ test('operator can keep the original PPTX after a located import rejection and p
   const keep = page.getByRole('button', { name: 'Retry and keep incompatible PPTX originals' })
   await expect(keep).toBeVisible()
   await keep.click()
-  const item = page.getByRole('button', { name: 'Original slides.pptx', exact: true })
+  const item = page.getByText('Original slides.pptx', { exact: true })
   await expect(item).toBeVisible()
   await expect(page.getByText('Original slides.lpdeck', { exact: true })).toHaveCount(0)
   await item.click({ button: 'right' })
