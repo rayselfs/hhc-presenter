@@ -39,6 +39,7 @@ import {
   type EditableTextElement
 } from '../editable-presentation'
 import { persistEditablePresentationRevision } from '../editable-presentation-persistence'
+import { normalizeTextParagraphs } from '../presentation-rich-text'
 import { EDITABLE_PRESENTATION_MIME_TYPE, PPTX_MIME_TYPE } from '../presentation-media'
 import { useFileExplorerStore } from '@renderer/stores/file-explorer'
 import type { FileItemRecord } from '@shared/types/folder'
@@ -500,6 +501,29 @@ describe('editable presentation documents', () => {
     expect(svg).toContain('stroke="#ff0000"')
     expect(svg).toContain('stroke-width="4"')
     expect(svg).toContain('feDropShadow')
+  })
+
+  it('uses a small soft-break strut in the thumbnail without changing larger run sizes', () => {
+    const document = createBlankEditablePresentationDocument('Soft breaks')
+    const slideId = document.slideOrder[0]
+    const text = createTextElement({ text: 'First', fontSize: 120 })
+    const paragraph = normalizeTextParagraphs(text)[0]
+    const first = paragraph.runs[0]
+    paragraph.runs.push({ ...first, text: '\n\n\n', fontSize: 16 })
+    paragraph.runs.push({ ...first, text: 'Second', fontSize: 90 })
+    text.paragraphs = [paragraph]
+    text.text = 'First\n\n\nSecond'
+    const xml = decodeSvgDataUrl(
+      generateEditablePresentationThumbnail(addElementToSlide(document, slideId, text))
+    )
+    const svg = new DOMParser().parseFromString(xml, 'image/svg+xml')
+    const html = 'http://www.w3.org/1999/xhtml'
+    const divs = svg.getElementsByTagNameNS(html, 'div')
+    expect(divs[1].getAttribute('style')).toContain('font-size:16px;')
+    const spans = svg.getElementsByTagNameNS(html, 'span')
+    expect(spans[0].getAttribute('style')).toContain('font-size:120px;')
+    expect(spans[1].getAttribute('style')).toContain('font-size:16px;')
+    expect(spans[2].getAttribute('style')).toContain('font-size:90px;')
   })
 
   it('renders rich text thumbnails through browser XHTML layout', () => {

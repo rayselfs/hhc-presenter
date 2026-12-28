@@ -17,6 +17,28 @@ import {
 } from '@renderer/test/editable-slide-surface-harness'
 
 describe('EditableSlideSurface text contract', () => {
+  it('does not force small soft-break rows to the height of the surrounding large text', () => {
+    const document = createBlankEditablePresentationDocument('Soft breaks')
+    const slideId = document.slideOrder[0]
+    const text = createTextElement({ text: 'First', fontSize: 120 })
+    const paragraph = normalizeTextParagraphs(text)[0]
+    const first = paragraph.runs[0]
+    paragraph.runs.push({ ...first, text: '\n\n\n', fontSize: 16 })
+    paragraph.runs.push({ ...first, text: 'Second', fontSize: 90 })
+    text.text = 'First\n\n\nSecond'
+    text.paragraphs = [paragraph]
+    const { container } = render(
+      <EditableSlideSurface
+        document={addElementToSlide(document, slideId, text)}
+        slideId={slideId}
+      />
+    )
+    expect(container.querySelector('[data-text-paragraph="0"]')).toHaveStyle({ fontSize: '16px' })
+    const runs = container.querySelectorAll('[data-text-run]')
+    expect(runs[0]).toHaveStyle({ fontSize: '120px' })
+    expect(runs[1]).toHaveStyle({ fontSize: '16px' })
+    expect(runs[2]).toHaveStyle({ fontSize: '90px' })
+  })
   it('enters text editing from a single pointer down inside the text box', () => {
     const document = createBlankEditablePresentationDocument('Sunday')
     const slideId = document.slideOrder[0]

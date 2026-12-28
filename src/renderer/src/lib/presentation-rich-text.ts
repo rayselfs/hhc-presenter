@@ -113,6 +113,20 @@ export function resolveParagraphSpacing(
   return { marginTop: pixels(paragraph.spaceBefore), marginBottom: pixels(paragraph.spaceAfter) }
 }
 
+export function resolveSoftBreakParagraphFontSize(
+  paragraph: EditableTextParagraph
+): number | undefined {
+  if (
+    paragraph.lineSpacing.kind !== 'multiple' ||
+    paragraph.list ||
+    !paragraph.runs.some((run) => run.text.includes('\n'))
+  )
+    return undefined
+  // With a unitless line height, the smallest strut lets each inline run determine
+  // its own row height, including deliberately small blank soft-break rows.
+  return paragraph.runs.reduce((size, run) => Math.min(size, run.fontSize), Infinity)
+}
+
 function paragraphBounds(
   paragraphs: readonly EditableTextParagraph[],
   index: number

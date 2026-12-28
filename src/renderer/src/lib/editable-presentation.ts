@@ -17,7 +17,8 @@ import { persistEditablePresentationCreation } from './editable-presentation-cre
 import {
   normalizeTextParagraphs,
   resolveParagraphListNumbers,
-  resolveParagraphSpacing
+  resolveParagraphSpacing,
+  resolveSoftBreakParagraphFontSize
 } from './presentation-rich-text'
 import {
   validatePortablePresentation,
@@ -2686,7 +2687,8 @@ function renderTextElementForeignObject(element: EditableTextElement, transform:
           ? String(paragraph.lineSpacing.value)
           : `${paragraph.lineSpacing.points}pt`
       const { marginTop, marginBottom } = resolveParagraphSpacing(paragraph, element.fontSize)
-      return `<div style="flex-shrink:0;min-height:1em;text-align:${paragraph.align};text-align-last:${paragraph.align === 'justify' ? 'left' : 'auto'};line-height:${lineHeight};margin-left:${paragraph.marginLeft}px;margin-top:${marginTop}px;margin-bottom:${marginBottom}px;text-indent:${paragraph.textIndent}px">${escapeXml(marker)}${runs}</div>`
+      const baseFontSize = resolveSoftBreakParagraphFontSize(paragraph)
+      return `<div style="flex-shrink:0;min-height:1em;text-align:${paragraph.align};text-align-last:${paragraph.align === 'justify' ? 'left' : 'auto'};line-height:${lineHeight};${baseFontSize === undefined ? '' : `font-size:${baseFontSize}px;`}margin-left:${paragraph.marginLeft}px;margin-top:${marginTop}px;margin-bottom:${marginBottom}px;text-indent:${paragraph.textIndent}px">${escapeXml(marker)}${runs}</div>`
     })
     .join('')
   const insets = element.textInsets

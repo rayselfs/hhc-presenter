@@ -10,10 +10,32 @@ import {
   normalizeTextParagraphs,
   resolveTypingStyle,
   resolveParagraphListNumbers,
-  resolveParagraphSpacing
+  resolveParagraphSpacing,
+  resolveSoftBreakParagraphFontSize
 } from '../presentation-rich-text'
 
 describe('presentation rich text', () => {
+  it('uses smaller inline soft-break metrics without changing fixed-height or listed paragraphs', () => {
+    const paragraph = normalizeTextParagraphs(
+      createTextElement({ text: 'Visible', fontSize: 120 })
+    )[0]
+    const first = paragraph.runs[0]
+    paragraph.runs.push({ ...first, text: '\n\n\n', fontSize: 16 })
+    paragraph.runs.push({ ...first, text: 'Second', fontSize: 90 })
+    expect(resolveSoftBreakParagraphFontSize(paragraph)).toBe(16)
+    expect(
+      resolveSoftBreakParagraphFontSize({
+        ...paragraph,
+        lineSpacing: { kind: 'exact', points: 90 }
+      })
+    ).toBeUndefined()
+    expect(
+      resolveSoftBreakParagraphFontSize({
+        ...paragraph,
+        list: { kind: 'bullet', level: 0, char: '•' }
+      })
+    ).toBeUndefined()
+  })
   it('measures paragraph spacing in points and relative to the first run font', () => {
     const paragraph = normalizeTextParagraphs(
       createTextElement({ text: 'Sample', fontSize: 100 })
